@@ -116,7 +116,7 @@
 		background: #fafbfc;
 	}
 	.allele.known {
-		border-left-color: #0891b2;
+		border-left-color: #65a30d;
 	}
 	.allele.novel {
 		border-left-color: #db2777;
@@ -153,7 +153,7 @@
 	.bar i {
 		display: block;
 		height: 100%;
-		background: #0891b2;
+		background: #65a30d;
 	}
 	.note {
 		margin: 0;

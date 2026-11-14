@@ -66,7 +66,7 @@ onto the linear reference first, so what the graph knows is kept:
   allele's node. A homozygous deletion is a stretch of reference with no ribbon and the
   reads on the deletion arc; a heterozygous insertion is a half-thick ribbon on both
   branches of its bubble.
-- **Each call is a dot on the node it sits on**, cyan when one of the graph's haplotypes
+- **Each call is a dot on the node it sits on**, green when one of the graph's haplotypes
   spells the called allele and pink when none does, with the count of haplotypes that
   carry it.
 - **The pileup shows reads base by base on the graph's node columns**, under the

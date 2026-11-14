@@ -304,7 +304,7 @@
 		for (const band of callBands) {
 			if (band.c1 < c0 || band.c0 > c1) continue;
 			const novel = band.site.novel;
-			const color = novel === true ? '244,114,182' : novel === false ? '34,211,238' : '163,163,163';
+			const color = novel === true ? '244,114,182' : novel === false ? '163,230,53' : '163,163,163';
 			const active = band.key === activeCallKey;
 			for (const [a, b] of band.runs) {
 				const x0 = X(a);

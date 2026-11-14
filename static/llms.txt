@@ -45,7 +45,7 @@ What is drawn:
 
 - A ribbon under every node, as thick as the read depth there (full thickness = the sample's typical depth). A node with no ribbon has no reads: a homozygous deletion shows as a bare stretch of reference, a heterozygous allele as a half-thick ribbon on both branches.
 - Every link as thick as the reads that cross it, with the count on links that choose between alleles (a deletion arc, the links into and out of an alternate allele).
-- Each call as a dot on the node it sits on: filled when both copies carry a non-reference allele, half-filled when one does. Cyan when a haplotype in the graph spells the called allele, pink when none does (new to the pangenome), grey until the haplotypes are loaded. Clicking a call lists the alleles and how many haplotypes carry each.
+- Each call as a dot on the node it sits on: filled when both copies carry a non-reference allele, half-filled when one does. Green when a haplotype in the graph spells the called allele, pink when none does (new to the pangenome), grey until the haplotypes are loaded. Clicking a call lists the alleles and how many haplotypes carry each.
 - The pileup: reads base by base on the graph's node columns, under the reference bases and the pangenome's haplotype groups. Gold marks a read lying on an allele off the reference (it agrees with the graph there); a base colour marks a base that differs from the graph walk the read was aligned to.
 
 Example (with your own files): `/?ref=grch38&db=https://host/graph.gbz.db&reads=https://host/sample.gaf.db&calls=https://host/sample.calls.tsv&sample=HG002&locus=chr20:1560000-1625000`

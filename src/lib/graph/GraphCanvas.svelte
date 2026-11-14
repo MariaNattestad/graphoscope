@@ -921,8 +921,11 @@
 			// Reads of the sample that cross this link: the same curve again, as thick
 			// as that many reads. A link no read crosses stays the hairline it was.
 			const crossing = sampleLinks?.get(`${link.from}>${link.to}`) ?? 0;
-			if (crossing > 0 && sampleBaseline > 0) {
-				ctx.globalAlpha = anyHighlight && !inBubble && !skipActive ? 0.12 : RIBBON_ALPHA;
+			// (Not the link between two neighbouring reference nodes: their own ribbons
+			// already meet there.)
+			const adjacent = isDeletionSkip && Math.abs(bx - ax) <= 14;
+			if (crossing > 0 && sampleBaseline > 0 && !adjacent) {
+				ctx.globalAlpha = anyHighlight && !inBubble && !skipActive ? 0.12 : RIBBON_ALPHA * 0.8;
 				ctx.strokeStyle = ribbonColor;
 				ctx.lineWidth = Math.max(1.5, ribbonWidth(crossing));
 				ctx.lineCap = 'butt';
@@ -930,13 +933,7 @@
 				ctx.stroke();
 				// Count labels only where a link is a choice between alleles: a deletion
 				// arc, or a link onto or off the reference.
-				// (Two neighbouring reference nodes are joined by a link too, drawn as a
-				// bump a few pixels wide: no allele, no label.)
-				if (
-					(isDeletionSkip && Math.abs(bx - ax) > 14) ||
-					!layout.backboneSegIds.has(link.from) ||
-					!layout.backboneSegIds.has(link.to)
-				) {
+				if (isDeletionSkip || !layout.backboneSegIds.has(link.from) || !layout.backboneSegIds.has(link.to)) {
 					const m = layout.nodesById.get(link.bendNode);
 					const mx = isDeletionSkip || !m ? (ax + bx) / 2 : 0.25 * ax + 0.5 * toScreenX(m.x) + 0.25 * bx;
 					const my = isDeletionSkip
@@ -1197,7 +1194,7 @@
 		label: string;
 	}
 	let callHits: CallHit[] = [];
-	const CALL_KNOWN = '#22d3ee';
+	const CALL_KNOWN = '#a3e635';
 	const CALL_NOVEL = '#f472b6';
 	const CALL_UNKNOWN = '#a3a3a3';
 

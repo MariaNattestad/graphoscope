@@ -64,8 +64,14 @@
 	let readsPick = $state<Pick>({ url: '', file: null });
 	let callsPick = $state<Pick>({ url: '', file: null });
 	let sampleName = $state('');
+	// A relative URL (a bundled example) is resolved here: the worker that fetches
+	// it would resolve it against its own script.
 	const sourceOf = (p: Pick): QuerySource | null =>
-		p.file ? { kind: 'file', file: p.file } : p.url.trim() ? { kind: 'url', url: p.url.trim() } : null;
+		p.file
+			? { kind: 'file', file: p.file }
+			: p.url.trim()
+				? { kind: 'url', url: new URL(p.url.trim(), window.location.href).href }
+				: null;
 	const graphSource = (): QuerySource => sourceOf(dbPick) ?? { kind: 'url', url: graph.dbUrl };
 
 	let readsData = $state.raw<ParsedGaf | null>(null);
@@ -87,6 +93,18 @@
 			callsNote
 		};
 	});
+
+	// A bundled example small enough to ship: GBZ-base's own test graph (two HPRC
+	// loci) and HG003 short reads aligned to it.
+	function loadSampleExample() {
+		dbPick = { url: `${base}/examples/micb-kir3dl1.gbz.db`, file: null };
+		readsPick = { url: `${base}/examples/micb-kir3dl1_HG003.gaf.db`, file: null };
+		callsPick = { url: '', file: null };
+		sampleName = 'HG003';
+		graphId = 'grch38';
+		locusText = 'chr6:31500000-31506000';
+		run('example');
+	}
 
 	let readsRequest = 0;
 	async function loadReads(locus: ReturnType<typeof parseLocus>) {
@@ -930,6 +948,12 @@
 						<div class="qp-sample-row">
 							<span class="qp-sample-label">Name</span>
 							<input type="text" placeholder="e.g. HG002" bind:value={sampleName} autocomplete="off" />
+						</div>
+						<div class="qp-examples">
+							<span class="ex-lbl">e.g.</span>
+							<button class="chip" onclick={loadSampleExample} disabled={running}
+								>HG003 short reads at MICB (bundled, 600 kB)</button
+							>
 						</div>
 						<span class="qp-ctx-help"
 							>Reads: a GBZ-base GAF-base of alignments to this graph (or to a graph it contains). Local files

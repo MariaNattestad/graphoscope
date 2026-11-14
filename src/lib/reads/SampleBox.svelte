@@ -241,8 +241,8 @@
 		display: inline-block;
 	}
 	.dot.known {
-		background: #22d3ee;
-		border-color: #0891b2;
+		background: #a3e635;
+		border-color: #65a30d;
 	}
 	.dot.novel {
 		background: #f472b6;
@@ -253,7 +253,7 @@
 		color: #a3a3a3;
 	}
 	.dot.het.known {
-		color: #22d3ee;
+		color: #a3e635;
 	}
 	.dot.het.novel {
 		color: #f472b6;

@@ -277,7 +277,7 @@ describe('pileup on node columns', () => {
 // The shipped query, on a real graph and real reads: GBZ-base's MICB test graph
 // and HG003 short reads aligned to it.
 describe('query.wasm --reads', () => {
-	const fixtures = fileURLToPath(new URL('./fixtures', import.meta.url));
+	const fixtures = fileURLToPath(new URL('../../../static/examples', import.meta.url));
 	const work = mkdtempSync(join(tmpdir(), 'graphoscope-reads-'));
 	afterAll(() => rmSync(work, { recursive: true, force: true }));
 	const wasm = new WebAssembly.Module(readFileSync(new URL('../../../static/query.wasm', import.meta.url)));

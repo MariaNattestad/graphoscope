@@ -156,3 +156,31 @@ test.describe('links for agents', () => {
 		await expect(page.getByTestId('param-warnings')).toContainText('example=nope');
 	});
 });
+
+// A sample over the graph, on the bundled example: GBZ-base's MICB test graph and
+// HG003 short reads, both read by range request from this server.
+test.describe('reads over the graph', () => {
+	const link =
+		'/?ref=grch38&db=/examples/micb-kir3dl1.gbz.db&reads=/examples/micb-kir3dl1_HG003.gaf.db&sample=HG003&locus=chr6:31500000-31506000';
+
+	test('reads load, and the page is done only once they are in', async ({ page }) => {
+		await page.goto(link);
+		await waitForDone(page);
+		await expect(page.getByText(/[\d,]+ reads · \d+× typical depth/)).toBeVisible();
+		expect(await page.evaluate(() => window.graphoscope?.warnings)).toEqual([]);
+	});
+
+	test('pileup=1 opens the pileup on the zoomed stretch', async ({ page }) => {
+		await page.goto(`${link}&range=chr6:31502000-31502600&pileup=1`);
+		await waitForDone(page);
+		await expect(page.locator('.pile header')).toContainText(/\d+ reads/);
+		await expect(page.locator('.pile header')).toContainText('HG003');
+	});
+
+	test('depth=0 hides the ribbons and stays in the link', async ({ page }) => {
+		await page.goto(`${link}&depth=0`);
+		await waitForDone(page);
+		await expect(page.getByLabel('Read depth on the graph')).not.toBeChecked();
+		expect(new URL(page.url()).searchParams.get('depth')).toBe('0');
+	});
+});
