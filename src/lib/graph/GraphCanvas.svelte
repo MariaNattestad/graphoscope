@@ -1091,7 +1091,7 @@
 	// ---- a sample's reads and calls, drawn on the graph --------------------------
 	const RIBBON_ALPHA = 0.42;
 	/** Ribbon thickness in px at the sample's typical depth. */
-	const RIBBON_FULL_PX = 16;
+	const RIBBON_FULL_PX = 20;
 	/** Depth (or reads across a link) → ribbon thickness, capped at 3× typical. */
 	function ribbonWidth(depth: number): number {
 		if (sampleBaseline <= 0 || depth <= 0) return 0;
