@@ -57,9 +57,9 @@ export class GbzClient {
 		};
 	}
 
-	private send(source: QuerySource, args: string[]): Promise<QueryResult> {
+	private send(source: QuerySource, args: string[], reads?: QuerySource): Promise<QueryResult> {
 		const id = this.nextId++;
-		const req: QueryRequest = { id, source, args, wasmUrl: WASM_URL };
+		const req: QueryRequest = { id, source, reads, args, wasmUrl: WASM_URL };
 		return new Promise((resolve) => {
 			this.pending.set(id, resolve);
 			this.worker.postMessage(req);
@@ -84,6 +84,28 @@ export class GbzClient {
 		if (locus.raw) args.push('--raw');
 		else if (locus.maxVariant != null) args.push('--max-variant', String(locus.maxVariant));
 		return this.send(source, args);
+	}
+
+	/**
+	 * The read alignments of a GAF-base that lie on the locus's subgraph, as GAF
+	 * text in the result's `gfa` field (clipped to the subgraph, with an `@NL`
+	 * header of node lengths). The same window as {@link query}, so the reads
+	 * name the nodes that query returned.
+	 */
+	reads(source: QuerySource, reads: QuerySource, locus: LocusQuery, quality = true): Promise<QueryResult> {
+		const args = [
+			'--sample',
+			locus.sample,
+			'--contig',
+			locus.contig,
+			'--interval',
+			`${locus.start}..${locus.end}`,
+			'--reads',
+			'/data/reads.db'
+		];
+		if (locus.context != null) args.push('--context', String(locus.context));
+		if (!quality) args.push('--no-quality');
+		return this.send(source, args, reads);
 	}
 
 	terminate() {

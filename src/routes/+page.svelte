@@ -15,6 +15,9 @@
 	import { graphComplexity } from '$lib/apiReport';
 	import { initAgentStatus, setAgentStatus, setAgentWarnings } from '$lib/agentStatus';
 	import { pageTitle } from '$lib/pageTitle';
+	import { parseGaf, type ParsedGaf } from '$lib/reads/gaf';
+	import { parseCalls, type GraphCall } from '$lib/reads/calls';
+	import { READS_MAX_BP, READS_QUALITY_MAX_BP, type SampleData } from '$lib/reads/sample';
 	import {
 		parseParams,
 		applyPatch,
@@ -50,6 +53,99 @@
 
 	let graphId = $state<GraphId>('grch38');
 	const graph = $derived(GRAPHS.find((g) => g.id === graphId)!);
+
+	// ---- A sample over the graph ---------------------------------------------------
+	// Optional: a graph database of your own (the one the reads were aligned to, or
+	// any graph that contains it), a GAF-base of reads, and a table of variant
+	// calls in graph coordinates. Each is a URL (kept in the link) or a local file
+	// (read in place, never uploaded).
+	type Pick = { url: string; file: File | null };
+	let dbPick = $state<Pick>({ url: '', file: null });
+	let readsPick = $state<Pick>({ url: '', file: null });
+	let callsPick = $state<Pick>({ url: '', file: null });
+	let sampleName = $state('');
+	const sourceOf = (p: Pick): QuerySource | null =>
+		p.file ? { kind: 'file', file: p.file } : p.url.trim() ? { kind: 'url', url: p.url.trim() } : null;
+	const graphSource = (): QuerySource => sourceOf(dbPick) ?? { kind: 'url', url: graph.dbUrl };
+
+	let readsData = $state.raw<ParsedGaf | null>(null);
+	let readsStatus = $state<SampleData['readsStatus']>('none');
+	let readsNote = $state('');
+	let callsData = $state.raw<GraphCall[] | null>(null);
+	let callsNote = $state('');
+	let callsKey = '';
+	const baseName = (s: string) => (s.split(/[\\/]/).pop() ?? s).replace(/\.(gaf\.db|db|calls\.tsv|tsv)$/i, '');
+	const sample = $derived.by((): SampleData | null => {
+		if (!sourceOf(readsPick) && !sourceOf(callsPick)) return null;
+		const from = readsPick.file?.name || readsPick.url || callsPick.file?.name || callsPick.url;
+		return {
+			label: sampleName.trim() || baseName(from).split('.')[0] || 'sample',
+			reads: readsData,
+			readsStatus,
+			readsNote,
+			calls: callsData,
+			callsNote
+		};
+	});
+
+	let readsRequest = 0;
+	async function loadReads(locus: ReturnType<typeof parseLocus>) {
+		const id = ++readsRequest;
+		const source = sourceOf(readsPick);
+		readsData = null;
+		if (!source || !client) {
+			readsStatus = 'none';
+			return;
+		}
+		const span = locus.end - locus.start + 2 * (locus.context ?? 0);
+		if (span > READS_MAX_BP) {
+			readsStatus = 'too-wide';
+			readsNote = `Reads are shown for windows up to ${(READS_MAX_BP / 1000).toLocaleString()} kb; this one is ${Math.round(span / 1000).toLocaleString()} kb. Query a narrower locus to see them.`;
+			return;
+		}
+		readsStatus = 'loading';
+		try {
+			const result = await client.reads(graphSource(), source, locus, span <= READS_QUALITY_MAX_BP);
+			if (id !== readsRequest) return;
+			if (!result.ok) {
+				readsStatus = 'error';
+				readsNote = `Couldn't read the alignments: ${(result.stderr || result.error || '').trim()}`;
+				return;
+			}
+			readsData = parseGaf(result.gfa ?? '');
+			readsStatus = 'ready';
+		} catch (e) {
+			if (id !== readsRequest) return;
+			readsStatus = 'error';
+			readsNote = `Couldn't read the alignments: ${e instanceof Error ? e.message : String(e)}`;
+		}
+	}
+
+	async function loadCalls() {
+		const source = sourceOf(callsPick);
+		const key = !source ? '' : source.kind === 'url' ? source.url : `${source.file.name}:${source.file.size}`;
+		if (key === callsKey) return;
+		callsKey = key;
+		callsData = null;
+		callsNote = '';
+		if (!source) return;
+		try {
+			let text: string;
+			if (source.kind === 'file') text = await source.file.text();
+			else {
+				const res = await fetch(source.url);
+				if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+				text = await res.text();
+			}
+			if (key !== callsKey) return;
+			const parsed = parseCalls(text);
+			if (parsed.length === 0) callsNote = 'No calls found: expected a pgcall .calls.tsv (graph coordinates).';
+			callsData = parsed;
+		} catch (e) {
+			if (key !== callsKey) return;
+			callsNote = `Couldn't load the calls: ${e instanceof Error ? e.message : String(e)}`;
+		}
+	}
 
 	// ---- Query state -----------------------------------------------------------
 	let locusText = $state(DEFAULT_GENE);
@@ -206,6 +302,10 @@
 			if (Number.isFinite(ctx) && ctx >= 0) contextBp = ctx;
 			else problems.push(`Ignored context=${ctxParam}: expected a non-negative number of bp.`);
 		}
+		dbPick = { url: p.get('db') ?? '', file: null };
+		readsPick = { url: p.get('reads') ?? '', file: null };
+		callsPick = { url: p.get('calls') ?? '', file: null };
+		sampleName = p.get('sample') ?? '';
 		const locus = p.get('locus') ?? p.get('gene');
 		if (locus && locus.trim()) locusText = locus.trim();
 		else if (parsed.graph.marks.length > 0) {
@@ -236,6 +336,17 @@
 		p.delete('gene');
 		if (contextBp !== DEFAULT_CONTEXT_BP) p.set('context', String(contextBp));
 		else p.delete('context');
+		// Only URLs go in the link; a local file can't be reopened from one.
+		for (const [name, pick] of [
+			['db', dbPick],
+			['reads', readsPick],
+			['calls', callsPick]
+		] as const) {
+			if (!pick.file && pick.url.trim()) p.set(name, pick.url.trim());
+			else p.delete(name);
+		}
+		if (sampleName.trim() && (sourceOf(readsPick) || sourceOf(callsPick))) p.set('sample', sampleName.trim());
+		else p.delete('sample');
 		replaceUrl(p);
 	}
 
@@ -321,7 +432,7 @@
 		queriedGene = null;
 		showSuggest = false;
 		queryOpen = false;
-		const qsource: QuerySource = { kind: 'url', url: graph.dbUrl };
+		const qsource: QuerySource = graphSource();
 		let locus;
 		const raw = locusText.trim();
 		try {
@@ -398,6 +509,9 @@
 
 			rawGfa = gfaText;
 			gfa = parseGfa(gfaText);
+			// The sample's reads and calls follow the graph, which draws meanwhile.
+			void loadReads(locus);
+			void loadCalls();
 			setAgentStatus('layout', { complexity: { ...graphComplexity(gfa, graph.referenceSample) } });
 			trackEvent('query', {
 				graph: graph.id,
@@ -502,7 +616,7 @@
 			locus.sample = graph.referenceSample;
 			locus.context = contextBp;
 			locus.maxVariant = t;
-			const result = await client.query({ kind: 'url', url: graph.dbUrl }, locus);
+			const result = await client.query(graphSource(), locus);
 			if (id !== sitesRequest) return;
 			if (!result.ok) {
 				error = `${result.error}\n${result.stderr ?? ''}`.trim();
@@ -542,7 +656,7 @@
 				locus.sample = graph.referenceSample;
 				locus.context = contextBp;
 				locus.raw = true;
-				const result = await client!.query({ kind: 'url', url: graph.dbUrl }, locus);
+				const result = await client!.query(graphSource(), locus);
 				if (!result.ok) {
 					error = `${result.error}\n${result.stderr ?? ''}`.trim();
 					return null;
@@ -781,6 +895,48 @@
 						</div>
 					</div>
 
+					<div class="qp-block">
+						<span class="qp-head">Sample <span class="qp-unit">optional: reads and variant calls over the graph</span></span>
+						{#each [{ pick: dbPick, set: (p: Pick) => (dbPick = p), label: 'Graph', hint: 'hosted graph, or a .gbz.db URL', accept: '.db' }, { pick: readsPick, set: (p: Pick) => (readsPick = p), label: 'Reads', hint: 'GAF-base (.gaf.db) URL', accept: '.db' }, { pick: callsPick, set: (p: Pick) => (callsPick = p), label: 'Calls', hint: 'pgcall .calls.tsv URL', accept: '.tsv,.txt' }] as row (row.label)}
+							<div class="qp-sample-row">
+								<span class="qp-sample-label">{row.label}</span>
+								{#if row.pick.file}
+									<span class="qp-sample-file" title={row.pick.file.name}>{row.pick.file.name}</span>
+									<button class="chip" onclick={() => row.set({ url: '', file: null })}>clear</button>
+								{:else}
+									<input
+										type="text"
+										placeholder={row.hint}
+										value={row.pick.url}
+										oninput={(e) => row.set({ url: e.currentTarget.value, file: null })}
+										onkeydown={(e) => e.key === 'Enter' && run()}
+										autocomplete="off"
+										spellcheck="false"
+									/>
+									<label class="chip qp-file">
+										file…
+										<input
+											type="file"
+											accept={row.accept}
+											onchange={(e) => {
+												const f = e.currentTarget.files?.[0];
+												if (f) row.set({ url: '', file: f });
+											}}
+										/>
+									</label>
+								{/if}
+							</div>
+						{/each}
+						<div class="qp-sample-row">
+							<span class="qp-sample-label">Name</span>
+							<input type="text" placeholder="e.g. HG002" bind:value={sampleName} autocomplete="off" />
+						</div>
+						<span class="qp-ctx-help"
+							>Reads: a GBZ-base GAF-base of alignments to this graph (or to a graph it contains). Local files
+							are read in place and never uploaded. Applied on Query.</span
+						>
+					</div>
+
 					<div class="qp-foot">
 						<span>Have your own graph, not an HPRC locus?</span>
 						<a href="{base}/gfa" data-sveltekit-reload>Open the GFA viewer →</a>
@@ -842,6 +998,7 @@
 							querying={running || simplifyOffPending}
 							bare={!pageParams.chrome}
 							initialView={graphView}
+							{sample}
 							onParams={onGraphParams}
 							{onRenderState}
 							onWarnings={(w) => (viewWarnings = w)}
@@ -985,6 +1142,42 @@
 		flex: 0 0 auto;
 		font-size: 0.6rem;
 		opacity: 0.8;
+	}
+
+	.qp-sample-row {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+		margin-top: 0.3rem;
+	}
+	.qp-sample-label {
+		flex: 0 0 3.2rem;
+		font-size: 0.78rem;
+		color: #4b5563;
+	}
+	.qp-sample-row input[type='text'] {
+		flex: 1 1 auto;
+		min-width: 0;
+		font: inherit;
+		font-size: 0.78rem;
+		padding: 0.25rem 0.4rem;
+		border: 1px solid #d1d5db;
+		border-radius: 6px;
+	}
+	.qp-sample-file {
+		flex: 1 1 auto;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+		font-size: 0.74rem;
+	}
+	.qp-file {
+		cursor: pointer;
+	}
+	.qp-file input {
+		display: none;
 	}
 
 	/* Dim scrim over the page — under the header (z 100), so the strip and its

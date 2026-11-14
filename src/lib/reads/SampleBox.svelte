@@ -1,0 +1,317 @@
+<script lang="ts">
+	// Sidebar box for a sample laid over the graph: what was loaded, the switch for
+	// the depth ribbons, the door to the pileup, and the list of calls.
+	import type { SampleData } from './sample';
+	import type { ReadTrack } from './model';
+	import type { SiteCall } from './calls';
+
+	let {
+		sample,
+		track,
+		calls,
+		walksLoaded,
+		showDepth = $bindable(true),
+		pileupOpen,
+		selectedCallKey,
+		onPileup,
+		onCall
+	}: {
+		sample: SampleData;
+		track: ReadTrack | null;
+		calls: SiteCall[];
+		/** The pangenome's haplotype walks are loaded, so calls are classified. */
+		walksLoaded: boolean;
+		showDepth: boolean;
+		pileupOpen: boolean;
+		selectedCallKey: string | null;
+		onPileup: () => void;
+		onCall: (key: string) => void;
+	} = $props();
+
+	const novel = $derived(calls.filter((c) => c.novel === true).length);
+	const known = $derived(calls.filter((c) => c.novel === false).length);
+	let filter = $state<'all' | 'novel'>('all');
+	const listed = $derived(filter === 'novel' ? calls.filter((c) => c.novel === true) : calls);
+	const sorted = $derived([...listed].sort((a, b) => (a.refStart ?? 0) - (b.refStart ?? 0)));
+	const SHOWN = 200;
+</script>
+
+<section class="box">
+	<div class="head">
+		<span class="title">Sample</span>
+		<span class="name" title={sample.label}>{sample.label}</span>
+	</div>
+
+	{#if sample.readsStatus === 'loading'}
+		<div class="line"><span class="spin"></span> fetching reads on this window…</div>
+	{:else if sample.readsStatus === 'ready' && track}
+		<div class="line">
+			<b>{track.placed.length.toLocaleString()}</b> reads ·
+			<b>{track.baseline.toFixed(0)}×</b> typical depth
+		</div>
+		<label class="check">
+			<input type="checkbox" bind:checked={showDepth} />
+			<span>Read depth on the graph</span>
+		</label>
+		{#if showDepth}
+			<div class="legend">
+				<svg viewBox="0 0 150 30" width="150" height="30" aria-hidden="true">
+					<path d="M2 15 L46 15" stroke="#22d3ee" stroke-opacity="0.45" stroke-width="16" />
+					<path d="M2 15 L46 15" stroke="#6b7280" stroke-width="3" stroke-linecap="round" />
+					<path d="M56 15 L100 15" stroke="#22d3ee" stroke-opacity="0.45" stroke-width="8" />
+					<path d="M56 15 L100 15" stroke="#6b7280" stroke-width="3" stroke-linecap="round" />
+					<path d="M110 15 L148 15" stroke="#6b7280" stroke-width="3" stroke-linecap="round" />
+				</svg>
+				<div class="legend-labels"><span>both copies</span><span>one copy</span><span>no reads</span></div>
+			</div>
+			<p class="hint">
+				The ribbon is as thick as the read depth there; a link is as thick as the reads that cross it.
+				Numbers on links count those reads.
+			</p>
+		{/if}
+		<button class="primary" class:on={pileupOpen} onclick={onPileup}>
+			{pileupOpen ? 'Close the read pileup' : 'Open the read pileup'}
+		</button>
+	{:else if sample.readsStatus === 'too-wide' || sample.readsStatus === 'error'}
+		<div class="line warn">{sample.readsNote}</div>
+	{/if}
+
+	{#if sample.callsNote}
+		<div class="line warn">{sample.callsNote}</div>
+	{/if}
+	{#if sample.calls}
+		<div class="calls-head">
+			<span><b>{calls.length.toLocaleString()}</b> variant call{calls.length === 1 ? '' : 's'} here</span>
+		</div>
+		{#if calls.length > 0}
+			{#if walksLoaded}
+				<div class="split" role="group" aria-label="Which calls to list">
+					<button class:active={filter === 'all'} onclick={() => (filter = 'all')}>
+						<i class="dot known"></i>{known.toLocaleString()} in the pangenome
+					</button>
+					<button class:active={filter === 'novel'} onclick={() => (filter = filter === 'novel' ? 'all' : 'novel')}>
+						<i class="dot novel"></i>{novel.toLocaleString()} new to it
+					</button>
+				</div>
+			{:else}
+				<p class="hint">Select a call to compare it with the pangenome's haplotypes.</p>
+			{/if}
+			<ul class="calls">
+				{#each sorted.slice(0, SHOWN) as c (c.call.key)}
+					<li>
+						<button class:active={c.call.key === selectedCallKey} onclick={() => onCall(c.call.key)}>
+							<i
+								class="dot"
+								class:known={c.novel === false}
+								class:novel={c.novel === true}
+								class:het={!c.hom}
+							></i>
+							<span class="pos">{c.refStart != null ? (c.refStart + 1).toLocaleString() : c.call.startNode}</span>
+							<span class="what"
+								>{[...new Set(c.alleles.filter((a) => a.change.kind !== 'ref').map((a) => a.change.label))].join(
+									' / '
+								)}</span
+							>
+						</button>
+					</li>
+				{/each}
+			</ul>
+			{#if sorted.length > SHOWN}
+				<p class="hint">{(sorted.length - SHOWN).toLocaleString()} more: zoom the query in to list them.</p>
+			{/if}
+		{/if}
+	{/if}
+</section>
+
+<style>
+	.box {
+		display: flex;
+		flex-direction: column;
+		gap: 0.4rem;
+		padding: 0.5rem 0.6rem;
+		background: #f0fbfd;
+		border: 1px solid #b6e6ef;
+		border-radius: 8px;
+		min-height: 0;
+	}
+	.head {
+		display: flex;
+		align-items: baseline;
+		gap: 0.4rem;
+		min-width: 0;
+	}
+	.title {
+		font-size: 0.68rem;
+		font-weight: 700;
+		letter-spacing: 0.04em;
+		text-transform: uppercase;
+		color: #0e7490;
+	}
+	.name {
+		font-weight: 700;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.line {
+		font-size: 0.76rem;
+		color: #374151;
+	}
+	.line.warn {
+		color: #92400e;
+		background: #fffbeb;
+		border: 1px solid #fde68a;
+		border-radius: 6px;
+		padding: 0.3rem 0.4rem;
+	}
+	.check {
+		display: flex;
+		align-items: center;
+		gap: 0.35rem;
+		cursor: pointer;
+	}
+	.legend {
+		display: flex;
+		flex-direction: column;
+		background: #0b0d12;
+		border-radius: 6px;
+		padding: 0.15rem 0.35rem 0.25rem;
+	}
+	.legend-labels {
+		display: grid;
+		grid-template-columns: 50px 52px 1fr;
+		font-size: 0.62rem;
+		color: #cbd5e1;
+	}
+	.hint {
+		margin: 0;
+		font-size: 0.68rem;
+		line-height: 1.35;
+		color: #6b7280;
+	}
+	.primary {
+		font: inherit;
+		font-size: 0.78rem;
+		font-weight: 600;
+		cursor: pointer;
+		border: 1px solid #0e7490;
+		background: #0e7490;
+		color: #fff;
+		padding: 0.35rem 0.5rem;
+		border-radius: 7px;
+	}
+	.primary.on {
+		background: #fff;
+		color: #0e7490;
+	}
+	.calls-head {
+		margin-top: 0.2rem;
+		padding-top: 0.4rem;
+		border-top: 1px solid #b6e6ef;
+		font-size: 0.76rem;
+	}
+	.split {
+		display: flex;
+		flex-direction: column;
+		gap: 0.2rem;
+	}
+	.split button {
+		display: flex;
+		align-items: center;
+		gap: 0.35rem;
+		font: inherit;
+		font-size: 0.72rem;
+		text-align: left;
+		background: #fff;
+		border: 1px solid #d7dbe2;
+		border-radius: 6px;
+		padding: 0.2rem 0.4rem;
+		cursor: pointer;
+	}
+	.split button.active {
+		border-color: #0e7490;
+	}
+	.dot {
+		flex: 0 0 auto;
+		width: 9px;
+		height: 9px;
+		border-radius: 50%;
+		background: #a3a3a3;
+		border: 1.5px solid #a3a3a3;
+		display: inline-block;
+	}
+	.dot.known {
+		background: #22d3ee;
+		border-color: #0891b2;
+	}
+	.dot.novel {
+		background: #f472b6;
+		border-color: #db2777;
+	}
+	.dot.het {
+		background: linear-gradient(90deg, currentColor 50%, #fff 50%);
+		color: #a3a3a3;
+	}
+	.dot.het.known {
+		color: #22d3ee;
+	}
+	.dot.het.novel {
+		color: #f472b6;
+	}
+	.calls {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		max-height: 220px;
+		overflow-y: auto;
+		display: flex;
+		flex-direction: column;
+		gap: 1px;
+		background: #fff;
+		border: 1px solid #d7dbe2;
+		border-radius: 6px;
+	}
+	.calls button {
+		width: 100%;
+		display: flex;
+		align-items: center;
+		gap: 0.35rem;
+		font: inherit;
+		font-size: 0.7rem;
+		text-align: left;
+		background: none;
+		border: none;
+		padding: 0.16rem 0.35rem;
+		cursor: pointer;
+	}
+	.calls button:hover,
+	.calls button.active {
+		background: #e0f7fb;
+	}
+	.pos {
+		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+		color: #4b5563;
+	}
+	.what {
+		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+		font-weight: 600;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.spin {
+		display: inline-block;
+		width: 10px;
+		height: 10px;
+		border: 2px solid #b6e6ef;
+		border-top-color: #0e7490;
+		border-radius: 50%;
+		animation: spin 0.8s linear infinite;
+		vertical-align: -1px;
+	}
+	@keyframes spin {
+		to {
+			transform: rotate(360deg);
+		}
+	}
+</style>

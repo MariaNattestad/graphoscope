@@ -40,7 +40,10 @@ use std::ops::Range;
 use std::process;
 
 use gbz::FullPathName;
-use gbz_base::{GBZBase, GraphInterface, SnarlOutput, Subgraph, SubgraphQuery};
+use gbz_base::{
+    AlignmentOutput, GAFBase, GBZBase, GraphInterface, GraphReference, ReadSet, SnarlOutput, Subgraph,
+    SubgraphQuery,
+};
 use getopts::Options;
 
 // The Simplify threshold: alleles that differ by no variant this large or larger
@@ -84,6 +87,46 @@ fn run() -> Result<(), String> {
     let database = GBZBase::open(&config.filename)?;
     let mut graph_if = GraphInterface::new(&database)?;
     let (subgraph, window) = extract(&mut graph_if, &config)?;
+
+    // `--reads` answers a different question about the same window: which reads
+    // of a GAF-base (GBZ-base's alignment database) lie on this subgraph. They
+    // are written as GAF, clipped to the window so that every node a read names
+    // is one of the subgraph's. An `@NL` header line first gives each of those
+    // nodes' lengths (`id:length`): the viewer needs them to place a read on a
+    // node that Simplify removed from the graph it drew.
+    if let Some(reads) = &config.reads {
+        let gaf_base = GAFBase::open(reads)?;
+        let read_set =
+            ReadSet::new(GraphReference::Db(&mut graph_if), &subgraph, &gaf_base, AlignmentOutput::Clipped)?;
+        eprintln!("reads\t{}\tblocks\t{}", read_set.len(), read_set.blocks());
+        let stdout = io::stdout();
+        let mut out = io::BufWriter::new(stdout.lock());
+        out.write_all(b"@NL").map_err(|e| e.to_string())?;
+        for node in subgraph.node_iter() {
+            write!(out, "\t{}:{}", node, subgraph.sequence_len(node).unwrap_or(0)).map_err(|e| e.to_string())?;
+        }
+        out.write_all(b"\n").map_err(|e| e.to_string())?;
+        if config.reads_quality {
+            read_set.to_gaf(&mut out)?;
+        } else {
+            // Base qualities are about half of a short read's line; a wide window
+            // asks for the reads without them.
+            let mut text: Vec<u8> = Vec::new();
+            read_set.to_gaf(&mut text)?;
+            for line in text.split(|&b| b == b'\n').filter(|l| !l.is_empty()) {
+                let mut first = true;
+                for field in line.split(|&b| b == b'\t').filter(|f| !f.starts_with(b"bq:Z:")) {
+                    if !first {
+                        out.write_all(b"\t").map_err(|e| e.to_string())?;
+                    }
+                    out.write_all(field).map_err(|e| e.to_string())?;
+                    first = false;
+                }
+                out.write_all(b"\n").map_err(|e| e.to_string())?;
+            }
+        }
+        return out.flush().map_err(|e| e.to_string());
+    }
 
     // `--raw` short-circuits everything below: emit the subgraph exactly as
     // GBZ-base extracted it, every haplotype walk included. This is what the
@@ -150,6 +193,10 @@ struct Config {
     raw: bool,
     /// Reduce this GFA file directly, instead of querying a database.
     gfa_input: Option<String>,
+    /// Emit the reads of this GAF-base that lie on the subgraph, as GAF.
+    reads: Option<String>,
+    /// Keep the reads' base qualities.
+    reads_quality: bool,
 }
 
 impl Config {
@@ -182,6 +229,8 @@ impl Config {
             &format!("fall back to the plain window past this many nodes (default {})", DEFAULT_SNARL_BUDGET),
             "INT",
         );
+        opts.optopt("", "reads", "emit the reads of this GAF-base on the subgraph, as GAF", "FILE");
+        opts.optflag("", "no-quality", "with --reads, leave out base qualities");
         opts.optopt("", "gfa", "reduce this GFA file instead of querying a database", "FILE");
         let matches = opts.parse(&args[1..]).map_err(|x| x.to_string())?;
 
@@ -211,6 +260,8 @@ impl Config {
                 max_variant: max_variant_of(&matches)?,
                 raw: false,
                 gfa_input: Some(gfa),
+                reads: None,
+                reads_quality: true,
             });
         }
 
@@ -254,6 +305,8 @@ impl Config {
             max_variant,
             raw: matches.opt_present("raw"),
             gfa_input: None,
+            reads: matches.opt_str("reads"),
+            reads_quality: !matches.opt_present("no-quality"),
         })
     }
 }

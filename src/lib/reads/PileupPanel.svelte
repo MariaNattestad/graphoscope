@@ -1,0 +1,788 @@
+<script lang="ts">
+	// The read pileup panel: a sample's reads laid out base by base on the graph's
+	// own nodes, under the reference and the haplotypes of the pangenome (pileup.ts
+	// places them; the node columns are the alignment view's, from graph/msa.ts).
+	// The window is the stretch of reference the graph is zoomed in on, or one
+	// centred on the selected node or call.
+	import { untrack } from 'svelte';
+	import type { Gfa } from '../gfa';
+	import { buildMsaGrid } from '../graph/msa';
+	import { baseThemeDark, baseThemeLight, baseFill } from '../graph/colors';
+	import { limits } from '../limits.svelte';
+	import { buildPileup, type PileRead } from './pileup';
+	import type { PlacedRead } from './model';
+	import type { SiteCall } from './calls';
+
+	let {
+		gfa,
+		referenceSample,
+		placed,
+		calls = [],
+		activeCallKey = null,
+		selectedSegId = null,
+		region = null,
+		sampleLabel = 'sample',
+		lightMode = false,
+		loadingFullGraph = false,
+		fullGraphBlocked = false,
+		onClose,
+		onNodeFlash,
+		onReadSelect,
+		onCallSelect,
+		onSettled
+	}: {
+		/** The full graph (every node and haplotype walk), or null while it loads. */
+		gfa: Gfa | null;
+		referenceSample?: string;
+		placed: readonly PlacedRead[];
+		calls?: SiteCall[];
+		activeCallKey?: string | null;
+		/** Node (an id in `gfa`) to centre on when there is no `region`. */
+		selectedSegId?: string | null;
+		region?: { start: number; end: number } | null;
+		sampleLabel?: string;
+		lightMode?: boolean;
+		loadingFullGraph?: boolean;
+		fullGraphBlocked?: boolean;
+		onClose?: () => void;
+		/** A node column was clicked; flash it in the graph. */
+		onNodeFlash?: (segId: string) => void;
+		/** A read was clicked (or cleared); trace it on the graph. */
+		onReadSelect?: (read: PlacedRead | null) => void;
+		onCallSelect?: (key: string) => void;
+		/** Whether the pileup has drawn what it was given. */
+		onSettled?: (settled: boolean) => void;
+	} = $props();
+
+	const theme = $derived(lightMode ? baseThemeLight : baseThemeDark);
+	const hasTarget = $derived(!!region || !!selectedSegId);
+	const usable = $derived(!!gfa && gfa.reduced === undefined);
+
+	const grid = $derived(
+		gfa && usable && hasTarget
+			? buildMsaGrid(gfa, {
+					referenceSample,
+					selectedSegId,
+					window: region ?? undefined,
+					windowBp: 400,
+					maxColumns: limits.maxMsaColumns,
+					maxRows: 300
+				})
+			: null
+	);
+	const ok = $derived(!!grid && !grid.note && grid.blocks.length > 0);
+
+	/** Blocks whose reference row reads the node's reverse strand. */
+	const reversed = $derived.by(() => {
+		const set = new Set<string>();
+		if (!grid || !gfa || !ok) return set;
+		const ref = grid.rows[0];
+		grid.blocks.forEach((b, i) => {
+			const cell = ref?.cells[i];
+			const seq = gfa.segments.get(b.segId)?.seq;
+			if (cell && seq && cell !== seq.toUpperCase()) set.add(b.segId);
+		});
+		return set;
+	});
+	/** The bases each block's columns hold. */
+	const blockSeqs = $derived.by(() => {
+		if (!grid || !gfa || !ok) return [] as string[];
+		return grid.blocks.map((b, i) => {
+			const refCell = grid.rows[0]?.cells[i];
+			if (refCell) return refCell;
+			return (gfa.segments.get(b.segId)?.seq ?? '').toUpperCase();
+		});
+	});
+	const pile = $derived(grid && ok ? buildPileup(grid.blocks, reversed, placed) : null);
+
+	// The pangenome's haplotypes over this window, most carried first: which of the
+	// blocks each group of haplotypes passes through.
+	const HAP_ROWS = 8;
+	const hapRows = $derived.by(() => {
+		if (!grid || !ok) return [];
+		return grid.rows
+			.filter((r) => !r.isReference)
+			.sort((a, b) => b.multiplicity - a.multiplicity)
+			.slice(0, HAP_ROWS);
+	});
+	const hapTotal = $derived(
+		grid && ok ? grid.rows.reduce((s, r) => s + (r.isReference ? 0 : r.multiplicity), 0) : 0
+	);
+
+	/** Column range of each call that lies in the window. */
+	const callBands = $derived.by(() => {
+		if (!grid || !ok) return [];
+		const byId = new Map(grid.blocks.map((b) => [b.segId, b]));
+		const out: { key: string; c0: number; c1: number; site: SiteCall }[] = [];
+		for (const site of calls) {
+			const a = byId.get(site.call.startNode);
+			const b = byId.get(site.call.endNode);
+			if (!a || !b) continue;
+			const colOf = (blk: typeof a, pos: number) =>
+				blk.colStart + (reversed.has(blk.segId) ? blk.bpLen - 1 - pos : pos);
+			const x = colOf(a, site.call.startOffset);
+			const y = colOf(b, site.call.endOffset);
+			out.push({ key: site.call.key, c0: Math.min(x, y), c1: Math.max(x, y) + 1, site });
+		}
+		return out;
+	});
+
+	// --- geometry ---------------------------------------------------------------
+	const GUTTER = 62;
+	const RULER_H = 34;
+	const REF_H = 16;
+	const HAP_H = 7;
+	const COV_H = 46;
+	const hapBand = $derived(hapRows.length ? hapRows.length * HAP_H + 8 : 0);
+	const READS_TOP = $derived(RULER_H + REF_H + hapBand + COV_H + 6);
+	const LETTER_MIN_PX = 7.5;
+
+	let canvasEl: HTMLCanvasElement | undefined = $state();
+	let wrapEl: HTMLDivElement | undefined = $state();
+	let width = $state(800);
+	let height = $state(300);
+	let pxPerBp = $state(4);
+	let panX = $state(0);
+	let scrollY = $state(0);
+	let userAdjusted = false;
+	let selectedRead = $state<PileRead | null>(null);
+	let hover = $state<{ x: number; y: number; lines: string[] } | null>(null);
+
+	const matrixW = $derived(Math.max(10, width - GUTTER));
+	const rowH = $derived(pxPerBp >= LETTER_MIN_PX ? 13 : pxPerBp >= 2 ? 8 : 5);
+	const totalBp = $derived(grid?.totalBp ?? 0);
+	const maxScrollY = $derived(Math.max(0, (pile?.rows ?? 0) * rowH - (height - READS_TOP) + 8));
+
+	function clamp() {
+		const minPan = matrixW - totalBp * pxPerBp - 30;
+		panX = Math.min(30, Math.max(Math.min(30, minPan), panX));
+		scrollY = Math.min(maxScrollY, Math.max(0, scrollY));
+	}
+	function fit() {
+		userAdjusted = false;
+		if (!grid || !ok) return;
+		// Open on the active call or the selected node with room around it; else the
+		// whole window.
+		const band = callBands.find((b) => b.key === activeCallKey);
+		const sel = grid.blocks.find((b) => b.isSelected);
+		let c0 = 0;
+		let c1 = totalBp;
+		if (band && !region) [c0, c1] = [band.c0 - 60, band.c1 + 60];
+		else if (sel && !region) [c0, c1] = [sel.colStart - 40, sel.colStart + sel.bpLen + 40];
+		const span = Math.max(40, c1 - c0);
+		pxPerBp = Math.min(26, Math.max(0.02, matrixW / span));
+		panX = matrixW / 2 - ((c0 + c1) / 2) * pxPerBp;
+		scrollY = 0;
+		clamp();
+	}
+	function zoomBy(f: number, aboutPx?: number) {
+		userAdjusted = true;
+		const px = aboutPx ?? matrixW / 2;
+		const bp = (px - panX) / pxPerBp;
+		pxPerBp = Math.min(26, Math.max(Math.min(0.5, matrixW / Math.max(1, totalBp)), pxPerBp * f));
+		panX = px - bp * pxPerBp;
+		clamp();
+	}
+
+	// Re-fit when the window or what it is centred on changes.
+	let lastKey = '';
+	$effect(() => {
+		const key = `${grid?.window?.start}:${grid?.window?.end}:${grid?.selectedSegId}:${activeCallKey}:${totalBp}`;
+		width;
+		untrack(() => {
+			if (key !== lastKey || !userAdjusted) {
+				lastKey = key;
+				fit();
+			}
+		});
+	});
+
+	$effect(() => {
+		if (!wrapEl) return;
+		const ro = new ResizeObserver(() => {
+			if (!wrapEl) return;
+			width = wrapEl.clientWidth;
+			height = wrapEl.clientHeight;
+		});
+		ro.observe(wrapEl);
+		return () => ro.disconnect();
+	});
+
+	// --- drawing ----------------------------------------------------------------
+	let raf = 0;
+	let drawnKey = $state('');
+	const wantKey = $derived(`${pile?.reads.length}:${totalBp}:${width}:${height}`);
+	$effect(() => {
+		onSettled?.(!gfa ? !loadingFullGraph : drawnKey === wantKey);
+	});
+	$effect(() => {
+		pile;
+		grid;
+		theme;
+		callBands;
+		activeCallKey;
+		pxPerBp;
+		panX;
+		scrollY;
+		width;
+		height;
+		selectedRead;
+		rowH;
+		if (raf) return;
+		raf = requestAnimationFrame(() => {
+			raf = 0;
+			draw();
+		});
+	});
+
+	const strand = $derived(
+		lightMode
+			? { fwd: '#9db4d6', rev: '#d3a9b8', line: '#94a3b8', del: '#0f172a', ins: '#7c3aed', clip: '#d97706', text: '#334155' }
+			: { fwd: '#5b7396', rev: '#8a5f70', line: '#64748b', del: '#e2e8f0', ins: '#c084fc', clip: '#fbbf24', text: '#cbd5e1' }
+	);
+
+	function draw() {
+		if (!canvasEl) return;
+		const ctx = canvasEl.getContext('2d');
+		if (!ctx) return;
+		const dpr = window.devicePixelRatio || 1;
+		if (canvasEl.width !== Math.round(width * dpr) || canvasEl.height !== Math.round(height * dpr)) {
+			canvasEl.width = Math.round(width * dpr);
+			canvasEl.height = Math.round(height * dpr);
+		}
+		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+		ctx.fillStyle = theme.background;
+		ctx.fillRect(0, 0, width, height);
+		if (!grid || !ok || !pile) return;
+
+		const k = pxPerBp;
+		const X = (col: number) => GUTTER + panX + col * k;
+		const c0 = Math.max(0, Math.floor(-panX / k));
+		const c1 = Math.min(totalBp, Math.ceil((matrixW - panX) / k));
+		const letters = k >= LETTER_MIN_PX;
+
+		ctx.save();
+		ctx.beginPath();
+		ctx.rect(GUTTER, 0, matrixW, height);
+		ctx.clip();
+
+		// Node bands and dividers, full height.
+		grid.blocks.forEach((b, i) => {
+			if (b.colStart + b.bpLen < c0 || b.colStart > c1) return;
+			const x0 = X(b.colStart);
+			const x1 = X(b.colStart + b.bpLen);
+			ctx.fillStyle = b.isSelected ? theme.selectedBand : i % 2 ? theme.nodeBandOdd : theme.nodeBandEven;
+			ctx.fillRect(x0, RULER_H, x1 - x0, height - RULER_H);
+			if (!b.isBackbone) {
+				ctx.fillStyle = lightMode ? 'rgba(8,145,178,0.07)' : 'rgba(34,211,238,0.07)';
+				ctx.fillRect(x0, RULER_H, x1 - x0, height - RULER_H);
+			}
+			ctx.strokeStyle = theme.nodeDivider;
+			ctx.lineWidth = 1;
+			ctx.beginPath();
+			ctx.moveTo(Math.round(x0) + 0.5, RULER_H - 6);
+			ctx.lineTo(Math.round(x0) + 0.5, height);
+			ctx.stroke();
+		});
+
+		// Called sites: a band down the whole panel.
+		for (const band of callBands) {
+			if (band.c1 < c0 || band.c0 > c1) continue;
+			const novel = band.site.novel;
+			const color = novel === true ? '244,114,182' : novel === false ? '34,211,238' : '163,163,163';
+			const active = band.key === activeCallKey;
+			const x0 = X(band.c0);
+			const w = Math.max(2, X(band.c1) - x0);
+			ctx.fillStyle = `rgba(${color},${active ? 0.22 : 0.1})`;
+			ctx.fillRect(x0, RULER_H, w, height - RULER_H);
+			ctx.fillStyle = `rgb(${color})`;
+			ctx.fillRect(x0, RULER_H - 4, w, 4);
+		}
+
+		// Ruler: node names, and reference coordinates where there is room.
+		ctx.font = '600 10px ui-sans-serif, system-ui, sans-serif';
+		ctx.textBaseline = 'middle';
+		let lastRight = -Infinity;
+		for (const b of grid.blocks) {
+			if (b.colStart + b.bpLen < c0 || b.colStart > c1) continue;
+			const x0 = Math.max(GUTTER, X(b.colStart));
+			const x1 = X(b.colStart + b.bpLen);
+			if (x1 - x0 < 16) continue;
+			ctx.fillStyle = b.isBackbone ? theme.rulerText : lightMode ? '#0e7490' : '#67e8f9';
+			ctx.textAlign = 'left';
+			if (x0 + 3 > lastRight) {
+				const coord = b.isBackbone && b.refStart != null && x1 - x0 > 110 ? `  ${b.refStart.toLocaleString()}` : '';
+				const text = `${b.simpleName}${coord}`;
+				ctx.fillText(text, x0 + 3, 11);
+				lastRight = x0 + 3 + ctx.measureText(text).width + 6;
+			}
+		}
+
+		// Reference row: the bases of every node's columns.
+		const yRef = RULER_H;
+		if (letters) {
+			ctx.font = `${Math.min(11, Math.floor(k))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+			ctx.textAlign = 'center';
+		}
+		grid.blocks.forEach((b, i) => {
+			if (b.colStart + b.bpLen < c0 || b.colStart > c1) return;
+			const seq = blockSeqs[i];
+			const j0 = Math.max(0, c0 - b.colStart);
+			const j1 = Math.min(b.bpLen, c1 - b.colStart + 1);
+			if (k < 1.5 || !seq) {
+				ctx.fillStyle = theme.gap;
+				ctx.fillRect(X(b.colStart + j0), yRef + 2, (j1 - j0) * k, REF_H - 4);
+				return;
+			}
+			for (let j = j0; j < j1; j++) {
+				const ch = seq[j] ?? 'N';
+				ctx.fillStyle = baseFill(ch, theme);
+				ctx.globalAlpha = letters ? 0.9 : 0.75;
+				ctx.fillRect(X(b.colStart + j), yRef + 1, Math.max(0.5, k - (letters ? 1 : 0)), REF_H - 2);
+				ctx.globalAlpha = 1;
+				if (letters) {
+					ctx.fillStyle = theme.letter;
+					ctx.fillText(ch, X(b.colStart + j) + k / 2, yRef + REF_H / 2 + 0.5);
+				}
+			}
+		});
+
+		// The pangenome's haplotypes: which blocks each group passes through.
+		const yHap = RULER_H + REF_H + 4;
+		hapRows.forEach((row, r) => {
+			const y = yHap + r * HAP_H;
+			grid.blocks.forEach((b, i) => {
+				if (b.colStart + b.bpLen < c0 || b.colStart > c1) return;
+				const x0 = X(b.colStart);
+				const w = b.bpLen * k;
+				if (row.cells[i] == null) {
+					ctx.fillStyle = theme.gap;
+					ctx.fillRect(x0, y + HAP_H / 2 - 0.5, w, 1);
+				} else {
+					ctx.fillStyle = b.isBackbone ? (lightMode ? '#cbd5e1' : '#475569') : lightMode ? '#f59e0b' : '#fbbf24';
+					ctx.fillRect(x0, y + 1, Math.max(1, w), HAP_H - 2);
+				}
+			});
+		});
+
+		// Coverage: reads on each column, with the share that differs from the node
+		// coloured by base (and deletions dark), as in a genome browser.
+		const yCov = RULER_H + REF_H + hapBand;
+		const covMax = Math.max(1, pile.maxDepth);
+		const step = Math.max(1, Math.floor(1 / k));
+		for (let c = c0; c < c1; c += step) {
+			let d = 0;
+			let at = c;
+			for (let j = c; j < Math.min(c1, c + step); j++)
+				if (pile.depth[j] + pile.deleted[j] > d) {
+					d = pile.depth[j] + pile.deleted[j];
+					at = j;
+				}
+			if (d === 0) continue;
+			const x = X(c);
+			const w = Math.max(1, k * step - (k > 3 ? 0.5 : 0));
+			const h = (d / covMax) * (COV_H - 6);
+			const base = yCov + COV_H - 2;
+			ctx.fillStyle = lightMode ? '#cbd5e1' : '#3b4658';
+			ctx.fillRect(x, base - h, w, h);
+			const diff = pile.mismatch[0][at] + pile.mismatch[1][at] + pile.mismatch[2][at] + pile.mismatch[3][at] + pile.deleted[at];
+			if (diff >= 2 && diff / d >= 0.15) {
+				let y = base;
+				const part = (n: number, color: string) => {
+					if (!n) return;
+					const ph = (n / covMax) * (COV_H - 6);
+					ctx.fillStyle = color;
+					ctx.fillRect(x, y - ph, w, ph);
+					y -= ph;
+				};
+				part(pile.mismatch[0][at], theme.A);
+				part(pile.mismatch[1][at], theme.C);
+				part(pile.mismatch[2][at], theme.G);
+				part(pile.mismatch[3][at], theme.T);
+				part(pile.deleted[at], strand.del);
+			}
+			if (pile.inserted[at] >= 2 && pile.inserted[at] / d >= 0.15) {
+				ctx.fillStyle = strand.ins;
+				ctx.fillRect(x - 1, base - h - 3, 2, h + 3);
+			}
+		}
+
+		// Reads.
+		ctx.save();
+		ctx.beginPath();
+		ctx.rect(GUTTER, READS_TOP, matrixW, height - READS_TOP);
+		ctx.clip();
+		const H = rowH - (rowH > 6 ? 2 : 1);
+		if (letters) {
+			ctx.font = `${Math.min(10, Math.floor(k))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+			ctx.textAlign = 'center';
+		}
+		for (const r of pile.reads) {
+			if (r.maxCol < c0 || r.minCol > c1) continue;
+			const y = READS_TOP + r.row * rowH - scrollY;
+			if (y + rowH < READS_TOP || y > height) continue;
+			const isSel = selectedRead?.read === r.read;
+			const lowMq = r.read.aln.mapq < 10;
+			// Connector across what the read skips: other alleles' columns, or a deletion edge.
+			if (r.spans.length > 1) {
+				ctx.strokeStyle = strand.line;
+				ctx.lineWidth = 1;
+				ctx.beginPath();
+				ctx.moveTo(X(r.spans[0].c1), y + H / 2 + 0.5);
+				ctx.lineTo(X(r.spans[r.spans.length - 1].c0), y + H / 2 + 0.5);
+				ctx.stroke();
+			}
+			ctx.fillStyle = r.reverse ? strand.rev : strand.fwd;
+			ctx.globalAlpha = lowMq ? 0.35 : 1;
+			for (const s of r.spans) ctx.fillRect(X(s.c0), y, Math.max(1, (s.c1 - s.c0) * k), H);
+			ctx.globalAlpha = 1;
+			for (const d of r.dels) {
+				ctx.fillStyle = theme.background;
+				ctx.fillRect(X(d.c0), y, (d.c1 - d.c0) * k, H);
+				ctx.fillStyle = strand.del;
+				ctx.fillRect(X(d.c0), y + H / 2 - 0.75, (d.c1 - d.c0) * k, 1.5);
+			}
+			for (const s of r.subs) {
+				if (s.col < c0 || s.col > c1) continue;
+				ctx.fillStyle = baseFill(s.base, theme);
+				ctx.globalAlpha = s.q >= 0 && s.q < 20 ? 0.4 : 1;
+				ctx.fillRect(X(s.col), y, Math.max(1.5, k), H);
+				ctx.globalAlpha = 1;
+				if (letters) {
+					ctx.fillStyle = theme.letter;
+					ctx.fillText(s.base, X(s.col) + k / 2, y + H / 2 + 0.5);
+				}
+			}
+			for (const s of r.ins) {
+				if (s.col < c0 - 1 || s.col > c1 + 1) continue;
+				ctx.fillStyle = s.clip ? strand.clip : strand.ins;
+				ctx.fillRect(X(s.col) - 1, y - 1, 2, H + 2);
+				if (!s.clip && k >= 4) {
+					ctx.fillRect(X(s.col) - 3, y - 1, 6, 1.5);
+					ctx.fillRect(X(s.col) - 3, y + H - 0.5, 6, 1.5);
+				}
+			}
+			if (isSel) {
+				ctx.strokeStyle = lightMode ? '#111827' : '#ffffff';
+				ctx.lineWidth = 1.5;
+				ctx.strokeRect(X(r.minCol) - 1, y - 1, (r.maxCol - r.minCol) * k + 2, H + 2);
+			}
+		}
+		ctx.restore();
+		ctx.restore();
+
+		// Gutter labels.
+		ctx.fillStyle = theme.gutter;
+		ctx.fillRect(0, 0, GUTTER, height);
+		ctx.fillStyle = theme.gutterText;
+		ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
+		ctx.textAlign = 'right';
+		ctx.textBaseline = 'middle';
+		ctx.fillText('node', GUTTER - 6, 11);
+		ctx.fillText('sequence', GUTTER - 6, yRef + REF_H / 2);
+		hapRows.forEach((row, r) => {
+			if (r % 2 === 0 || hapRows.length <= 4)
+				ctx.fillText(`×${row.multiplicity}`, GUTTER - 6, yHap + r * HAP_H + HAP_H / 2);
+		});
+		ctx.fillText(`${pile.maxDepth}×`, GUTTER - 6, yCov + 8);
+		ctx.fillText('depth', GUTTER - 6, yCov + COV_H - 8);
+		ctx.fillText('reads', GUTTER - 6, READS_TOP + 8);
+		drawnKey = wantKey;
+	}
+
+	// --- interaction --------------------------------------------------------------
+	function readAt(px: number, py: number): PileRead | null {
+		if (!pile || px < GUTTER || py < READS_TOP) return null;
+		const row = Math.floor((py - READS_TOP + scrollY) / rowH);
+		const col = (px - GUTTER - panX) / pxPerBp;
+		for (const r of pile.reads) if (r.row === row && col >= r.minCol - 0.5 && col <= r.maxCol + 0.5) return r;
+		return null;
+	}
+	function blockAt(px: number) {
+		if (!grid) return null;
+		const col = (px - GUTTER - panX) / pxPerBp;
+		return grid.blocks.find((b) => col >= b.colStart && col < b.colStart + b.bpLen) ?? null;
+	}
+	function onWheel(e: WheelEvent) {
+		e.preventDefault();
+		userAdjusted = true;
+		const rect = canvasEl!.getBoundingClientRect();
+		if (e.ctrlKey || e.metaKey) zoomBy(2 ** (-e.deltaY * 0.01), e.clientX - rect.left - GUTTER);
+		else {
+			panX -= e.deltaX;
+			scrollY += e.deltaY;
+			clamp();
+		}
+	}
+	let drag: { x: number; y: number; moved: number } | null = null;
+	function onDown(e: PointerEvent) {
+		drag = { x: e.clientX, y: e.clientY, moved: 0 };
+		canvasEl?.setPointerCapture(e.pointerId);
+	}
+	function onMove(e: PointerEvent) {
+		const rect = canvasEl!.getBoundingClientRect();
+		const px = e.clientX - rect.left;
+		const py = e.clientY - rect.top;
+		if (drag) {
+			const dx = e.clientX - drag.x;
+			const dy = e.clientY - drag.y;
+			drag.moved += Math.abs(dx) + Math.abs(dy);
+			drag.x = e.clientX;
+			drag.y = e.clientY;
+			if (drag.moved > 4) {
+				userAdjusted = true;
+				panX += dx;
+				scrollY -= dy;
+				clamp();
+				hover = null;
+			}
+			return;
+		}
+		const r = readAt(px, py);
+		const b = blockAt(px);
+		const lines: string[] = [];
+		if (r) {
+			const a = r.read.aln;
+			lines.push(a.name);
+			lines.push(
+				`${r.reverse ? 'reverse' : 'forward'} strand · MAPQ ${a.mapq} · ${a.len} bp${a.edits ? ` · ${a.edits} base${a.edits === 1 ? '' : 's'} differ from the graph` : ' · matches the graph exactly'}`
+			);
+			if (r.offRef) lines.push('follows an allele that is not on the reference');
+			if (a.clipStart || a.clipEnd) lines.push(`soft-clipped: ${a.clipStart + a.clipEnd} bp`);
+		} else if (b && px >= GUTTER) {
+			const col = Math.floor((px - GUTTER - panX) / pxPerBp);
+			const band = callBands.find((c) => col >= c.c0 && col < c.c1);
+			if (band) lines.push(`call: ${band.site.label}`);
+			const j = col - b.colStart;
+			const where =
+				b.isBackbone && b.refStart != null && grid?.contig
+					? ` · ${grid.contig}:${(b.refStart + j + 1).toLocaleString()}`
+					: b.isBackbone
+						? ''
+						: ' · not on the reference';
+			lines.push(`node ${b.simpleName} (${b.segId})${where}`);
+			if (pile && col >= 0 && col < totalBp) {
+				const parts = [`${pile.depth[col]} reads`];
+				(['A', 'C', 'G', 'T'] as const).forEach((ch, i) => {
+					if (pile.mismatch[i][col]) parts.push(`${pile.mismatch[i][col]} ${ch}`);
+				});
+				if (pile.deleted[col]) parts.push(`${pile.deleted[col]} deleted`);
+				lines.push(parts.join(' · '));
+			}
+		}
+		hover = lines.length ? { x: px, y: py, lines } : null;
+		canvasEl!.style.cursor = r || (py < RULER_H && b) ? 'pointer' : 'default';
+	}
+	function onUp(e: PointerEvent) {
+		const d = drag;
+		drag = null;
+		if (!d || d.moved > 4) return;
+		const rect = canvasEl!.getBoundingClientRect();
+		const px = e.clientX - rect.left;
+		const py = e.clientY - rect.top;
+		if (py < RULER_H + REF_H) {
+			const col = Math.floor((px - GUTTER - panX) / pxPerBp);
+			const band = callBands.find((c) => col >= c.c0 && col < c.c1);
+			if (band && py >= RULER_H - 6) onCallSelect?.(band.key);
+			else {
+				const b = blockAt(px);
+				if (b) onNodeFlash?.(b.segId);
+			}
+			return;
+		}
+		const r = readAt(px, py);
+		selectedRead = r && selectedRead?.read !== r.read ? r : null;
+		onReadSelect?.(selectedRead?.read ?? null);
+	}
+	$effect(() => {
+		// A new window drops the selected read.
+		grid;
+		untrack(() => {
+			if (selectedRead) {
+				selectedRead = null;
+				onReadSelect?.(null);
+			}
+		});
+	});
+	$effect(() => {
+		return () => onReadSelect?.(null);
+	});
+
+	const offRefReads = $derived(pile ? pile.reads.filter((r) => r.offRef).length : 0);
+</script>
+
+<section class="pile" class:light={lightMode}>
+	<header>
+		<div class="title">
+			<span class="badge">Reads</span>
+			<span class="who">{sampleLabel}</span>
+			{#if ok && grid && pile}
+				<span class="dim">
+					{#if grid.contig && grid.window}{grid.contig}:{Math.round(grid.window.start).toLocaleString()}–{Math.round(
+							grid.window.end
+						).toLocaleString()} ·{/if}
+					{pile.reads.length.toLocaleString()} reads{#if offRefReads}, <b>{offRefReads.toLocaleString()}</b> on alleles off the
+						reference{/if}{#if pile.hidden}
+						· {pile.hidden.toLocaleString()} more not shown{/if}
+					{#if hapTotal}· above them, {hapTotal.toLocaleString()} pangenome haplotypes{/if}
+				</span>
+			{:else if !usable}
+				<span class="dim">
+					{#if fullGraphBlocked}the full graph is too heavy to load on this device{:else if loadingFullGraph}loading
+						the full graph…{:else}needs the full graph{/if}
+				</span>
+			{:else if grid?.note}
+				<span class="dim">{grid.note}</span>
+			{:else}
+				<span class="dim">Zoom the graph in, or select a node or a call, to see its reads base by base.</span>
+			{/if}
+		</div>
+		<div class="controls">
+			{#if ok}
+				<span class="key"><i style="background:{strand.fwd}"></i>forward</span>
+				<span class="key"><i style="background:{strand.rev}"></i>reverse</span>
+				<span class="key"><i style="background:{theme.T}"></i>differs from the graph</span>
+				<span class="key"><i style="background:{strand.ins}"></i>insertion</span>
+				<button onclick={() => zoomBy(1 / 1.6)} title="Zoom out" aria-label="Zoom out">−</button>
+				<button onclick={() => zoomBy(1.6)} title="Zoom in" aria-label="Zoom in">+</button>
+				<button onclick={fit} title="Fit">Fit</button>
+			{/if}
+			{#if onClose}<button class="close" title="Close the reads panel" onclick={onClose}>✕</button>{/if}
+		</div>
+	</header>
+	<div class="canvas-wrap" bind:this={wrapEl}>
+		<canvas
+			bind:this={canvasEl}
+			onwheel={onWheel}
+			onpointerdown={onDown}
+			onpointermove={onMove}
+			onpointerup={onUp}
+			onpointerleave={() => (hover = null)}
+		></canvas>
+		{#if hover}
+			<div
+				class="tip"
+				style="left:{Math.min(width - 330, hover.x + 14)}px; top:{hover.y > height - 90 ? hover.y - 16 - hover.lines.length * 16 : hover.y + 16}px"
+			>
+				{#each hover.lines as line, i (i)}<div class:first={i === 0}>{line}</div>{/each}
+			</div>
+		{/if}
+	</div>
+</section>
+
+<style>
+	.pile {
+		display: flex;
+		flex-direction: column;
+		height: 100%;
+		min-height: 0;
+		background: #0b0d12;
+		color: #e5e7eb;
+		font-size: 0.78rem;
+	}
+	.pile.light {
+		background: #fff;
+		color: #1f2937;
+	}
+	header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+		padding: 0.3rem 0.6rem;
+		border-bottom: 1px solid rgba(148, 163, 184, 0.25);
+		flex: 0 0 auto;
+	}
+	.title {
+		display: flex;
+		align-items: baseline;
+		gap: 0.5rem;
+		min-width: 0;
+		overflow: hidden;
+		white-space: nowrap;
+	}
+	.badge {
+		background: #0e7490;
+		color: #fff;
+		font-weight: 700;
+		font-size: 0.68rem;
+		padding: 0.1rem 0.4rem;
+		border-radius: 4px;
+		letter-spacing: 0.03em;
+	}
+	.who {
+		font-weight: 600;
+	}
+	.dim {
+		opacity: 0.72;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.controls {
+		display: flex;
+		align-items: center;
+		gap: 0.45rem;
+		flex: 0 0 auto;
+	}
+	.key {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.25rem;
+		font-size: 0.68rem;
+		opacity: 0.8;
+		white-space: nowrap;
+	}
+	.key i {
+		width: 9px;
+		height: 9px;
+		border-radius: 2px;
+		display: inline-block;
+	}
+	button {
+		font: inherit;
+		font-size: 0.72rem;
+		color: inherit;
+		background: rgba(148, 163, 184, 0.16);
+		border: 1px solid rgba(148, 163, 184, 0.3);
+		border-radius: 4px;
+		padding: 0.08rem 0.45rem;
+		cursor: pointer;
+	}
+	button:hover {
+		background: rgba(148, 163, 184, 0.3);
+	}
+	.canvas-wrap {
+		position: relative;
+		flex: 1 1 auto;
+		min-height: 0;
+		overflow: hidden;
+	}
+	canvas {
+		width: 100%;
+		height: 100%;
+		display: block;
+		touch-action: none;
+	}
+	.tip {
+		position: absolute;
+		pointer-events: none;
+		max-width: 320px;
+		background: rgba(15, 23, 42, 0.95);
+		color: #e5e7eb;
+		border: 1px solid rgba(148, 163, 184, 0.35);
+		border-radius: 5px;
+		padding: 0.3rem 0.5rem;
+		font-size: 0.7rem;
+		line-height: 1.35;
+		z-index: 3;
+	}
+	.tip .first {
+		font-weight: 600;
+		word-break: break-all;
+	}
+	@media (max-width: 900px) {
+		.key {
+			display: none;
+		}
+	}
+</style>

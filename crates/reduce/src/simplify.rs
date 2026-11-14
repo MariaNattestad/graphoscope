@@ -599,9 +599,11 @@ pub fn plan_unchop(graph: &Graph) -> UnchopPlan {
         let mut seq: Vec<u8> = Vec::new();
         let mut has_seq = true;
         let mut length = 0;
+        let mut member_lens: Vec<usize> = Vec::with_capacity(members.len());
         for &m in &members {
             let s = &graph.segments[graph.index[&m] as usize];
             length += s.seq.len();
+            member_lens.push(s.seq.len());
             if s.seq.is_empty() {
                 has_seq = false;
             } else {
@@ -614,6 +616,7 @@ pub fn plan_unchop(graph: &Graph) -> UnchopPlan {
         }
         segments.push(OutSegment {
             members,
+            member_lens,
             seq: if has_seq { seq } else { Vec::new() },
             length,
         });
@@ -626,6 +629,7 @@ pub fn plan_unchop(graph: &Graph) -> UnchopPlan {
             out_of.insert(seg.id, idx);
             segments.push(OutSegment {
                 members: vec![seg.id],
+                member_lens: vec![seg.seq.len()],
                 seq: seg.seq.clone(),
                 length: seg.seq.len(),
             });

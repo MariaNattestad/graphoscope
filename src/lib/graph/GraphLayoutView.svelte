@@ -24,6 +24,13 @@
 	import GraphCanvas, { type CanvasSkip, type CanvasApi } from './GraphCanvas.svelte';
 	import LayoutModePicker from './LayoutModePicker.svelte';
 	import MsaPanel from './MsaPanel.svelte';
+	import PileupPanel from '../reads/PileupPanel.svelte';
+	import SampleBox from '../reads/SampleBox.svelte';
+	import CallCard from '../reads/CallCard.svelte';
+	import { buildReadTrack, buildNodePlaces, type PlacedRead } from '../reads/model';
+	import { placeCalls } from '../reads/calls';
+	import type { SampleData } from '../reads/sample';
+	import type { CanvasCall } from './GraphCanvas.svelte';
 	import QueryReport from './QueryReport.svelte';
 	import { computeBubbles } from './bubbles';
 	import { looseEnds } from './exitCues';
@@ -79,6 +86,7 @@
 		hasTraversals = true,
 		windowedSubgraph = false,
 		initialView = { marks: [] },
+		sample = null,
 		onParams,
 		onRenderState,
 		onWarnings
@@ -168,6 +176,9 @@
 		 * at mount; range/select/pin/msa are applied once, after the first layout of a
 		 * settled graph. `marks` are drawn for as long as they're passed. */
 		initialView?: GraphViewParams;
+		/** A sequenced sample to lay over the graph: its reads on this window and
+		 * its variant calls. Null on a graph with no sample. */
+		sample?: SampleData | null;
 		/** This view's settings changed: the URL parameters to set or remove, so the
 		 * address bar keeps reproducing what's on screen. */
 		onParams?: (patch: ParamPatch) => void;
@@ -422,6 +433,7 @@
 	// graph is zoomed in that far (reference-based layouts), otherwise a window
 	// centred on the selected node.
 	function openMsaFromInspector() {
+		pileupOpen = false;
 		msaRegion = viewRange && viewFitsMsa ? { start: viewRange.start, end: viewRange.end } : null;
 		msaOpen = true;
 		if (!msaGfa && discoAvailable && !discoLoading) onRequestDiscoGraph?.();
@@ -431,6 +443,85 @@
 			source: msaRegion ? 'view' : 'node'
 		});
 	}
+
+	// ---- A sample over the graph: reads and calls --------------------------------
+	// Reads are placed on the graph as drawn (depth along each node, reads across
+	// each link), so Simplify on or off both show them; the base-level pileup
+	// reads the full graph, like the MSA view.
+	let showDepth = $state(untrack(() => initialView.depth) ?? true);
+	const readTrack = $derived(
+		sample?.reads ? buildReadTrack(sample.reads.reads, sample.reads.nodeLengths, gfa, referenceSample) : null
+	);
+	const siteCalls = $derived(sample?.calls ? placeCalls(sample.calls, gfa, msaGfa, referenceSample) : []);
+	const canvasCalls = $derived.by((): CanvasCall[] =>
+		siteCalls.map((c) => ({
+			key: c.call.key,
+			seg: c.seg,
+			frac: (c.segOffset + 0.5) / Math.max(1, gfa.segments.get(c.seg)?.length ?? 1),
+			hom: c.hom,
+			novel: c.novel,
+			label: c.label
+		}))
+	);
+	let selectedCallKey = $state<string | null>(null);
+	const selectedCall = $derived(
+		selectedCallKey ? (siteCalls.find((c) => c.call.key === selectedCallKey) ?? null) : null
+	);
+	// Calls are compared with the pangenome's haplotypes, which need the full graph.
+	$effect(() => {
+		if (selectedCall && !msaGfa && discoAvailable && !discoLoading) untrack(() => onRequestDiscoGraph?.());
+	});
+
+	// The pileup shares the split under the graph with the MSA view. It follows the
+	// graph: the stretch of reference in view when that is a few kb or less,
+	// otherwise a window around the selected call or node.
+	let pileupOpen = $state(false);
+	let pileupSettled = $state(true);
+	let pileupRegion = $state<{ start: number; end: number } | null>(null);
+	let pileupTimer: ReturnType<typeof setTimeout> | null = null;
+	$effect(() => {
+		if (!pileupOpen) return;
+		const call = selectedCall;
+		const next =
+			viewRange && viewFitsMsa
+				? { start: viewRange.start, end: viewRange.end }
+				: call?.refStart != null
+					? { start: call.refStart - 200, end: (call.refEnd ?? call.refStart + 1) + 200 }
+					: null;
+		// Panning the graph reports a new range every frame; settle before rebuilding.
+		if (pileupTimer) clearTimeout(pileupTimer);
+		pileupTimer = setTimeout(() => {
+			pileupTimer = null;
+			if (next?.start !== pileupRegion?.start || next?.end !== pileupRegion?.end) pileupRegion = next;
+		}, 180);
+	});
+	function openPileup() {
+		msaOpen = false;
+		msaRegion = null;
+		pileupOpen = true;
+		if (!msaGfa && discoAvailable && !discoLoading) onRequestDiscoGraph?.();
+	}
+	/** Select a call, bring it into view and show its reads. */
+	function focusCall(key: string, zoom: boolean) {
+		selectedCallKey = key;
+		selected = null;
+		inspectorDismissed = false;
+		const c = siteCalls.find((x) => x.call.key === key);
+		if (zoom && c?.refStart != null && locusWindow) {
+			const pad = 400;
+			canvasApi?.zoomToRange({ contig: locusWindow.contig, start: c.refStart - pad, end: (c.refEnd ?? c.refStart) + pad });
+		}
+	}
+	// A read clicked in the pileup, traced on the graph through the nodes it follows.
+	let tracedRead = $state<PlacedRead | null>(null);
+	const tracedReadPath = $derived.by((): { path: DiscoStep[]; color: string }[] => {
+		if (!tracedRead) return [];
+		const path = projectWalkOnto(tracedRead.aln.steps, origToDisplayed);
+		return path ? [{ path, color: '#facc15' }] : [];
+	});
+	const nodePlaces = $derived(buildNodePlaces(gfa));
+	/** Reads on the selected node, for the inspector. */
+	const selectedDepth = $derived(selected && readTrack ? (readTrack.depth.get(selected) ?? null) : null);
 
 	// Full-graph node id → the node on screen that stands for it (itself, or the
 	// folded / unchopped node that absorbed it). Nodes dropped from view are absent.
@@ -1088,7 +1179,8 @@
 	// traces are always layered on, so a walk picked in the MSA view stays lit.
 	const overlayPaths = $derived([
 		...(hoverMode === 'walk' && walkHoverPaths.length > 0 ? walkHoverPaths : discoPaths),
-		...msaWalkPaths
+		...msaWalkPaths,
+		...tracedReadPath
 	]);
 	const traceActive = $derived(overlayPaths.length > 0);
 	// Show the button whenever disco is either already possible or loadable.
@@ -1533,7 +1625,8 @@
 						inspectorDismissed = false;
 					} else warn(`select=${v.select}: there's no node with that id in this graph.`);
 				}
-				if (v.msa) {
+				if (v.pileup && sample) openPileup();
+				else if (v.msa) {
 					msaRegion = viewRange && viewFitsMsa ? { start: viewRange.start, end: viewRange.end } : null;
 					msaOpen = true;
 					if (!msaGfa && discoAvailable && !discoLoading) onRequestDiscoGraph?.();
@@ -1597,6 +1690,8 @@
 			genes: showGeneTrack ? null : '0',
 			labels: lengthLabelMinBp === LENGTH_LABEL_DEFAULT ? null : formatLengthLabels(lengthLabelMinBp),
 			msa: msaOpen ? '1' : null,
+			pileup: pileupOpen ? '1' : null,
+			depth: showDepth ? null : '0',
 			select: selected,
 			pin: pinsApplied ? (pinnedKeys.length ? pinnedKeys.map(pinName) : null) : (initialView.pin ?? null),
 			range: viewMoved && viewRange ? formatRange(viewRange) : null
@@ -1613,7 +1708,13 @@
 		if (!onRenderState) return;
 		const stage = querying || sitesLoading ? 'querying' : !layoutIsCurrent || computing ? 'layout' : 'drawing';
 		const waiting =
-			genesLoading || !initialApplied || !pinsApplied || (msaOpen && discoLoading) || !canvasApi;
+			genesLoading ||
+			!initialApplied ||
+			!pinsApplied ||
+			((msaOpen || pileupOpen) && discoLoading) ||
+			(pileupOpen && !pileupSettled) ||
+			sample?.readsStatus === 'loading' ||
+			!canvasApi;
 		const api = canvasApi;
 		untrack(() => onRenderState(stage, { layoutMs: ms }));
 		if (stage !== 'drawing' || waiting || !api) return;
@@ -1825,6 +1926,19 @@
 				</div>
 			{/if}
 			{#if sideTab === 'inspect'}
+			{#if sample}
+				<SampleBox
+					{sample}
+					track={readTrack}
+					calls={siteCalls}
+					walksLoaded={!!msaGfa}
+					bind:showDepth
+					{pileupOpen}
+					{selectedCallKey}
+					onPileup={() => (pileupOpen ? (pileupOpen = false) : openPileup())}
+					onCall={(key) => focusCall(key, true)}
+				/>
+			{/if}
 			<!-- Hover mode: what pointing at a node does, over and above the tooltip.
 			     Info (default) keeps hover cheap; Bubbles and Walks each build an index
 			     over the graph, so they read as opt-in and warn on a large locus. -->
@@ -2327,7 +2441,7 @@
 					<button class="cgm-dismiss" onclick={dismissContextGlow} aria-label="Dismiss">Dismiss</button>
 				</div>
 			{/if}
-			<div class="stage" class:msa-open={msaOpen}>
+			<div class="stage" class:msa-open={msaOpen || pileupOpen}>
 				{#if displayLayout}
 					<GraphCanvas
 						layout={displayLayout}
@@ -2362,6 +2476,15 @@
 						onViewMoved={(m) => (viewMoved = m)}
 						onViewRange={(r) => (viewRange = r)}
 						marks={initialView.marks}
+						sampleDepth={showDepth && readTrack ? readTrack.depth : null}
+						sampleLinks={showDepth && readTrack ? readTrack.linkReads : null}
+						sampleBaseline={readTrack?.baseline ?? 0}
+						calls={canvasCalls}
+						activeCallKey={selectedCallKey}
+						onSelectCall={(key) => {
+							if (key) focusCall(key, false);
+							else selectedCallKey = null;
+						}}
 						onSelectSegment={(id) => {
 							selected = id;
 							if (id) {
@@ -2519,12 +2642,69 @@
 				</div>
 			{/if}
 
+			{#if pileupOpen && sample}
+				<div class="msa-split" style="height:{msaHeight}px">
+					<div
+						class="msa-resize"
+						onpointerdown={startMsaResize}
+						role="separator"
+						aria-label="Resize the reads panel"
+						title="Drag to resize"
+					></div>
+					<div class="msa-split-inner">
+						<PileupPanel
+							gfa={msaGfa}
+							{referenceSample}
+							placed={readTrack?.placed ?? []}
+							calls={siteCalls}
+							activeCallKey={selectedCallKey}
+							selectedSegId={msaSelected}
+							region={pileupRegion}
+							sampleLabel={sample.label}
+							{lightMode}
+							loadingFullGraph={discoLoading && !msaGfa}
+							fullGraphBlocked={!msaGfa && !discoAvailable}
+							onClose={() => {
+								pileupOpen = false;
+								pileupRegion = null;
+							}}
+							onNodeFlash={flashGraphNode}
+							onReadSelect={(r) => (tracedRead = r)}
+							onCallSelect={(key) => focusCall(key, false)}
+							onSettled={(v) => (pileupSettled = v)}
+						/>
+					</div>
+				</div>
+			{/if}
+
+				{#if selectedCall && !inspectorDismissed}
+					<div class="inspector">
+						<div class="insp-head">
+							<span class="insp-title">Variant call</span>
+							<button class="insp-close" onclick={() => (inspectorDismissed = true)} aria-label="Close">×</button>
+						</div>
+						<CallCard
+							site={selectedCall}
+							contig={locusWindow?.contig ?? null}
+							sampleLabel={sample?.label ?? 'sample'}
+							walksLoading={discoLoading && !msaGfa}
+							walksUnavailable={!msaGfa && !discoAvailable}
+							onShowReads={() => {
+								focusCall(selectedCall.call.key, true);
+								openPileup();
+							}}
+						/>
+					</div>
+				{/if}
+
 				<!-- Node inspector: lives OUTSIDE .stage (which clips with overflow:hidden)
 				     so on mobile it can drop below the graph instead of overlapping it. On
 				     desktop it still floats over the graph's top-left corner — absolute,
 				     anchored to .stage-col. The × only hides the box (keeping the frozen
 				     highlight lit); clicking the empty graph clears the selection. -->
-				{#if selected && !inspectorDismissed && hoverMode !== 'none'}
+				{#if selectedCall && !inspectorDismissed}
+					<!-- the call card above -->
+				{:else if selected && !inspectorDismissed && hoverMode !== 'none'}
 					<div class="inspector">
 						<div class="insp-head">
 							<span class="insp-title">Node</span>

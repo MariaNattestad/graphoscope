@@ -102,6 +102,29 @@ export const PARAMS: ParamDoc[] = [
 	},
 	{ name: 'msa', pages: ['locus', 'gfa'], values: '1', description: 'Open the alignment panel under the graph.' },
 	{
+		name: 'db',
+		pages: ['locus'],
+		values: 'https URL',
+		description:
+			'Query this GBZ-base (.gbz.db) instead of the hosted graph. `ref` still names its reference sample and gene map. It must allow CORS and range requests.'
+	},
+	{
+		name: 'reads',
+		pages: ['locus'],
+		values: 'https URL',
+		description:
+			'A GAF-base (.gaf.db) of reads aligned to the graph. Their depth is drawn along the nodes and links, and the pileup shows them base by base.'
+	},
+	{
+		name: 'calls',
+		pages: ['locus'],
+		values: 'https URL',
+		description: 'Variant calls in graph coordinates (a pgcall .calls.tsv), marked on the nodes they sit on.'
+	},
+	{ name: 'sample', pages: ['locus'], values: 'name', description: 'What to call the sample whose reads and calls are loaded.' },
+	{ name: 'depth', pages: ['locus'], values: '1 | 0', description: 'Draw read depth on the graph when reads are loaded. Default 1.' },
+	{ name: 'pileup', pages: ['locus'], values: '1', description: 'Open the read pileup under the graph (needs `reads`).' },
+	{
 		name: 'mark',
 		pages: ['locus', 'gfa'],
 		values: 'contig:start-end,label (repeatable)',
@@ -217,6 +240,10 @@ export interface GraphViewParams {
 	select?: string;
 	pin?: string[];
 	msa?: boolean;
+	/** Draw the sample's read depth on the graph. */
+	depth?: boolean;
+	/** Open the read pileup under the graph. */
+	pileup?: boolean;
 	marks: Mark[];
 }
 
@@ -280,7 +307,7 @@ export function parseParams(p: URLSearchParams, page: ParamPage): ParsedParams {
 		if (c) graph.color = c;
 		else bad('color', v, doc('color'));
 	}
-	for (const name of ['genes', 'exits', 'msa', 'chrome'] as const) {
+	for (const name of ['genes', 'exits', 'msa', 'depth', 'pileup', 'chrome'] as const) {
 		if (!known.has(name) || (v = one(name)) == null) continue;
 		const b = parseBool(v);
 		if (b == null) bad(name, v, '1 or 0');
@@ -341,11 +368,11 @@ export function applyPatch(p: URLSearchParams, patch: ParamPatch): URLSearchPara
 	return p;
 }
 
-/** Query string with `:` and `,` left readable — URLSearchParams escapes them,
+/** Query string with `:`, `,` and `/` left readable — URLSearchParams escapes them,
  * which turns chr1:1,000-2,000 into chr1%3A1%2C000-2%2C000. Both are legal in
  * a query component, and a legible link is the point. */
 export function formatQuery(p: URLSearchParams): string {
-	return p.toString().replace(/%3A/gi, ':').replace(/%2C/gi, ',');
+	return p.toString().replace(/%3A/gi, ':').replace(/%2C/gi, ',').replace(/%2F/gi, '/');
 }
 
 export function formatRange(r: GenomicRange): string {

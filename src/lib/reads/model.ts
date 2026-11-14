@@ -1,0 +1,301 @@
+// Places read alignments on the graph. A GAF record says "this read follows this
+// walk, with these differences"; `placeRead` turns that into the stretch of each
+// node the read covers and where on each node it differs. `buildReadTrack` then
+// adds the reads up into what the graph view draws: read depth along every
+// drawn node, and how many reads cross every drawn link.
+//
+// Everything a read differs by here is a difference from the graph walk it was
+// aligned to, not from the reference: a read that follows an alternate allele
+// already in the graph covers that allele's node and has no difference there.
+//
+// Pure (no Svelte, no DOM) so it is unit-tested directly.
+
+import type { Gfa, Orient } from '../gfa';
+import type { ReadAln } from './gaf';
+
+const COMP: Record<string, string> = { A: 'T', C: 'G', G: 'C', T: 'A', N: 'N' };
+export const complement = (b: string) => COMP[b] ?? b;
+export function revcomp(seq: string): string {
+	let out = '';
+	for (let i = seq.length - 1; i >= 0; i--) out += complement(seq[i]);
+	return out;
+}
+
+/** The part of one node a read covers. Coordinates are on the node's forward
+ * strand, whichever way the read crosses it. */
+export interface ReadPiece {
+	id: string;
+	orient: Orient;
+	start: number;
+	end: number;
+}
+
+export interface ReadSub {
+	id: string;
+	/** Forward-strand offset on the node. */
+	pos: number;
+	/** The node's base and the read's, both as the node's forward strand reads. */
+	ref: string;
+	alt: string;
+	/** Phred quality of the read base, or -1 when qualities aren't carried. */
+	q: number;
+}
+
+export interface ReadIns {
+	id: string;
+	/** The inserted bases sit just before this forward-strand offset. */
+	pos: number;
+	/** Inserted bases, as the node's forward strand reads. */
+	seq: string;
+	/** A soft clip (unaligned read end) rather than an insertion. */
+	clip: boolean;
+}
+
+export interface ReadDel {
+	id: string;
+	start: number;
+	end: number;
+}
+
+export interface PlacedRead {
+	aln: ReadAln;
+	pieces: ReadPiece[];
+	subs: ReadSub[];
+	ins: ReadIns[];
+	dels: ReadDel[];
+}
+
+/** Place one read on its nodes. Null when a node's length is unknown or the
+ * difference string runs past the walk. */
+export function placeRead(aln: ReadAln, nodeLength: (id: string) => number | undefined): PlacedRead | null {
+	const pieces: ReadPiece[] = [];
+	const subs: ReadSub[] = [];
+	const ins: ReadIns[] = [];
+	const dels: ReadDel[] = [];
+	let step = 0;
+	let len = nodeLength(aln.steps[0].id);
+	if (len == null) return null;
+	// Offset on the current node, in the direction the read crosses it.
+	let off = aln.pathStart;
+	let pieceFrom = off;
+	let readPos = 0;
+	const fwd = (o: number) => (aln.steps[step].orient === '+' ? o : len! - o);
+	const closePiece = () => {
+		if (off > pieceFrom) {
+			const s = aln.steps[step];
+			const [a, b] = s.orient === '+' ? [pieceFrom, off] : [len! - off, len! - pieceFrom];
+			pieces.push({ id: s.id, orient: s.orient, start: a, end: b });
+		}
+	};
+	/** Move on to the next node when the current one is used up. */
+	const advance = (): boolean => {
+		while (off >= len!) {
+			closePiece();
+			if (step + 1 >= aln.steps.length) return false;
+			step++;
+			len = nodeLength(aln.steps[step].id);
+			if (len == null) return false;
+			off = 0;
+			pieceFrom = 0;
+		}
+		return true;
+	};
+	const phred = (i: number) => (aln.qual ? aln.qual.charCodeAt(i) - 33 : -1);
+
+	for (let k = 0; k < aln.cs.length; k++) {
+		const op = aln.cs[k];
+		if (op.op === '+') {
+			const rev = aln.steps[step].orient === '-';
+			// An insertion at a node's end belongs to that end, not to the next node.
+			ins.push({
+				id: aln.steps[step].id,
+				pos: fwd(off),
+				seq: rev ? revcomp(op.seq) : op.seq,
+				clip: k === 0 || k === aln.cs.length - 1
+			});
+			readPos += op.seq.length;
+			continue;
+		}
+		let left = op.op === '*' ? 1 : op.len;
+		while (left > 0) {
+			if (!advance()) return len == null ? null : pieces.length ? { aln, pieces, subs, ins, dels } : null;
+			const take = Math.min(left, len! - off);
+			const s = aln.steps[step];
+			if (op.op === '*') {
+				const rev = s.orient === '-';
+				subs.push({
+					id: s.id,
+					pos: rev ? len! - off - 1 : off,
+					ref: rev ? complement(op.ref) : op.ref,
+					alt: rev ? complement(op.alt) : op.alt,
+					q: phred(readPos)
+				});
+			} else if (op.op === '-') {
+				const [a, b] = s.orient === '+' ? [off, off + take] : [len! - off - take, len! - off];
+				dels.push({ id: s.id, start: a, end: b });
+			}
+			off += take;
+			left -= take;
+			if (op.op !== '-') readPos += take;
+		}
+	}
+	closePiece();
+	return pieces.length ? { aln, pieces, subs, ins, dels } : null;
+}
+
+// ---- adding reads up over the drawn graph ----------------------------------
+
+/** Where an original node sits on the segment the graph view draws for it. */
+export interface NodePlace {
+	seg: string;
+	/** Offset of the node's first base on the drawn segment. */
+	offset: number;
+	/** Position among the drawn segment's members. */
+	index: number;
+}
+
+/** Original node id → its place on a drawn segment: itself, or the merged run
+ * that absorbed it. Nodes Simplify removed are not in the map. */
+export function buildNodePlaces(gfa: Gfa): Map<string, NodePlace> {
+	const places = new Map<string, NodePlace>();
+	for (const seg of gfa.segments.values()) {
+		if (!seg.members || !seg.memberLengths) {
+			places.set(seg.id, { seg: seg.id, offset: 0, index: 0 });
+			continue;
+		}
+		let offset = 0;
+		seg.members.forEach((m, index) => {
+			places.set(m, { seg: seg.id, offset, index });
+			offset += seg.memberLengths![index] ?? 0;
+		});
+	}
+	return places;
+}
+
+/** Depth bins are this many bp wide at most; a short node gets one bin. */
+export const DEPTH_BIN_BP = 20;
+
+export interface SegDepth {
+	/** Mean read depth over the segment. */
+	mean: number;
+	/** Depth along the segment, forward strand, in equal bins. */
+	bins: Float32Array;
+	/** Reads with at least one aligned base on the segment. */
+	reads: number;
+	/** Of those, reads with mapping quality 0 (placed here by a coin toss). */
+	mapq0: number;
+}
+
+export interface ReadTrack {
+	placed: PlacedRead[];
+	/** Reads the query returned that could not be placed (should be none). */
+	unplaced: number;
+	/** Drawn segment id → depth. Segments no read touches are absent. */
+	depth: Map<string, SegDepth>;
+	/** `${from}>${to}` (both orders) of drawn segments → reads that cross from
+	 * one straight to the other. */
+	linkReads: Map<string, number>;
+	/** Depth a single-copy stretch of this sample has here: the median over the
+	 * reference path's bins. 0 when there are no reads. */
+	baseline: number;
+	/** Reads with aligned bases on nodes Simplify removed (small alleles). */
+	onRemoved: number;
+}
+
+export function buildReadTrack(
+	reads: readonly ReadAln[],
+	nodeLengths: Map<string, number>,
+	gfa: Gfa,
+	referenceSample?: string
+): ReadTrack {
+	const places = buildNodePlaces(gfa);
+	const lengthOf = (id: string) => nodeLengths.get(id) ?? gfa.segments.get(id)?.length;
+	const placed: PlacedRead[] = [];
+	let unplaced = 0;
+	for (const aln of reads) {
+		const p = placeRead(aln, lengthOf);
+		if (p) placed.push(p);
+		else unplaced++;
+	}
+
+	const sums = new Map<string, { bins: Float32Array; binBp: number; bp: number; reads: number; mapq0: number }>();
+	const sumFor = (seg: string) => {
+		let s = sums.get(seg);
+		if (!s) {
+			const len = gfa.segments.get(seg)?.length ?? 1;
+			const n = Math.max(1, Math.ceil(len / DEPTH_BIN_BP));
+			sums.set(seg, (s = { bins: new Float32Array(n), binBp: len / n, bp: 0, reads: 0, mapq0: 0 }));
+		}
+		return s;
+	};
+	const linkReads = new Map<string, number>();
+	const bump = (a: string, b: string) => {
+		linkReads.set(`${a}>${b}`, (linkReads.get(`${a}>${b}`) ?? 0) + 1);
+		if (a !== b) linkReads.set(`${b}>${a}`, (linkReads.get(`${b}>${a}`) ?? 0) + 1);
+	};
+	let onRemoved = 0;
+	const touched = new Set<string>();
+	for (const r of placed) {
+		touched.clear();
+		let prev: { place: NodePlace; orient: Orient } | null = null;
+		let removed = false;
+		for (const piece of r.pieces) {
+			const place = places.get(piece.id);
+			if (!place) {
+				removed = true;
+				continue;
+			}
+			const s = sumFor(place.seg);
+			const a = place.offset + piece.start;
+			const b = place.offset + piece.end;
+			s.bp += b - a;
+			for (let i = Math.floor(a / s.binBp); i < s.bins.length && i * s.binBp < b; i++) {
+				s.bins[i] += Math.min(b, (i + 1) * s.binBp) - Math.max(a, i * s.binBp);
+			}
+			if (!touched.has(place.seg)) {
+				touched.add(place.seg);
+				s.reads++;
+				if (r.aln.mapq === 0) s.mapq0++;
+			}
+			if (prev) {
+				// Moving along inside one drawn segment is not a link; anything else is,
+				// a loop back into the same segment included.
+				const inside =
+					prev.place.seg === place.seg &&
+					prev.orient === piece.orient &&
+					(piece.orient === '+' ? place.index > prev.place.index : place.index < prev.place.index);
+				if (!inside) bump(prev.place.seg, place.seg);
+			}
+			prev = { place, orient: piece.orient };
+		}
+		if (removed) onRemoved++;
+	}
+
+	const depth = new Map<string, SegDepth>();
+	for (const [seg, s] of sums) {
+		const len = gfa.segments.get(seg)?.length ?? 1;
+		for (let i = 0; i < s.bins.length; i++) s.bins[i] /= s.binBp;
+		depth.set(seg, { mean: s.bp / Math.max(1, len), bins: s.bins, reads: s.reads, mapq0: s.mapq0 });
+	}
+
+	// Baseline: the median bin along the reference walk, so a deletion or a
+	// duplication in the sample doesn't move it.
+	const ref =
+		gfa.walks.find((w) => w.sample === referenceSample) ?? gfa.walks.find((w) => w.kind !== 'synthetic') ?? null;
+	const refBins: number[] = [];
+	const seen = new Set<string>();
+	for (const step of ref?.steps ?? []) {
+		if (seen.has(step.id)) continue;
+		seen.add(step.id);
+		const d = depth.get(step.id);
+		if (d) for (const v of d.bins) refBins.push(v);
+		else {
+			const len = gfa.segments.get(step.id)?.length ?? 0;
+			for (let i = 0; i < Math.ceil(len / DEPTH_BIN_BP); i++) refBins.push(0);
+		}
+	}
+	refBins.sort((x, y) => x - y);
+	const baseline = refBins.length ? refBins[refBins.length >> 1] : 0;
+
+	return { placed, unplaced, depth, linkReads, baseline, onRemoved };
+}

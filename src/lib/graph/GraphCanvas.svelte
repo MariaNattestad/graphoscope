@@ -54,6 +54,19 @@
 		carriage: boolean;
 	}
 
+	/** A variant call drawn on the node it sits on. */
+	export interface CanvasCall {
+		key: string;
+		/** Displayed segment and how far along it (0–1) the call starts. */
+		seg: string;
+		frac: number;
+		/** Both chromosomes carry a non-reference allele. */
+		hom: boolean;
+		/** An allele no haplotype in the graph carries; null while that isn't known. */
+		novel: boolean | null;
+		label: string;
+	}
+
 	// A clicked gene-track feature (an exon), surfaced to the inspector.
 	/** What the canvas hands its parent once mounted. */
 	export interface CanvasApi {
@@ -121,6 +134,12 @@
 		glowSegments = null,
 		glowGreenSegments = null,
 		marks = [],
+		sampleDepth = null,
+		sampleLinks = null,
+		sampleBaseline = 0,
+		calls = [],
+		activeCallKey = null,
+		onSelectCall,
 		onReady,
 		onViewRange,
 		showResetButton = true,
@@ -214,6 +233,18 @@
 		onViewRange?: (range: { contig: string; start: number; end: number } | null) => void;
 		/** Stretches of reference to highlight with a labelled band (`mark=` links). */
 		marks?: Mark[];
+		/** Read depth of a sample along each displayed segment (equal bins along its
+		 * forward strand), drawn as a ribbon under the strand whose thickness follows
+		 * the depth. Null draws none. */
+		sampleDepth?: Map<string, { bins: Float32Array }> | null;
+		/** `${from}>${to}` → reads that cross that link, drawn as the link's thickness. */
+		sampleLinks?: Map<string, number> | null;
+		/** The depth one full-thickness ribbon stands for (the sample's typical depth). */
+		sampleBaseline?: number;
+		/** Variant calls to mark on their nodes. */
+		calls?: CanvasCall[];
+		activeCallKey?: string | null;
+		onSelectCall?: (key: string | null) => void;
 		onReady?: (api: CanvasApi) => void;
 		/** Draw the reset-view button over the canvas's corner. Off when the parent
 		 * puts its own outside the canvas, so screenshots of the canvas stay clean. */
@@ -771,6 +802,8 @@
 		const hl = highlightSegments && highlightSegments.size > 0 ? highlightSegments : null;
 		const anyHighlight = hl != null || activeSkipKey != null;
 		skipHits = [];
+		const linkCountLabels: { x: number; y: number; n: number }[] = [];
+		const ribbonColor = lightMode ? '#0891b2' : '#22d3ee';
 		ctx.strokeStyle = theme.structuralLink;
 		for (const link of layout.structuralLinkPaths) {
 			const a = layout.nodesById.get(link.fromNode);
@@ -841,6 +874,29 @@
 				if (anyHighlight && !inBubble) ctx.globalAlpha = 0.15;
 			}
 			ctx.stroke();
+			// Reads of the sample that cross this link: the same curve again, as thick
+			// as that many reads. A link no read crosses stays the hairline it was.
+			const crossing = sampleLinks?.get(`${link.from}>${link.to}`) ?? 0;
+			if (crossing > 0 && sampleBaseline > 0) {
+				ctx.globalAlpha = anyHighlight && !inBubble && !skipActive ? 0.12 : RIBBON_ALPHA;
+				ctx.strokeStyle = ribbonColor;
+				ctx.lineWidth = Math.max(1.5, ribbonWidth(crossing));
+				ctx.lineCap = 'butt';
+				ctx.setLineDash([]);
+				ctx.stroke();
+				// Count labels only where a link is a choice between alleles: a deletion
+				// arc, or a link onto or off the reference.
+				if (isDeletionSkip || !layout.backboneSegIds.has(link.from) || !layout.backboneSegIds.has(link.to)) {
+					const m = layout.nodesById.get(link.bendNode);
+					const mx = isDeletionSkip || !m ? (ax + bx) / 2 : 0.25 * ax + 0.5 * toScreenX(m.x) + 0.25 * bx;
+					const my = isDeletionSkip
+						? Math.min(ay, by) - skipBowHeight(ax, bx)
+						: !m
+							? (ay + by) / 2
+							: 0.25 * ay + 0.5 * toScreenY(m.y) + 0.25 * by;
+					linkCountLabels.push({ x: mx, y: my, n: crossing });
+				}
+			}
 			ctx.restore();
 		}
 
@@ -907,6 +963,24 @@
 			ctx.restore();
 		}
 
+		// The sample's read depth: a ribbon under each strand, as thick as the depth
+		// there, so the reads show as a flow through the graph and a node no read
+		// touches has none.
+		if (sampleDepth && sampleDepth.size > 0 && sampleBaseline > 0) {
+			ctx.save();
+			ctx.fillStyle = ribbonColor;
+			for (const chain of layout.chains) {
+				const d = sampleDepth.get(chain.segId);
+				if (!d) continue;
+				const pts = chainScreenPts(chain.segId);
+				if (!pts) continue;
+				const inHl = hl ? hl.has(chain.segId) : activeSkipKey == null;
+				ctx.globalAlpha = inHl ? RIBBON_ALPHA : 0.1;
+				drawDepthRibbon(ctx, pts, d.bins);
+			}
+			ctx.restore();
+		}
+
 		// strands
 		ctx.lineJoin = 'round';
 		ctx.lineCap = asm?.shape ? 'butt' : 'round';
@@ -963,6 +1037,217 @@
 		drawGeneTrack(ctx, width, height);
 		drawFlash(ctx);
 		drawMsaLabels(ctx);
+		drawLinkCounts(ctx, linkCountLabels, width, height);
+		drawCalls(ctx);
+	}
+
+	// ---- a sample's reads and calls, drawn on the graph --------------------------
+	const RIBBON_ALPHA = 0.42;
+	/** Ribbon thickness in px at the sample's typical depth. */
+	const RIBBON_FULL_PX = 16;
+	/** Depth (or reads across a link) → ribbon thickness, capped at 3× typical. */
+	function ribbonWidth(depth: number): number {
+		if (sampleBaseline <= 0 || depth <= 0) return 0;
+		return RIBBON_FULL_PX * Math.min(3, depth / sampleBaseline);
+	}
+	/** How high traceSkipBow lifts a deletion arc of this screen span. */
+	function skipBowHeight(ax: number, bx: number): number {
+		return Math.min(64, Math.max(16, Math.abs(bx - ax) * 0.22));
+	}
+
+	/** Point and unit tangent a fraction of the way along a polyline (by vertex
+	 * index: a strand's vertices are evenly spaced along its sequence). */
+	function alongPts(pts: { x: number; y: number }[], frac: number): { x: number; y: number; tx: number; ty: number } {
+		if (pts.length === 1) return { x: pts[0].x, y: pts[0].y, tx: 1, ty: 0 };
+		const f = Math.min(1, Math.max(0, frac)) * (pts.length - 1);
+		const i = Math.min(pts.length - 2, Math.floor(f));
+		const a = pts[i];
+		const b = pts[i + 1];
+		const t = f - i;
+		const dx = b.x - a.x;
+		const dy = b.y - a.y;
+		const m = Math.hypot(dx, dy) || 1;
+		return { x: a.x + dx * t, y: a.y + dy * t, tx: dx / m, ty: dy / m };
+	}
+
+	function drawDepthRibbon(ctx: CanvasRenderingContext2D, pts: { x: number; y: number }[], bins: Float32Array) {
+		const n = bins.length;
+		if (pts.length === 1) {
+			const r = ribbonWidth(bins[0]) / 2;
+			if (r <= 0) return;
+			ctx.beginPath();
+			ctx.arc(pts[0].x, pts[0].y, Math.max(r, strokeWidth / 2 + 1), 0, Math.PI * 2);
+			ctx.fill();
+			return;
+		}
+		// Sample finely enough to follow both the depth bins and the strand's bends,
+		// but no finer than a couple of pixels.
+		let lenPx = 0;
+		for (let i = 1; i < pts.length; i++) lenPx += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+		const samples = Math.max(2, Math.min(Math.max(n, pts.length) * 2, Math.ceil(lenPx / 2) + 1, 4000));
+		const left: { x: number; y: number }[] = [];
+		const right: { x: number; y: number }[] = [];
+		let any = false;
+		for (let k = 0; k < samples; k++) {
+			const f = k / (samples - 1);
+			// Mean depth over the bins this sample stands for (several, when zoomed out).
+			const b0 = Math.min(n - 1, Math.floor((Math.max(0, k - 0.5) / (samples - 1)) * n));
+			const b1 = Math.min(n - 1, Math.floor((Math.min(samples - 1, k + 0.5) / (samples - 1)) * n));
+			let sum = 0;
+			for (let b = b0; b <= b1; b++) sum += bins[b];
+			const w = ribbonWidth(sum / (b1 - b0 + 1));
+			if (w > 0) any = true;
+			const p = alongPts(pts, f);
+			const half = w / 2;
+			left.push({ x: p.x - p.ty * half, y: p.y + p.tx * half });
+			right.push({ x: p.x + p.ty * half, y: p.y - p.tx * half });
+		}
+		if (!any) return;
+		ctx.beginPath();
+		ctx.moveTo(left[0].x, left[0].y);
+		for (let k = 1; k < left.length; k++) ctx.lineTo(left[k].x, left[k].y);
+		for (let k = right.length - 1; k >= 0; k--) ctx.lineTo(right[k].x, right[k].y);
+		ctx.closePath();
+		ctx.fill();
+	}
+
+	function drawLinkCounts(
+		ctx: CanvasRenderingContext2D,
+		labels: { x: number; y: number; n: number }[],
+		width: number,
+		height: number
+	) {
+		const shown = labels.filter((l) => l.x > 0 && l.x < width && l.y > 0 && l.y < height);
+		// A crowd of counts says nothing; they appear once few enough are in view.
+		if (shown.length === 0 || shown.length > 60) return;
+		ctx.save();
+		ctx.font = '600 10px ui-sans-serif, system-ui, sans-serif';
+		ctx.textAlign = 'center';
+		ctx.textBaseline = 'middle';
+		const boxes: { x0: number; x1: number; y: number }[] = [];
+		for (const l of shown.sort((a, b) => b.n - a.n)) {
+			const text = String(l.n);
+			const w = ctx.measureText(text).width + 8;
+			if (boxes.some((b) => Math.abs(b.y - l.y) < 13 && l.x - w / 2 < b.x1 && l.x + w / 2 > b.x0)) continue;
+			boxes.push({ x0: l.x - w / 2, x1: l.x + w / 2, y: l.y });
+			ctx.fillStyle = lightMode ? '#0e7490' : '#083344';
+			ctx.beginPath();
+			ctx.roundRect(l.x - w / 2, l.y - 7, w, 14, 7);
+			ctx.fill();
+			ctx.fillStyle = lightMode ? '#ffffff' : '#a5f3fc';
+			ctx.fillText(text, l.x, l.y + 0.5);
+		}
+		ctx.restore();
+	}
+
+	interface CallHit {
+		x: number;
+		y: number;
+		key: string;
+		label: string;
+	}
+	let callHits: CallHit[] = [];
+	const CALL_KNOWN = '#22d3ee';
+	const CALL_NOVEL = '#f472b6';
+	const CALL_UNKNOWN = '#a3a3a3';
+
+	// Each call is a dot on the node it was called on, at its offset: filled when
+	// both chromosomes carry it, half-filled when one does. Calls closer than a
+	// dot's width merge into a pill with their count.
+	function drawCalls(ctx: CanvasRenderingContext2D) {
+		callHits = [];
+		if (calls.length === 0) return;
+		const R = 4.5;
+		const placed: { x: number; y: number; c: CanvasCall }[] = [];
+		for (const c of calls) {
+			const pts = chainScreenPts(c.seg);
+			if (!pts) continue;
+			const p = alongPts(pts, c.frac);
+			placed.push({ x: p.x, y: p.y, c });
+		}
+		placed.sort((a, b) => a.x - b.x);
+		ctx.save();
+		ctx.lineWidth = 1.5;
+		let i = 0;
+		while (i < placed.length) {
+			let j = i + 1;
+			const active = () => placed.slice(i, j).find((p) => p.c.key === activeCallKey);
+			while (
+				j < placed.length &&
+				Math.hypot(placed[j].x - placed[j - 1].x, placed[j].y - placed[j - 1].y) < R * 2 + 1 &&
+				placed[j].c.key !== activeCallKey &&
+				!active()
+			)
+				j++;
+			const group = placed.slice(i, j);
+			const x = (group[0].x + group[group.length - 1].x) / 2;
+			const y = group.reduce((s, g) => s + g.y, 0) / group.length;
+			const anyNovel = group.some((g) => g.c.novel === true);
+			const known = group.every((g) => g.c.novel === false);
+			const color = anyNovel ? CALL_NOVEL : known ? CALL_KNOWN : CALL_UNKNOWN;
+			const ring = lightMode ? '#0b0d12' : '#0b0d12';
+			if (group.length === 1) {
+				const c = group[0].c;
+				const isActive = c.key === activeCallKey;
+				const r = isActive ? R + 2 : R;
+				ctx.beginPath();
+				ctx.arc(x, y, r, 0, Math.PI * 2);
+				ctx.fillStyle = lightMode ? '#ffffff' : '#0b0d12';
+				ctx.fill();
+				ctx.beginPath();
+				// Hom: the whole disc. Het: the left half.
+				if (c.hom) ctx.arc(x, y, r, 0, Math.PI * 2);
+				else {
+					ctx.arc(x, y, r, Math.PI / 2, (Math.PI * 3) / 2);
+					ctx.closePath();
+				}
+				ctx.fillStyle = color;
+				ctx.fill();
+				ctx.beginPath();
+				ctx.arc(x, y, r, 0, Math.PI * 2);
+				ctx.strokeStyle = isActive ? (lightMode ? '#111827' : '#ffffff') : color;
+				ctx.lineWidth = isActive ? 2.5 : 1.5;
+				ctx.stroke();
+				callHits.push({ x, y, key: c.key, label: c.label });
+			} else {
+				const text = String(group.length);
+				ctx.font = '700 9px ui-sans-serif, system-ui, sans-serif';
+				const w = Math.max(R * 2 + 2, ctx.measureText(text).width + 8);
+				ctx.beginPath();
+				ctx.roundRect(x - w / 2, y - R - 1, w, R * 2 + 2, R + 1);
+				ctx.fillStyle = color;
+				ctx.fill();
+				ctx.strokeStyle = ring;
+				ctx.lineWidth = 1;
+				ctx.stroke();
+				ctx.fillStyle = '#0b0d12';
+				ctx.textAlign = 'center';
+				ctx.textBaseline = 'middle';
+				ctx.fillText(text, x, y + 0.5);
+				// A click on a pill picks its first call; zooming in separates them.
+				callHits.push({
+					x,
+					y,
+					key: group[0].c.key,
+					label: `${group.length} calls · zoom in to separate them`
+				});
+			}
+			i = j;
+		}
+		ctx.restore();
+	}
+
+	function findCallAt(px: number, py: number): CallHit | null {
+		let best: CallHit | null = null;
+		let bestD = 9;
+		for (const h of callHits) {
+			const d = Math.hypot(h.x - px, h.y - py);
+			if (d < bestD) {
+				bestD = d;
+				best = h;
+			}
+		}
+		return best;
 	}
 
 	// Screen-space polyline of a segment's chain (its drawn strand), or null.
@@ -1919,6 +2204,11 @@
 		nodeLabels;
 		glowSegments;
 		glowGreenSegments;
+		sampleDepth;
+		sampleLinks;
+		sampleBaseline;
+		calls;
+		activeCallKey;
 		untrack(() => draw());
 	});
 
@@ -2041,6 +2331,14 @@
 			// Priority among the bottom-band features and the graph: a gene-track exon,
 			// then a strand, then a skip-bubble arc, then an off-locus exit cue. All are
 			// emitted — with null for the misses — so selecting one clears the rest.
+			const call = findCallAt(px, py);
+			onSelectCall?.(call ? call.key : null);
+			if (call) {
+				onSelectFeature?.(null);
+				onSelectSkip?.(null);
+				onSelectExit?.(null);
+				return;
+			}
 			const feature = findFeatureAt(px, py);
 			const segId = feature ? null : findSegmentAt(px, py);
 			const skip = feature || segId ? null : findSkipAt(px, py);
@@ -2075,6 +2373,18 @@
 				}
 				hoverLabel = 'Short node ID · see MSA panel settings';
 				canvasEl!.style.cursor = 'help';
+				return;
+			}
+
+			// A call's dot sits on its strand, so it is probed before the strand.
+			const callHit = findCallAt(px, py);
+			if (callHit) {
+				if (hoveredSegment !== null) {
+					setHovered(null);
+					draw();
+				}
+				hoverLabel = callHit.label;
+				canvasEl!.style.cursor = 'pointer';
 				return;
 			}
 

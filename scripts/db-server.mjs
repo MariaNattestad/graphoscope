@@ -20,6 +20,10 @@ createServer(async (req, res) => {
 	try {
 		const path = join(root, normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)));
 		const info = await stat(path);
+		if (!info.isFile()) {
+			res.writeHead(404).end('Not a file: this server only serves files by name.');
+			return;
+		}
 		const range = req.headers.range;
 		const fh = await open(path, 'r');
 		try {

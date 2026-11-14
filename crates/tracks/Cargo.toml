@@ -1,0 +1,19 @@
+[package]
+name = "graphoscope-tracks"
+version = "0.1.0"
+edition = "2021"
+description = "Native helpers that prepare read alignments for Graphoscope"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "gam2gaf"
+path = "src/bin/gam2gaf.rs"
+
+[dependencies]
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+gbz = "0.6.1"
+simple-sds = "0.4.1"
+
+[profile.release]
+opt-level = 3

@@ -1,0 +1,282 @@
+// Variant calls in graph coordinates, as pgcall writes them (`*.calls.tsv`).
+//
+// There is no standard format for a call placed on a graph node that can also
+// carry an allele the graph has no walk for, so pgcall's own table is read as it
+// is: one site per line, from a base on one node to a base on another (both on
+// the path the caller used as its backbone), with the sample's two alleles
+// spelled out over that whole stretch.
+//
+//   #start_node start_strand start_offset end_node end_strand end_offset
+//    allele1 allele2 GQ QUAL DP
+//
+// Offsets are 0-based on the strand given, the end base is included, and `*` is
+// an empty allele.
+//
+// Pure (no Svelte, no DOM) so it is unit-tested directly.
+
+import type { Gfa, Orient } from '../gfa';
+import { buildNodePlaces, revcomp } from './model';
+
+export interface GraphCall {
+	/** Stable key: the start position. */
+	key: string;
+	startNode: string;
+	startOrient: Orient;
+	startOffset: number;
+	endNode: string;
+	endOrient: Orient;
+	endOffset: number;
+	/** The sample's two alleles over the whole site (may be equal). */
+	alleles: [string, string];
+	gq: number;
+	qual: number;
+	depth: number;
+}
+
+export function parseCalls(text: string): GraphCall[] {
+	const calls: GraphCall[] = [];
+	for (const line of text.split('\n')) {
+		if (!line || line[0] === '#') continue;
+		const f = line.split('\t');
+		if (f.length < 8) continue;
+		const allele = (s: string) => (s === '*' ? '' : s.toUpperCase());
+		calls.push({
+			key: `${f[0]}${f[1]}${f[2]}`,
+			startNode: f[0],
+			startOrient: f[1] === '-' ? '-' : '+',
+			startOffset: Number(f[2]),
+			endNode: f[3],
+			endOrient: f[4] === '-' ? '-' : '+',
+			endOffset: Number(f[5]),
+			alleles: [allele(f[6]), allele(f[7])],
+			gq: Number(f[8] ?? 0),
+			qual: Number(f[9] ?? 0),
+			depth: Number(f[10] ?? 0)
+		});
+	}
+	return calls;
+}
+
+/** What one allele does to the reference sequence of its site, with the bases
+ * they share at either end trimmed away. */
+export interface AlleleChange {
+	kind: 'ref' | 'snv' | 'mnv' | 'ins' | 'del' | 'complex';
+	/** Reference bases replaced, and what replaces them. */
+	ref: string;
+	alt: string;
+	/** Offset of the change from the site's first base. */
+	offset: number;
+	/** Short description, e.g. "A>G", "+3 bp", "−12 bp". */
+	label: string;
+}
+
+export function describeAllele(refSeq: string, allele: string): AlleleChange {
+	if (allele === refSeq) return { kind: 'ref', ref: '', alt: '', offset: 0, label: 'reference' };
+	let pre = 0;
+	const max = Math.min(refSeq.length, allele.length);
+	while (pre < max && refSeq[pre] === allele[pre]) pre++;
+	let suf = 0;
+	while (suf < max - pre && refSeq[refSeq.length - 1 - suf] === allele[allele.length - 1 - suf]) suf++;
+	const ref = refSeq.slice(pre, refSeq.length - suf);
+	const alt = allele.slice(pre, allele.length - suf);
+	const short = (s: string) => (s.length > 12 ? `${s.slice(0, 5)}…${s.slice(-4)}` : s);
+	if (ref.length === 1 && alt.length === 1) return { kind: 'snv', ref, alt, offset: pre, label: `${ref}>${alt}` };
+	if (ref.length === 0) return { kind: 'ins', ref, alt, offset: pre, label: `+${alt.length} bp ${short(alt)}` };
+	if (alt.length === 0) return { kind: 'del', ref, alt, offset: pre, label: `−${ref.length} bp ${short(ref)}` };
+	if (ref.length === alt.length)
+		return { kind: 'mnv', ref, alt, offset: pre, label: `${short(ref)}>${short(alt)}` };
+	return {
+		kind: 'complex',
+		ref,
+		alt,
+		offset: pre,
+		label: `${short(ref)}>${short(alt)} (${alt.length - ref.length > 0 ? '+' : '−'}${Math.abs(alt.length - ref.length)} bp)`
+	};
+}
+
+/** One allele of a called site, set against the graph. */
+export interface CalledAllele {
+	seq: string;
+	change: AlleleChange;
+	/** Haplotype walks of the graph that spell exactly this allele across the
+	 * site; null when the graph's walks aren't loaded. */
+	carriers: number | null;
+}
+
+export interface SiteCall {
+	call: GraphCall;
+	/** Displayed segment the site starts on, and where on it. */
+	seg: string;
+	segOffset: number;
+	/** Reference coordinates (0-based, half-open) of the site, when the start
+	 * node is on the reference walk. */
+	refStart: number | null;
+	refEnd: number | null;
+	/** Reference sequence of the site; '' when it can't be read off this graph. */
+	refSeq: string;
+	alleles: [CalledAllele, CalledAllele];
+	/** Non-reference on both chromosomes. */
+	hom: boolean;
+	/** Haplotype walks that cross the whole site; null when walks aren't loaded. */
+	haplotypes: number | null;
+	/** Some called allele is carried by no haplotype in the graph. Null while
+	 * that isn't known. */
+	novel: boolean | null;
+	/** One line for a tooltip. */
+	label: string;
+}
+
+interface WalkLike {
+	steps: { id: string; orient: Orient }[];
+	kind?: string;
+	sample: string;
+}
+
+/** Sequence spelled along `steps[i..j]`, from `startOffset` on the first step
+ * through `endOffset` (inclusive) on the last, each on the step's own strand. */
+function spell(gfa: Gfa, steps: { id: string; orient: Orient }[], i: number, j: number, startOffset: number, endOffset: number): string | null {
+	let out = '';
+	for (let k = i; k <= j; k++) {
+		const seg = gfa.segments.get(steps[k].id);
+		if (!seg || !seg.seq) return null;
+		const s = steps[k].orient === '+' ? seg.seq.toUpperCase() : revcomp(seg.seq.toUpperCase());
+		out += s.slice(k === i ? startOffset : 0, k === j ? endOffset + 1 : undefined);
+		if (out.length > 100000) return null;
+	}
+	return out;
+}
+
+/**
+ * Set every call that lies on this graph against it.
+ *
+ * `shown` is the graph on screen (it places the call and gives its reference
+ * coordinates); `full` is the unsimplified graph with every haplotype walk, when
+ * loaded. With it, each called allele is compared with what every haplotype
+ * spells between the site's two ends: an allele some haplotype spells is already
+ * in the pangenome, and one that none spells is new to it.
+ */
+export function placeCalls(
+	calls: readonly GraphCall[],
+	shown: Gfa,
+	full: Gfa | null,
+	referenceSample?: string
+): SiteCall[] {
+	const places = buildNodePlaces(shown);
+	// Reference coordinate of every displayed reference segment's first base.
+	const refWalk = shown.walks.find((w) => w.sample === referenceSample) ?? shown.walks[0];
+	const refStartOf = new Map<string, number>();
+	if (refWalk) {
+		let cursor = refWalk.start;
+		for (const st of refWalk.steps) {
+			if (!refStartOf.has(st.id)) refStartOf.set(st.id, cursor);
+			cursor += shown.segments.get(st.id)?.length ?? 0;
+		}
+	}
+
+	// Full graph: where each node occurs in each walk.
+	let occ: Map<string, { w: number; i: number }[]> | null = null;
+	const walks: WalkLike[] = full ? (full.walks as WalkLike[]).filter((w) => w.kind !== 'synthetic') : [];
+	if (full) {
+		occ = new Map();
+		const wanted = new Set<string>();
+		for (const c of calls) if (places.has(c.startNode)) wanted.add(c.startNode);
+		walks.forEach((w, wi) => {
+			w.steps.forEach((s, i) => {
+				if (!wanted.has(s.id)) return;
+				let arr = occ!.get(s.id);
+				if (!arr) occ!.set(s.id, (arr = []));
+				arr.push({ w: wi, i });
+			});
+		});
+	}
+
+	const out: SiteCall[] = [];
+	for (const call of calls) {
+		const place = places.get(call.startNode);
+		if (!place) continue;
+		const segLen = shown.segments.get(place.seg)?.length ?? 0;
+		const startLen = (shown.segments.get(place.seg)?.memberLengths ?? [segLen])[place.index] ?? segLen;
+		const segOffset =
+			place.offset + (call.startOrient === '+' ? call.startOffset : Math.max(0, startLen - 1 - call.startOffset));
+		const segRef = refStartOf.get(place.seg);
+		let refSeq = '';
+		let haplotypes: number | null = null;
+		const carriers: [number | null, number | null] = [null, null];
+
+		if (full && occ) {
+			haplotypes = 0;
+			carriers[0] = 0;
+			carriers[1] = 0;
+			for (const { w, i } of occ.get(call.startNode) ?? []) {
+				const steps = walks[w].steps;
+				// The walk may cross the site on either strand.
+				const fwd = steps[i].orient === call.startOrient;
+				let seq: string | null = null;
+				if (fwd) {
+					for (let j = i; j < steps.length && j < i + 400; j++) {
+						if (steps[j].id === call.endNode && steps[j].orient === call.endOrient && (j > i || call.endOffset >= call.startOffset)) {
+							seq = spell(full, steps, i, j, call.startOffset, call.endOffset);
+							break;
+						}
+					}
+				} else {
+					for (let j = i; j >= 0 && j > i - 400; j--) {
+						if (steps[j].id === call.endNode && steps[j].orient !== call.endOrient) {
+							// Read the walk backwards: spell j..i on the walk's strand, then flip.
+							const lenEnd = full.segments.get(call.endNode)?.length ?? 0;
+							const lenStart = full.segments.get(call.startNode)?.length ?? 0;
+							const s = spell(full, steps, j, i, lenEnd - 1 - call.endOffset, lenStart - 1 - call.startOffset);
+							seq = s == null ? null : revcomp(s);
+							break;
+						}
+					}
+				}
+				if (seq == null) continue;
+				haplotypes++;
+				if (walks[w].sample === referenceSample && !refSeq) refSeq = seq;
+				if (seq === call.alleles[0]) carriers[0]!++;
+				if (seq === call.alleles[1]) carriers[1]!++;
+			}
+		}
+		if (!refSeq && refWalk) {
+			// Without the full graph: the site lies on the reference walk of the graph
+			// on screen, whose merged segments still hold the reference sequence.
+			const endPlace = places.get(call.endNode);
+			if (endPlace) {
+				const i = refWalk.steps.findIndex((s) => s.id === place.seg);
+				const j = refWalk.steps.findIndex((s, k) => k >= i && s.id === endPlace.seg);
+				if (i >= 0 && j >= i && refWalk.steps[i].orient === '+' && call.startOrient === '+' && call.endOrient === '+') {
+					const s = spell(shown, refWalk.steps, i, j, segOffset, endPlace.offset + call.endOffset);
+					if (s != null) refSeq = s;
+				}
+			}
+		}
+
+		const alleles = call.alleles.map((seq, k) => ({
+			seq,
+			change: refSeq ? describeAllele(refSeq, seq) : ({ kind: 'complex', ref: '', alt: seq, offset: 0, label: 'allele' } as AlleleChange),
+			carriers: carriers[k]
+		})) as [CalledAllele, CalledAllele];
+		const nonRef = alleles.filter((a) => a.change.kind !== 'ref');
+		const hom = nonRef.length === 2;
+		const novel = haplotypes == null ? null : nonRef.some((a) => a.carriers === 0);
+		const names = [...new Set(nonRef.map((a) => a.change.label))];
+		const zyg = !hom ? 'het' : alleles[0].seq === alleles[1].seq ? 'hom' : 'two alt alleles';
+		const where =
+			novel == null ? '' : novel ? ' · not in the pangenome' : ' · in the pangenome';
+		out.push({
+			call,
+			seg: place.seg,
+			segOffset,
+			refStart: segRef == null ? null : segRef + segOffset,
+			refEnd: segRef == null || !refSeq ? null : segRef + segOffset + refSeq.length,
+			refSeq,
+			alleles,
+			hom,
+			haplotypes,
+			novel,
+			label: `${names.join(' / ') || 'call'} · ${zyg}${where} · GQ ${call.gq}`
+		});
+	}
+	return out;
+}

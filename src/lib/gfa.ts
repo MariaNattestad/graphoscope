@@ -20,6 +20,9 @@ export interface Segment {
 	 * for unchop-merged chains — whose own id (`u<first>`) exists nowhere in the
 	 * source graph, so this is what makes them traceable back to it. */
 	members?: string[];
+	/** Length in bp of each of `members` (`ML` tag), which places a position on an
+	 * original node on this segment. */
+	memberLengths?: number[];
 	/** Read depth / coverage from an assembler's tag: `dp:f` (average k-mer depth,
 	 * a multiplier), or `KC:i`/`RC:i` (k-mer / read counts). Absent on pangenome
 	 * graphs. Paired with {@link depthUnit} so the viewer can label it correctly. */
@@ -273,6 +276,7 @@ export function parseGfa(text: string): Gfa {
 					walkStarts: intTag(tags, 'WS'),
 					walkEnds: intTag(tags, 'WE'),
 					members: stringTag(tags, 'MB')?.split(','),
+					memberLengths: stringTag(tags, 'ML')?.split(',').map(Number),
 					depth: depth?.depth,
 					depthUnit: depth?.depthUnit,
 					stableName: stringTag(tags, 'SN'),

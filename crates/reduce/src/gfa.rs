@@ -283,6 +283,8 @@ pub struct ReduceStats {
 /// carry, so recording them costs little.
 pub struct OutSegment {
     pub members: Vec<NodeId>,
+    /// Length in bp of each member, in the same order.
+    pub member_lens: Vec<usize>,
     pub seq: Vec<u8>,
     pub length: usize,
 }
@@ -301,8 +303,10 @@ impl OutSegment {
             write!(out, "{}", self.first_member())
         }
     }
-    /// `MB:Z:1,2,3` — the original node ids this segment absorbed. Only written
-    /// for merged chains; a lone node's id already says it.
+    /// `MB:Z:1,2,3` — the original node ids this segment absorbed — and
+    /// `ML:Z:10,1,25`, their lengths, which place a position on an original node
+    /// (a read alignment, a variant call) on the merged one. Only written for
+    /// merged chains; a lone node's id already says it.
     pub fn write_members<W: Write>(&self, out: &mut W) -> io::Result<()> {
         if !self.is_chain() {
             return Ok(());
@@ -313,6 +317,13 @@ impl OutSegment {
                 out.write_all(b",")?;
             }
             write!(out, "{}", m)?;
+        }
+        out.write_all(b"\tML:Z:")?;
+        for (i, len) in self.member_lens.iter().enumerate() {
+            if i > 0 {
+                out.write_all(b",")?;
+            }
+            write!(out, "{}", len)?;
         }
         Ok(())
     }
