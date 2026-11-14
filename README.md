@@ -74,6 +74,17 @@ onto the linear reference first, so what the graph knows is kept:
   base that differs from the graph walk the read was aligned to is coloured as a
   difference.
 
+![HG002 short reads over the HPRC graph at SIRPB1: a 33 kb stretch of reference with no reads, and 14 reads on the deletion arc](docs/images/reads-sirpb1.png)
+
+*HG002 (Illumina, 40×) at SIRPB1, on the HPRC v2.1 graph. The ribbon stops for 33 kb of
+reference and 14 reads cross the deletion arc: both copies carry the deletion. Dots are
+pgcall's variant calls.*
+
+| A heterozygous deletion and an insertion, with the pileup | A call set against the pangenome |
+|---|---|
+| ![Reads on a 3.8 kb deletion arc and a 290 bp insertion, pileup below](docs/images/reads-het-deletion.png) | ![A heterozygous CA>TG call: 8 of 458 haplotypes carry it; reads carrying it are gold](docs/images/reads-call-pileup.png) |
+| *26 reads take the 3.8 kb deletion while the reference under it keeps about half its depth; 21 enter a 290 bp insertion. In the pileup, reads on the insertion's own columns are gold.* | *A heterozygous CA>TG: 8 of the 458 haplotypes in the graph spell it. The reads that carry it show it in gold, and carry the next variant too, so the two are on the same chromosome.* |
+
 Inputs, as URLs (`db=`, `reads=`, `calls=`, `sample=`) or local files picked in the query
 menu (read in place, never uploaded):
 
