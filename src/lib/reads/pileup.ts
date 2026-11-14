@@ -17,8 +17,9 @@ import { complement, revcomp, type PlacedRead } from './model';
 export interface PileRead {
 	read: PlacedRead;
 	row: number;
-	/** Half-open column runs the read covers, left to right. */
-	spans: { c0: number; c1: number }[];
+	/** Half-open column runs the read covers, left to right; `alt` marks a run on
+	 * a node that is not on the reference. */
+	spans: { c0: number; c1: number; alt: boolean }[];
 	subs: { col: number; base: string; q: number }[];
 	/** Inserted bases sit just before `col`. */
 	ins: { col: number; seq: string; clip: boolean }[];
@@ -81,7 +82,7 @@ export function buildPileup(
 			const rev = reversed.has(b.segId);
 			const c0 = rev ? b.colStart + b.bpLen - p.end : b.colStart + p.start;
 			const c1 = rev ? b.colStart + b.bpLen - p.start : b.colStart + p.end;
-			spans.push({ c0, c1 });
+			spans.push({ c0, c1, alt: !b.isBackbone });
 			if (!b.isBackbone) offRef = true;
 			if (first) {
 				reverse = (p.orient === '-') !== rev;

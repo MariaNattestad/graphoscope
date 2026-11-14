@@ -119,6 +119,9 @@ export interface SiteCall {
 	hom: boolean;
 	/** Haplotype walks that cross the whole site; null when walks aren't loaded. */
 	haplotypes: number | null;
+	/** Haplotype walks that reach the site's last node without passing its first:
+	 * they carry a larger variant that spans the site's start. */
+	bypass: number | null;
 	/** Some called allele is carried by no haplotype in the graph. Null while
 	 * that isn't known. */
 	novel: boolean | null;
@@ -179,7 +182,11 @@ export function placeCalls(
 	if (full) {
 		occ = new Map();
 		const wanted = new Set<string>();
-		for (const c of calls) if (places.has(c.startNode)) wanted.add(c.startNode);
+		for (const c of calls)
+			if (places.has(c.startNode)) {
+				wanted.add(c.startNode);
+				wanted.add(c.endNode);
+			}
 		walks.forEach((w, wi) => {
 			w.steps.forEach((s, i) => {
 				if (!wanted.has(s.id)) return;
@@ -238,6 +245,20 @@ export function placeCalls(
 				if (seq === call.alleles[1]) carriers[1]!++;
 			}
 		}
+		let bypass: number | null = null;
+		if (full && occ && call.endNode !== call.startNode) {
+			const through = new Set((occ.get(call.startNode) ?? []).map((o) => o.w));
+			const atEnd = new Set((occ.get(call.endNode) ?? []).map((o) => o.w));
+			bypass = 0;
+			for (const w of atEnd) if (!through.has(w)) bypass++;
+		}
+		// No haplotype crosses the whole site (it runs past the window): unknown,
+		// not new.
+		if (haplotypes === 0) {
+			haplotypes = null;
+			carriers[0] = null;
+			carriers[1] = null;
+		}
 		if (!refSeq && refWalk) {
 			// Without the full graph: the site lies on the reference walk of the graph
 			// on screen, whose merged segments still hold the reference sequence.
@@ -274,6 +295,7 @@ export function placeCalls(
 			alleles,
 			hom,
 			haplotypes,
+			bypass,
 			novel,
 			label: `${names.join(' / ') || 'call'} · ${zyg}${where} · GQ ${call.gq}`
 		});

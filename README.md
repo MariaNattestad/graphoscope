@@ -55,6 +55,43 @@ span, giving an overview of how much variation each locus has.
 The MSA view shows individual bases, lined up with the graph above, for detailed
 comparison of haplotypes.
 
+### Lay a sample's reads and variant calls over the graph
+
+Give the locus browser a database of reads aligned to the graph and a table of variant
+calls in graph coordinates, and it draws them on the graph itself. Nothing is surjected
+onto the linear reference first, so what the graph knows is kept:
+
+- **Read depth is a ribbon along every node**, and every link is as thick as the reads
+  that cross it. A read that carries an allele already in the pangenome lies on that
+  allele's node. A homozygous deletion is a stretch of reference with no ribbon and the
+  reads on the deletion arc; a heterozygous insertion is a half-thick ribbon on both
+  branches of its bubble.
+- **Each call is a dot on the node it sits on**, cyan when one of the graph's haplotypes
+  spells the called allele and pink when none does, with the count of haplotypes that
+  carry it.
+- **The pileup shows reads base by base on the graph's node columns**, under the
+  pangenome's haplotypes. A read on a known alternate allele is marked gold, and only a
+  base that differs from the graph walk the read was aligned to is coloured as a
+  difference.
+
+Inputs, as URLs (`db=`, `reads=`, `calls=`, `sample=`) or local files picked in the query
+menu (read in place, never uploaded):
+
+| Input | Format | How to make it |
+| --- | --- | --- |
+| Graph | [GBZ-base](https://github.com/jltsiren/gbz-base) `.gbz.db` of the graph the reads were aligned to, or of a graph that contains it | `gbz2db graph.gbz` |
+| Reads | GBZ-base **GAF-base** `.gaf.db` | `gafsort reads.gaf.gz \| bgzip > sorted.gaf.gz`, then `gaf2db sorted.gaf.gz`. From GAM: `vg convert --gam-to-gaf`, or this repo's `crates/tracks` `gam2gaf --gbz graph.gbz reads.gam` where vg isn't installed |
+| Calls | pgcall `.calls.tsv` (graph coordinates) | `pgcall call` writes it next to its VCF |
+
+Reads are standard [GAF](https://github.com/vgteam/vg/blob/master/doc/static/GAF.md), and
+GAF-base is GBZ-base's own index for them, so the query stays what it was: a few range
+requests into a file on a static host. For calls there is no standard to use. VCF places a
+call on a linear reference path (vg's `AT` tag adds a graph walk only for alleles the graph
+already has), and the edge-based variant catalogues published for pangenomes describe
+variation in the graph, not a new base inside a node. pgcall's table (`start_node
+start_strand start_offset end_node end_strand end_offset allele1 allele2 GQ QUAL DP`) says
+exactly that, so it is read as it is.
+
 ### Bring your own graph
 
 Drop any GFA file on [`/gfa`](https://graphoscope.omgenomics.com/gfa). It
@@ -228,6 +265,30 @@ gets prototyped and stress-tested independently of the main query flow — the
 synthetic fixtures are also what the Rust unit tests assert on
 (`crates/reduce/src/tests.rs`), including the trivial ones the page leaves out.
 
+### Reads and calls (`src/lib/reads/`)
+
+- **The query.** `query.wasm --reads /data/reads.db` extracts the same subgraph as the
+  locus query, then asks GBZ-base's `ReadSet` for the alignments of a GAF-base that lie on
+  it, clipped to it, and writes them as GAF with one extra header line, `@NL`, giving every
+  node's length (the viewer needs the lengths of nodes that Simplify removed). The worker
+  mounts the reads database beside the graph database, each read lazily by range request.
+- **Placing reads** (`model.ts`). A GAF record is a walk plus a `cs` difference string;
+  `placeRead` turns it into the stretch of each node the read covers and where it differs,
+  in node coordinates. `buildReadTrack` adds the reads up over the graph on screen: depth
+  in 20 bp bins along every drawn node (a merged node's members and their lengths, the
+  reducer's `MB`/`ML` tags, place a position on it), and reads across every drawn link.
+  On a simplified graph a read is projected the way Simplify projects a haplotype: it may
+  only step along links the drawn graph has, so a read carrying a small allele that was
+  folded away is not drawn on the large allele it was folded into.
+- **Calls** (`calls.ts`). A site runs from a base on one node to a base on another, with
+  the sample's two alleles spelled out over it. Each allele is compared with what every
+  haplotype walk of the full graph spells between the same two bases: carried by some
+  haplotypes (how many), or by none.
+- **Pileup** (`pileup.ts`, `PileupPanel.svelte`). The MSA view's node columns, with reads
+  as rows packed like a genome browser's.
+- **`crates/tracks`** holds `gam2gaf`, a native GAM → GAF converter that follows vg's GAF
+  conventions (`cs`, `bq`, `fn`/`fp`, soft clips as insertions), for machines without vg.
+
 ## Gene-name lookup
 
 The Locus field accepts a gene symbol (e.g. `HLA-A`) and resolves it to
@@ -250,6 +311,9 @@ A query is a shareable link. These params drive the app:
   system (`contig:start-end`, e.g. `chr5:70925029-70953942`)
 - `context` — optional subgraph context margin in bp (see [How it works](#how-it-works));
   default `1000`, omitted from the URL when it's the default
+- `db`, `reads`, `calls`, `sample` — optional: a graph database of your own, a GAF-base of
+  reads and a pgcall calls table to lay over it, and a name for the sample (see
+  [Lay a sample's reads and variant calls over the graph](#lay-a-samples-reads-and-variant-calls-over-the-graph))
 
 ```
 # GRCh38-based graph, by gene symbol
@@ -267,8 +331,8 @@ back into the address bar, so whatever you're looking at is always a link you ca
 copy.
 
 The view is in the link too: `layout`, `theme`, `color`, `genes`, `labels`, `exits`,
-`simplify`, `view`, `range` (zoom), `select`, `pin`, `msa`, `mark`, `chrome` and
-`size`. The address bar is rewritten as you change the view, the **Copy link**
+`simplify`, `view`, `range` (zoom), `select`, `pin`, `msa`, `depth`, `pileup`, `mark`,
+`chrome` and `size`. The address bar is rewritten as you change the view, the **Copy link**
 button copies it, and exported PNGs embed it as a `Source` text chunk. The full
 reference, written for AI agents, is [`static/llms.txt`](static/llms.txt) (served at
 `/llms.txt`); the parameters themselves are defined in `src/lib/urlState.ts`.

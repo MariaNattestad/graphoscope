@@ -195,18 +195,22 @@ export interface ReadTrack {
 	/** `${from}>${to}` (both orders) of drawn segments → reads that cross from
 	 * one straight to the other. */
 	linkReads: Map<string, number>;
-	/** Depth a single-copy stretch of this sample has here: the median over the
-	 * reference path's bins. 0 when there are no reads. */
+	/** The sample's typical depth here: the median over the reference path's bins
+	 * that have reads. 0 when there are no reads. */
 	baseline: number;
 	/** Reads with aligned bases on nodes Simplify removed (small alleles). */
 	onRemoved: number;
+	/** Reads carrying a small allele that Simplify folded into a drawn one. */
+	folded: number;
 }
 
 export function buildReadTrack(
 	reads: readonly ReadAln[],
 	nodeLengths: Map<string, number>,
 	gfa: Gfa,
-	referenceSample?: string
+	referenceSample?: string,
+	/** Simplify's threshold: the largest variant folded out of the drawn graph. */
+	foldBp = 50
 ): ReadTrack {
 	const places = buildNodePlaces(gfa);
 	const lengthOf = (id: string) => nodeLengths.get(id) ?? gfa.segments.get(id)?.length;
@@ -233,42 +237,101 @@ export function buildReadTrack(
 		linkReads.set(`${a}>${b}`, (linkReads.get(`${a}>${b}`) ?? 0) + 1);
 		if (a !== b) linkReads.set(`${b}>${a}`, (linkReads.get(`${b}>${a}`) ?? 0) + 1);
 	};
+	// Simplify folds small alleles into the allele they barely differ from, so a
+	// read can name a node that is still drawn but reach it by a link that is not:
+	// a 1 bp allele kept because it also starts a large deletion, say. Drawing the
+	// read there would claim the deletion. So a read is projected the way Simplify
+	// projects a haplotype: it may only step between drawn segments along a drawn
+	// link, entering and leaving each within `foldBp` of its end; a short piece
+	// that breaks this is a small variant, and is left to the pileup.
+	const links = new Set<string>();
+	for (const l of gfa.links) {
+		links.add(`${l.from}>${l.to}`);
+		links.add(`${l.to}>${l.from}`);
+	}
+	const ref =
+		gfa.walks.find((w) => w.sample === referenceSample) ?? gfa.walks.find((w) => w.kind !== 'synthetic') ?? null;
+	const onRef = new Set<string>();
+	for (const st of ref?.steps ?? []) onRef.add(st.id);
+	interface Kept {
+		piece: ReadPiece;
+		place: NodePlace;
+	}
+	const segLen = (seg: string) => gfa.segments.get(seg)?.length ?? 0;
+	/** Bases of its segment that lie beyond a piece's node, in the read's direction (or behind it). */
+	const beyond = (k: Kept, ahead: boolean) => {
+		const len = lengthOf(k.piece.id) ?? 0;
+		const after = segLen(k.place.seg) - k.place.offset - len;
+		return (k.piece.orient === '+') === ahead ? after : k.place.offset;
+	};
+	const inside = (a: Kept, b: Kept) =>
+		a.place.seg === b.place.seg &&
+		a.piece.orient === b.piece.orient &&
+		(b.piece.orient === '+' ? b.place.index > a.place.index : b.place.index < a.place.index);
+	const steps = (a: Kept, b: Kept) =>
+		inside(a, b) ||
+		(links.has(`${a.place.seg}>${b.place.seg}`) && beyond(a, true) + beyond(b, false) <= foldBp);
+
 	let onRemoved = 0;
+	let folded = 0;
 	const touched = new Set<string>();
+	const kept: Kept[] = [];
 	for (const r of placed) {
-		touched.clear();
-		let prev: { place: NodePlace; orient: Orient } | null = null;
+		kept.length = 0;
 		let removed = false;
+		let fold = false;
 		for (const piece of r.pieces) {
 			const place = places.get(piece.id);
 			if (!place) {
 				removed = true;
 				continue;
 			}
-			const s = sumFor(place.seg);
-			const a = place.offset + piece.start;
-			const b = place.offset + piece.end;
+			const next: Kept = { piece, place };
+			const last = kept[kept.length - 1];
+			if (!last || steps(last, next)) {
+				kept.push(next);
+				continue;
+			}
+			const small = (k: Kept) => k.piece.end - k.piece.start <= foldBp;
+			const before = kept[kept.length - 2];
+			if (small(last) && (!before || steps(before, next))) {
+				kept[kept.length - 1] = next;
+				fold = true;
+			} else if (small(next)) fold = true;
+			else kept.push(next); // a jump the drawn graph has no link for: count the bases, not a link
+		}
+		// A read that ends on a segment shorter than the fold never shows which of
+		// that segment's links it would have taken, so it cannot vouch for an
+		// allele off the reference.
+		const tiny = (k: Kept | undefined) => !!k && !onRef.has(k.place.seg) && segLen(k.place.seg) <= foldBp;
+		if (kept.length > 1 && tiny(kept[kept.length - 1])) {
+			kept.pop();
+			fold = true;
+		}
+		if (kept.length > 1 && tiny(kept[0])) {
+			kept.shift();
+			fold = true;
+		}
+		if (removed) onRemoved++;
+		if (fold) folded++;
+		touched.clear();
+		let prev: Kept | null = null;
+		for (const k of kept) {
+			const s = sumFor(k.place.seg);
+			const a = k.place.offset + k.piece.start;
+			const b = k.place.offset + k.piece.end;
 			s.bp += b - a;
 			for (let i = Math.floor(a / s.binBp); i < s.bins.length && i * s.binBp < b; i++) {
 				s.bins[i] += Math.min(b, (i + 1) * s.binBp) - Math.max(a, i * s.binBp);
 			}
-			if (!touched.has(place.seg)) {
-				touched.add(place.seg);
+			if (!touched.has(k.place.seg)) {
+				touched.add(k.place.seg);
 				s.reads++;
 				if (r.aln.mapq === 0) s.mapq0++;
 			}
-			if (prev) {
-				// Moving along inside one drawn segment is not a link; anything else is,
-				// a loop back into the same segment included.
-				const inside =
-					prev.place.seg === place.seg &&
-					prev.orient === piece.orient &&
-					(piece.orient === '+' ? place.index > prev.place.index : place.index < prev.place.index);
-				if (!inside) bump(prev.place.seg, place.seg);
-			}
-			prev = { place, orient: piece.orient };
+			if (prev && !inside(prev, k) && steps(prev, k)) bump(prev.place.seg, k.place.seg);
+			prev = k;
 		}
-		if (removed) onRemoved++;
 	}
 
 	const depth = new Map<string, SegDepth>();
@@ -278,10 +341,8 @@ export function buildReadTrack(
 		depth.set(seg, { mean: s.bp / Math.max(1, len), bins: s.bins, reads: s.reads, mapq0: s.mapq0 });
 	}
 
-	// Baseline: the median bin along the reference walk, so a deletion or a
+	// Baseline: the median bin along the reference walk, so one deletion or
 	// duplication in the sample doesn't move it.
-	const ref =
-		gfa.walks.find((w) => w.sample === referenceSample) ?? gfa.walks.find((w) => w.kind !== 'synthetic') ?? null;
 	const refBins: number[] = [];
 	const seen = new Set<string>();
 	for (const step of ref?.steps ?? []) {
@@ -294,8 +355,10 @@ export function buildReadTrack(
 			for (let i = 0; i < Math.ceil(len / DEPTH_BIN_BP); i++) refBins.push(0);
 		}
 	}
-	refBins.sort((x, y) => x - y);
-	const baseline = refBins.length ? refBins[refBins.length >> 1] : 0;
+	// Of the bins that have reads at all: a large homozygous deletion leaves a long
+	// stretch of reference bare, and that says nothing about the depth elsewhere.
+	const covered = refBins.filter((v) => v > 0).sort((x, y) => x - y);
+	const baseline = covered.length ? covered[covered.length >> 1] : 0;
 
-	return { placed, unplaced, depth, linkReads, baseline, onRemoved };
+	return { placed, unplaced, depth, linkReads, baseline, onRemoved, folded };
 }

@@ -402,6 +402,12 @@
 	}
 
 	function isSettled(): boolean {
+		// Polled by the page's ready check, on a timer: catch a height change that no
+		// resize event has reported.
+		if (canvasEl && !uniformZoom && !yManual && fitHeight > 0 && Math.abs(canvasEl.clientHeight - fitHeight) > 2) {
+			draw();
+			return false;
+		}
 		return !yFitTimer && !refitPending && flashRaf === 0 && performance.now() >= yAnimEnd;
 	}
 
@@ -433,6 +439,8 @@
 	let yManual = false;
 	/** World x-range the vertical fit was last computed for. */
 	let fittedWindow: [number, number] = [0, 0];
+	/** Canvas height the current vertical fit was made for. */
+	let fitHeight = 0;
 	let yFitTimer: ReturnType<typeof setTimeout> | null = null;
 	let yAnim = 0;
 	/** When the running vertical ease finishes (performance.now() time), for isSettled. */
@@ -674,6 +682,28 @@
 			minY = Math.min(minY, node.y, base);
 			maxY = Math.max(maxY, node.y, base);
 		}
+		if (!Number.isFinite(minY)) {
+			// Zoomed in between the points of a long strand: fit the strands that pass
+			// through the window, so the axis doesn't keep a fit made for another height.
+			for (const chain of layout.chains) {
+				let lo = Infinity,
+					hi = -Infinity;
+				for (const id of chain.nodeIds) {
+					const n = layout.nodesById.get(id);
+					if (!n) continue;
+					lo = Math.min(lo, n.x);
+					hi = Math.max(hi, n.x);
+				}
+				if (hi < x0 || lo > x1) continue;
+				for (const id of chain.nodeIds) {
+					const n = layout.nodesById.get(id);
+					if (!n) continue;
+					const base = n.componentBaselineY ?? n.y;
+					minY = Math.min(minY, n.y, base);
+					maxY = Math.max(maxY, n.y, base);
+				}
+			}
+		}
 		if (!Number.isFinite(minY)) return null;
 		const height = canvasEl.clientHeight || 1;
 		const axisBand = refCoords && refCoords.size > 0 ? AXIS_BAND : 0;
@@ -691,6 +721,7 @@
 	/** Re-fit y to the visible x-range, easing into it (animate) or at once. */
 	function fitVerticalToWindow(animate: boolean) {
 		const target = verticalFitForWindow();
+		fitHeight = canvasEl?.clientHeight ?? 0;
 		fittedWindow = visibleWindow();
 		if (!target) return;
 		cancelAnimationFrame(yAnim);
@@ -772,6 +803,19 @@
 			canvasEl.height = height * dpr;
 		}
 
+		// The vertical fit belongs to one canvas height. A panel opening under the
+		// graph changes it, and the ResizeObserver that normally re-fits only runs
+		// when the page is being rendered, which a background tab or a hidden pane
+		// isn't. So a draw at a new height re-fits here.
+		if (!uniformZoom && !yManual && fitHeight > 0 && Math.abs(height - fitHeight) > 2 && height > 1) {
+			const target = verticalFitForWindow();
+			if (target) {
+				baseScaleY = target.scale;
+				panY = target.pan;
+				fittedWindow = visibleWindow();
+			}
+			fitHeight = height;
+		}
 		ctx.save();
 		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 		ctx.clearRect(0, 0, width, height);
@@ -886,7 +930,13 @@
 				ctx.stroke();
 				// Count labels only where a link is a choice between alleles: a deletion
 				// arc, or a link onto or off the reference.
-				if (isDeletionSkip || !layout.backboneSegIds.has(link.from) || !layout.backboneSegIds.has(link.to)) {
+				// (Two neighbouring reference nodes are joined by a link too, drawn as a
+				// bump a few pixels wide: no allele, no label.)
+				if (
+					(isDeletionSkip && Math.abs(bx - ax) > 14) ||
+					!layout.backboneSegIds.has(link.from) ||
+					!layout.backboneSegIds.has(link.to)
+				) {
 					const m = layout.nodesById.get(link.bendNode);
 					const mx = isDeletionSkip || !m ? (ax + bx) / 2 : 0.25 * ax + 0.5 * toScreenX(m.x) + 0.25 * bx;
 					const my = isDeletionSkip

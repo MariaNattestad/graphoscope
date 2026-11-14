@@ -93,6 +93,8 @@
 			return (gfa.segments.get(b.segId)?.seq ?? '').toUpperCase();
 		});
 	});
+	/** The base in every column, the blocks' sequences end to end. */
+	const colSeq = $derived(blockSeqs.map((q, i) => q.padEnd(grid?.blocks[i].bpLen ?? 0, 'N')).join(''));
 	const pile = $derived(grid && ok ? buildPileup(grid.blocks, reversed, placed) : null);
 
 	// The pangenome's haplotypes over this window, most carried first: which of the
@@ -113,7 +115,7 @@
 	const callBands = $derived.by(() => {
 		if (!grid || !ok) return [];
 		const byId = new Map(grid.blocks.map((b) => [b.segId, b]));
-		const out: { key: string; c0: number; c1: number; site: SiteCall }[] = [];
+		const out: { key: string; c0: number; c1: number; site: SiteCall; runs: [number, number][] }[] = [];
 		for (const site of calls) {
 			const a = byId.get(site.call.startNode);
 			const b = byId.get(site.call.endNode);
@@ -122,7 +124,18 @@
 				blk.colStart + (reversed.has(blk.segId) ? blk.bpLen - 1 - pos : pos);
 			const x = colOf(a, site.call.startOffset);
 			const y = colOf(b, site.call.endOffset);
-			out.push({ key: site.call.key, c0: Math.min(x, y), c1: Math.max(x, y) + 1, site });
+			const c0 = Math.min(x, y);
+			const c1 = Math.max(x, y) + 1;
+			// The site lies on the caller's backbone, so it is marked on the reference
+			// blocks it covers and not on the alternate alleles that sit between them.
+			const runs: [number, number][] = [];
+			for (const blk of grid.blocks) {
+				if (!blk.isBackbone) continue;
+				const lo = Math.max(c0, blk.colStart);
+				const hi = Math.min(c1, blk.colStart + blk.bpLen);
+				if (hi > lo) runs.push([lo, hi]);
+			}
+			out.push({ key: site.call.key, c0, c1, site, runs: runs.length ? runs : [[c0, c1]] });
 		}
 		return out;
 	});
@@ -131,7 +144,7 @@
 	const GUTTER = 62;
 	const RULER_H = 34;
 	const REF_H = 16;
-	const HAP_H = 7;
+	const HAP_H = 10;
 	const COV_H = 46;
 	const hapBand = $derived(hapRows.length ? hapRows.length * HAP_H + 8 : 0);
 	const READS_TOP = $derived(RULER_H + REF_H + hapBand + COV_H + 6);
@@ -161,13 +174,13 @@
 	function fit() {
 		userAdjusted = false;
 		if (!grid || !ok) return;
-		// Open on the active call or the selected node with room around it; else the
-		// whole window.
+		// Open on the selected call with room around it (zooming out shows the rest of
+		// the window), else on the selected node, else on the whole window.
 		const band = callBands.find((b) => b.key === activeCallKey);
 		const sel = grid.blocks.find((b) => b.isSelected);
 		let c0 = 0;
 		let c1 = totalBp;
-		if (band && !region) [c0, c1] = [band.c0 - 60, band.c1 + 60];
+		if (band) [c0, c1] = [band.c0 - 50, band.c1 + 50];
 		else if (sel && !region) [c0, c1] = [sel.colStart - 40, sel.colStart + sel.bpLen + 40];
 		const span = Math.max(40, c1 - c0);
 		pxPerBp = Math.min(26, Math.max(0.02, matrixW / span));
@@ -228,17 +241,19 @@
 		height;
 		selectedRead;
 		rowH;
+		// A timer, not an animation frame: frames stop in a hidden tab, and the page's
+		// ready signal waits for this draw.
 		if (raf) return;
-		raf = requestAnimationFrame(() => {
+		raf = window.setTimeout(() => {
 			raf = 0;
 			draw();
-		});
+		}, 16);
 	});
 
 	const strand = $derived(
 		lightMode
-			? { fwd: '#9db4d6', rev: '#d3a9b8', line: '#94a3b8', del: '#0f172a', ins: '#7c3aed', clip: '#d97706', text: '#334155' }
-			: { fwd: '#5b7396', rev: '#8a5f70', line: '#64748b', del: '#e2e8f0', ins: '#c084fc', clip: '#fbbf24', text: '#cbd5e1' }
+			? { fwd: '#9db4d6', rev: '#d3a9b8', line: '#94a3b8', del: '#0f172a', ins: '#7c3aed', clip: '#ea580c', alt: '#f59e0b', altText: '#422006' }
+			: { fwd: '#5b7396', rev: '#8a5f70', line: '#64748b', del: '#e2e8f0', ins: '#c084fc', clip: '#fb923c', alt: '#fbbf24', altText: '#422006' }
 	);
 
 	function draw() {
@@ -291,12 +306,14 @@
 			const novel = band.site.novel;
 			const color = novel === true ? '244,114,182' : novel === false ? '34,211,238' : '163,163,163';
 			const active = band.key === activeCallKey;
-			const x0 = X(band.c0);
-			const w = Math.max(2, X(band.c1) - x0);
-			ctx.fillStyle = `rgba(${color},${active ? 0.22 : 0.1})`;
-			ctx.fillRect(x0, RULER_H, w, height - RULER_H);
-			ctx.fillStyle = `rgb(${color})`;
-			ctx.fillRect(x0, RULER_H - 4, w, 4);
+			for (const [a, b] of band.runs) {
+				const x0 = X(a);
+				const w = Math.max(2, X(b) - x0);
+				ctx.fillStyle = `rgba(${color},${active ? 0.22 : 0.1})`;
+				ctx.fillRect(x0, RULER_H, w, height - RULER_H);
+				ctx.fillStyle = `rgb(${color})`;
+				ctx.fillRect(x0, RULER_H - 4, w, 4);
+			}
 		}
 
 		// Ruler: node names, and reference coordinates where there is room.
@@ -359,7 +376,7 @@
 					ctx.fillStyle = theme.gap;
 					ctx.fillRect(x0, y + HAP_H / 2 - 0.5, w, 1);
 				} else {
-					ctx.fillStyle = b.isBackbone ? (lightMode ? '#cbd5e1' : '#475569') : lightMode ? '#f59e0b' : '#fbbf24';
+					ctx.fillStyle = b.isBackbone ? (lightMode ? '#cbd5e1' : '#475569') : strand.alt;
 					ctx.fillRect(x0, y + 1, Math.max(1, w), HAP_H - 2);
 				}
 			});
@@ -434,8 +451,21 @@
 			}
 			ctx.fillStyle = r.reverse ? strand.rev : strand.fwd;
 			ctx.globalAlpha = lowMq ? 0.35 : 1;
-			for (const s of r.spans) ctx.fillRect(X(s.c0), y, Math.max(1, (s.c1 - s.c0) * k), H);
+			for (const s of r.spans) {
+				// On an allele off the reference: gold, the colour of those alleles in
+				// the haplotype rows above. The read agrees with the graph here.
+				ctx.fillStyle = s.alt ? strand.alt : r.reverse ? strand.rev : strand.fwd;
+				ctx.fillRect(X(s.c0), y, Math.max(s.alt ? 2 : 1, (s.c1 - s.c0) * k), H);
+			}
 			ctx.globalAlpha = 1;
+			if (letters) {
+				ctx.fillStyle = strand.altText;
+				for (const s of r.spans) {
+					if (!s.alt) continue;
+					for (let c = Math.max(s.c0, c0); c < Math.min(s.c1, c1); c++)
+						ctx.fillText(colSeq[c] ?? '', X(c) + k / 2, y + H / 2 + 0.5);
+				}
+			}
 			for (const d of r.dels) {
 				ctx.fillStyle = theme.background;
 				ctx.fillRect(X(d.c0), y, (d.c1 - d.c0) * k, H);
@@ -480,10 +510,11 @@
 		ctx.textBaseline = 'middle';
 		ctx.fillText('node', GUTTER - 6, 11);
 		ctx.fillText('sequence', GUTTER - 6, yRef + REF_H / 2);
+		ctx.font = '9px ui-sans-serif, system-ui, sans-serif';
 		hapRows.forEach((row, r) => {
-			if (r % 2 === 0 || hapRows.length <= 4)
-				ctx.fillText(`×${row.multiplicity}`, GUTTER - 6, yHap + r * HAP_H + HAP_H / 2);
+			ctx.fillText(`×${row.multiplicity}`, GUTTER - 6, yHap + r * HAP_H + HAP_H / 2);
 		});
+		ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
 		ctx.fillText(`${pile.maxDepth}×`, GUTTER - 6, yCov + 8);
 		ctx.fillText('depth', GUTTER - 6, yCov + COV_H - 8);
 		ctx.fillText('reads', GUTTER - 6, READS_TOP + 8);
@@ -551,7 +582,7 @@
 			if (a.clipStart || a.clipEnd) lines.push(`soft-clipped: ${a.clipStart + a.clipEnd} bp`);
 		} else if (b && px >= GUTTER) {
 			const col = Math.floor((px - GUTTER - panX) / pxPerBp);
-			const band = callBands.find((c) => col >= c.c0 && col < c.c1);
+			const band = callBands.find((c) => c.runs.some(([a, b]) => col >= a && col < b));
 			if (band) lines.push(`call: ${band.site.label}`);
 			const j = col - b.colStart;
 			const where =
@@ -582,7 +613,7 @@
 		const py = e.clientY - rect.top;
 		if (py < RULER_H + REF_H) {
 			const col = Math.floor((px - GUTTER - panX) / pxPerBp);
-			const band = callBands.find((c) => col >= c.c0 && col < c.c1);
+			const band = callBands.find((c) => c.runs.some(([a, b]) => col >= a && col < b));
 			if (band && py >= RULER_H - 6) onCallSelect?.(band.key);
 			else {
 				const b = blockAt(px);
@@ -641,6 +672,7 @@
 			{#if ok}
 				<span class="key"><i style="background:{strand.fwd}"></i>forward</span>
 				<span class="key"><i style="background:{strand.rev}"></i>reverse</span>
+				<span class="key"><i style="background:{strand.alt}"></i>on a pangenome allele</span>
 				<span class="key"><i style="background:{theme.T}"></i>differs from the graph</span>
 				<span class="key"><i style="background:{strand.ins}"></i>insertion</span>
 				<button onclick={() => zoomBy(1 / 1.6)} title="Zoom out" aria-label="Zoom out">−</button>

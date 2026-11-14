@@ -62,7 +62,7 @@
 					<path d="M56 15 L100 15" stroke="#6b7280" stroke-width="3" stroke-linecap="round" />
 					<path d="M110 15 L148 15" stroke="#6b7280" stroke-width="3" stroke-linecap="round" />
 				</svg>
-				<div class="legend-labels"><span>both copies</span><span>one copy</span><span>no reads</span></div>
+				<div class="legend-labels"><span>typical</span><span>half</span><span>no reads</span></div>
 			</div>
 			<p class="hint">
 				The ribbon is as thick as the read depth there; a link is as thick as the reads that cross it.
@@ -132,7 +132,7 @@
 		background: #f0fbfd;
 		border: 1px solid #b6e6ef;
 		border-radius: 8px;
-		min-height: 0;
+		flex: 0 0 auto;
 	}
 	.head {
 		display: flex;

@@ -27,7 +27,7 @@
 	import PileupPanel from '../reads/PileupPanel.svelte';
 	import SampleBox from '../reads/SampleBox.svelte';
 	import CallCard from '../reads/CallCard.svelte';
-	import { buildReadTrack, buildNodePlaces, type PlacedRead } from '../reads/model';
+	import { buildReadTrack, type PlacedRead } from '../reads/model';
 	import { placeCalls } from '../reads/calls';
 	import type { SampleData } from '../reads/sample';
 	import type { CanvasCall } from './GraphCanvas.svelte';
@@ -450,7 +450,15 @@
 	// reads the full graph, like the MSA view.
 	let showDepth = $state(untrack(() => initialView.depth) ?? true);
 	const readTrack = $derived(
-		sample?.reads ? buildReadTrack(sample.reads.reads, sample.reads.nodeLengths, gfa, referenceSample) : null
+		sample?.reads
+			? buildReadTrack(
+					sample.reads.reads,
+					sample.reads.nodeLengths,
+					gfa,
+					referenceSample,
+					showingAllNodes ? 0 : Math.max(50, sitesThreshold)
+				)
+			: null
 	);
 	const siteCalls = $derived(sample?.calls ? placeCalls(sample.calls, gfa, msaGfa, referenceSample) : []);
 	const canvasCalls = $derived.by((): CanvasCall[] =>
@@ -499,6 +507,8 @@
 		msaOpen = false;
 		msaRegion = null;
 		pileupOpen = true;
+		// Reads need more rows than the alignment view's haplotypes.
+		msaHeight = Math.max(msaHeight, 440);
 		if (!msaGfa && discoAvailable && !discoLoading) onRequestDiscoGraph?.();
 	}
 	/** Select a call, bring it into view and show its reads. */
@@ -519,7 +529,6 @@
 		const path = projectWalkOnto(tracedRead.aln.steps, origToDisplayed);
 		return path ? [{ path, color: '#facc15' }] : [];
 	});
-	const nodePlaces = $derived(buildNodePlaces(gfa));
 	/** Reads on the selected node, for the inspector. */
 	const selectedDepth = $derived(selected && readTrack ? (readTrack.depth.get(selected) ?? null) : null);
 
@@ -2752,6 +2761,17 @@
 										><span class="ni-key">length</span> {selectedLen?.toLocaleString() ?? '—'} bp</span
 									>
 								{/if}
+								{#if readTrack && sample}
+									<span class="ni-field"
+										><span class="ni-key">{sample.label} reads</span>
+										{#if selectedDepth}
+											{selectedDepth.mean.toFixed(1)}× depth{#if readTrack.baseline > 0}
+												({(selectedDepth.mean / readTrack.baseline).toFixed(2)} of typical){/if}
+											· {selectedDepth.reads.toLocaleString()} reads{#if selectedDepth.mapq0 > 0}, {selectedDepth.mapq0.toLocaleString()}
+												at MAPQ 0{/if}
+										{:else}<b>none</b>{/if}</span
+									>
+								{/if}
 								{#if showCoords && !referenceFree}
 									<span class="ni-field"
 										><span class="ni-key">coords</span>
@@ -2965,6 +2985,13 @@
 							<span class="ni-field"
 								><span class="ni-key">reference deleted</span> {selectedSkip.refSpan.toLocaleString()} bp</span
 							>
+							{#if readTrack && sample}
+								{@const n = readTrack.linkReads.get(`${selectedSkip.from}>${selectedSkip.to}`) ?? 0}
+								<span class="ni-field"
+									><span class="ni-key">{sample.label} reads</span>
+									{#if n > 0}<b>{n.toLocaleString()}</b> cross the deletion{:else}none cross it{/if}</span
+								>
+							{/if}
 							{#if hoverMode !== 'walk'}
 								<span class="ni-field"
 									><span class="ni-key">walks</span> {selectedSkip.coverage.toLocaleString()}</span

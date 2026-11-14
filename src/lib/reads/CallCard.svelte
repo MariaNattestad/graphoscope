@@ -67,6 +67,12 @@
 		{/if}
 	</div>
 {/each}
+{#if site.bypass}
+	<p class="note">
+		{site.bypass.toLocaleString()} more haplotype{site.bypass === 1 ? '' : 's'} reach the end of this site without
+		passing its start: a larger variant in the graph spans it, so they aren't compared here.
+	</p>
+{/if}
 {#if site.haplotypes == null}
 	<p class="note">
 		{#if walksLoading}Loading the pangenome's haplotypes to compare with…{:else if walksUnavailable}The
