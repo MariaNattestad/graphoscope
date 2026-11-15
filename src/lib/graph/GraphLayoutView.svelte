@@ -27,9 +27,10 @@
 	import PileupPanel from '../reads/PileupPanel.svelte';
 	import SampleBox from '../reads/SampleBox.svelte';
 	import CallCard from '../reads/CallCard.svelte';
-	import { buildReadTrack, type PlacedRead } from '../reads/model';
+	import { buildReadTrack, LOW_MAPQ, type PlacedRead } from '../reads/model';
 	import { placeCalls } from '../reads/calls';
 	import type { SampleData } from '../reads/sample';
+	import { buildCoverageTrack } from '../reads/tracks';
 	import type { CanvasCall } from './GraphCanvas.svelte';
 	import QueryReport from './QueryReport.svelte';
 	import { computeBubbles } from './bubbles';
@@ -87,6 +88,7 @@
 		windowedSubgraph = false,
 		initialView = { marks: [] },
 		sample = null,
+		onPileupReads,
 		onParams,
 		onRenderState,
 		onWarnings
@@ -179,6 +181,9 @@
 		/** A sequenced sample to lay over the graph: its reads on this window and
 		 * its variant calls. Null on a graph with no sample. */
 		sample?: SampleData | null;
+		/** With a coverage track, reads are fetched only for the stretch the pileup
+		 * shows: called with that stretch when it opens or moves, null when it closes. */
+		onPileupReads?: (region: { start: number; end: number } | null) => void;
 		/** This view's settings changed: the URL parameters to set or remove, so the
 		 * address bar keeps reproducing what's on screen. */
 		onParams?: (patch: ParamPatch) => void;
@@ -449,17 +454,28 @@
 	// each link), so Simplify on or off both show them; the base-level pileup
 	// reads the full graph, like the MSA view.
 	let showDepth = $state(untrack(() => initialView.depth) ?? true);
-	const readTrack = $derived(
+	const foldBp = $derived(showingAllNodes ? 0 : Math.max(50, sitesThreshold));
+	const readsTrack = $derived(
 		sample?.reads
-			? buildReadTrack(
-					sample.reads.reads,
-					sample.reads.nodeLengths,
-					gfa,
-					referenceSample,
-					showingAllNodes ? 0 : Math.max(50, sitesThreshold)
-				)
+			? buildReadTrack(sample.reads.reads, sample.reads.nodeLengths, gfa, referenceSample, foldBp)
 			: null
 	);
+	// A coverage track draws the depth and link counts with no reads in memory,
+	// at any window width; the reads then only feed the pileup.
+	const coverageTrack = $derived(
+		sample?.coverage
+			? buildCoverageTrack(sample.coverage.coverage, sample.coverage.nodeLengths, gfa, referenceSample, foldBp)
+			: null
+	);
+	const readTrack = $derived(
+		coverageTrack ? { ...coverageTrack, placed: readsTrack?.placed ?? [] } : readsTrack
+	);
+	const readsOnDemand = $derived(!!sample && sample.coverageStatus !== 'none' && sample.readsStatus !== 'none');
+	$effect(() => {
+		if (!readsOnDemand) return;
+		const region = pileupOpen ? pileupRegion : null;
+		untrack(() => onPileupReads?.(region));
+	});
 	const siteCalls = $derived(sample?.calls ? placeCalls(sample.calls, gfa, msaGfa, referenceSample) : []);
 	const canvasCalls = $derived.by((): CanvasCall[] =>
 		siteCalls.map((c) => ({
@@ -1723,6 +1739,7 @@
 			((msaOpen || pileupOpen) && discoLoading) ||
 			(pileupOpen && !pileupSettled) ||
 			sample?.readsStatus === 'loading' ||
+			sample?.coverageStatus === 'loading' ||
 			!canvasApi;
 		const api = canvasApi;
 		untrack(() => onRenderState(stage, { layoutMs: ms }));
@@ -2767,8 +2784,8 @@
 										{#if selectedDepth}
 											{selectedDepth.mean.toFixed(1)}× depth{#if readTrack.baseline > 0}
 												({(selectedDepth.mean / readTrack.baseline).toFixed(2)} of typical){/if}
-											· {selectedDepth.reads.toLocaleString()} reads{#if selectedDepth.mapq0 > 0}, {selectedDepth.mapq0.toLocaleString()}
-												at MAPQ 0{/if}
+											{#if selectedDepth.reads != null}· {selectedDepth.reads.toLocaleString()} reads{/if}{#if selectedDepth.low > 0.005}
+												· {selectedDepth.low.toFixed(1)}× of it below MAPQ {LOW_MAPQ}{/if}
 										{:else}<b>none</b>{/if}</span
 									>
 								{/if}

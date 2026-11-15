@@ -4,16 +4,25 @@
 
 import type { ParsedGaf } from './gaf';
 import type { GraphCall } from './calls';
+import type { Coverage } from './tracks';
 
 export interface SampleData {
 	/** What to call the sample in the UI. */
 	label: string;
-	/** Reads on the current window; null when none are loaded. */
+	/** Reads: on the whole window when there is no coverage track, otherwise on
+	 * the stretch the pileup asked for. Null when none are loaded. */
 	reads: ParsedGaf | null;
-	readsStatus: 'none' | 'loading' | 'ready' | 'too-wide' | 'error';
+	/** `on-demand`: a coverage track draws the depth, and reads are fetched only
+	 * for the stretch the pileup shows, when it opens. */
+	readsStatus: 'none' | 'on-demand' | 'loading' | 'ready' | 'too-wide' | 'error';
+	/** Read coverage of the window's nodes and edges, from a coverage track. */
+	coverage: { coverage: Coverage; nodeLengths: Map<string, number> } | null;
+	coverageStatus: 'none' | 'loading' | 'ready' | 'error';
+	coverageNote?: string;
 	/** Why there are no reads, for 'too-wide' and 'error'. */
 	readsNote?: string;
-	/** Every call of the file; the view keeps those on the graph it shows. */
+	/** The calls to place: every call of a table, or those on the window from a
+	 * calls track. The view keeps those on the graph it shows. */
 	calls: GraphCall[] | null;
 	callsNote?: string;
 }
@@ -22,3 +31,6 @@ export interface SampleData {
  * `READS_QUALITY_MAX_BP`. At 40× short reads that is about 130,000 reads. */
 export const READS_MAX_BP = 500_000;
 export const READS_QUALITY_MAX_BP = 60_000;
+/** The pileup's reads are fetched for the stretch it shows plus this much graph
+ * context, so a read that hangs over the edge is still whole. */
+export const PILEUP_READS_CONTEXT_BP = 200;

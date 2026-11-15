@@ -109,20 +109,35 @@ export const PARAMS: ParamDoc[] = [
 			'Query this GBZ-base (.gbz.db) instead of the hosted graph. `ref` still names its reference sample and gene map. It must allow CORS and range requests.'
 	},
 	{
+		name: 'dataset',
+		pages: ['locus'],
+		values: 'https URL',
+		description:
+			'A dataset manifest (dataset.json) that names a graph and its samples\' coverage, reads and calls files. Stands for `db`, `coverage`, `reads` and `calls`; `sample` picks one of its samples.'
+	},
+	{
+		name: 'coverage',
+		pages: ['locus'],
+		values: 'https URL',
+		description:
+			'A coverage track (.cov.db, built by graphoscope-index): read depth on every node and reads across every link, drawn at any window width without loading reads.'
+	},
+	{
 		name: 'reads',
 		pages: ['locus'],
 		values: 'https URL',
 		description:
-			'A GAF-base (.gaf.db) of reads aligned to the graph. Their depth is drawn along the nodes and links, and the pileup shows them base by base.'
+			'A GAF-base (.gaf.db) of reads aligned to the graph, for the pileup. `{contig}` in the URL is replaced with the queried contig. Without `coverage`, depth is computed from the reads (windows up to 500 kb).'
 	},
 	{
 		name: 'calls',
 		pages: ['locus'],
 		values: 'https URL',
-		description: 'Variant calls in graph coordinates (a pgcall .calls.tsv), marked on the nodes they sit on.'
+		description:
+			'Variant calls in graph coordinates, marked on the nodes they sit on: a calls track (.calls.db, built by graphoscope-index, read a window at a time) or a whole pgcall .calls.tsv.'
 	},
 	{ name: 'sample', pages: ['locus'], values: 'name', description: 'What to call the sample whose reads and calls are loaded.' },
-	{ name: 'depth', pages: ['locus'], values: '1 | 0', description: 'Draw read depth on the graph when reads are loaded. Default 1.' },
+	{ name: 'depth', pages: ['locus'], values: '1 | 0', description: 'Draw read depth on the graph when coverage or reads are loaded. Default 1.' },
 	{ name: 'pileup', pages: ['locus'], values: '1', description: 'Open the read pileup under the graph (needs `reads`).' },
 	{
 		name: 'mark',

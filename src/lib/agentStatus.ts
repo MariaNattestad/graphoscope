@@ -14,6 +14,13 @@
 
 export type AgentStage = 'loading' | 'querying' | 'layout' | 'drawing' | 'done' | 'error';
 
+export interface FetchCost {
+	requests: number;
+	bytes: number;
+	diskBlocks: number;
+	ms: number;
+}
+
 export interface AgentState {
 	status: AgentStage;
 	error: string | null;
@@ -25,6 +32,11 @@ export interface AgentState {
 	complexity: Record<string, unknown> | null;
 	/** How long the layout took, in ms. */
 	layoutMs: number | null;
+	/** What each remote read of the current view cost: `graph` (the locus
+	 * query), `tracks` (coverage and calls on the window), `reads` (the pileup's
+	 * reads). `diskBlocks` are 64 KiB blocks served from the browser's on-disk
+	 * store instead of the network. */
+	fetch: Record<string, FetchCost>;
 	/** Settles with this object when the current render reaches done or error. */
 	ready: Promise<AgentState>;
 }
@@ -53,6 +65,7 @@ export function initAgentStatus(title: string): void {
 		query: null,
 		complexity: null,
 		layoutMs: null,
+		fetch: {},
 		ready: freshReady()
 	};
 	(window as unknown as { graphoscope: AgentState }).graphoscope = state;
@@ -76,4 +89,19 @@ export function agentStatus(): AgentStage | null {
 
 export function setAgentWarnings(warnings: string[]): void {
 	if (state) state.warnings = warnings;
+}
+
+/** Record what one remote read cost (see AgentState.fetch). */
+export function noteFetch(
+	kind: string,
+	stats: { requestCount: number; bytesFetched: number; diskHits?: number; elapsedMs: number } | undefined | null
+): void {
+	if (!state || !stats) return;
+	state.fetch = {
+		...state.fetch,
+		[kind]: { requests: stats.requestCount, bytes: stats.bytesFetched, diskBlocks: stats.diskHits ?? 0, ms: stats.elapsedMs }
+	};
+}
+export function clearFetch(): void {
+	if (state) state.fetch = {};
 }

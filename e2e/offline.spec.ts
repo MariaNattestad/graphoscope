@@ -184,3 +184,57 @@ test.describe('reads over the graph', () => {
 		expect(new URL(page.url()).searchParams.get('depth')).toBe('0');
 	});
 });
+
+// The same sample as a dataset: one manifest, a coverage track for the depth,
+// and reads fetched only when the pileup opens. Everything is a static file read
+// by range request from the production build, which is what GitHub Pages serves.
+test.describe('a dataset from static files', () => {
+	const link = '/?dataset=/examples/micb-kir3dl1.json&locus=chr6:31500000-31506000';
+	type Cost = { requests: number; bytes: number; diskBlocks: number };
+	const fetchCost = (page: import('@playwright/test').Page) =>
+		page.evaluate(() => (window.graphoscope as unknown as { fetch: Record<string, Cost> }).fetch);
+
+	test('depth comes from the coverage track, with no reads loaded', async ({ page }) => {
+		await page.goto(link);
+		await waitForDone(page);
+		await expect(page.getByText(/\d+× typical depth in this window/)).toBeVisible();
+		await expect(page.getByLabel('Read depth on the graph')).toBeChecked();
+		const cost = await fetchCost(page);
+		expect(cost.reads).toBeUndefined();
+		// The budget: a window's tracks are a few blocks, not the file.
+		expect(cost.tracks.requests).toBeLessThanOrEqual(6);
+		expect(cost.tracks.bytes).toBeLessThanOrEqual(512 * 1024);
+		// The manifest stands for its files in the link.
+		const params = new URL(page.url()).searchParams;
+		expect(params.get('dataset')).toBe('/examples/micb-kir3dl1.json');
+		expect(params.get('sample')).toBe('HG003');
+		expect(params.has('db')).toBe(false);
+		expect(params.has('reads')).toBe(false);
+		expect(await page.evaluate(() => window.graphoscope?.warnings)).toEqual([]);
+	});
+
+	test('the pileup fetches the reads for the stretch it shows', async ({ page }) => {
+		await page.goto(`${link}&range=chr6:31502000-31502600&pileup=1`);
+		await waitForDone(page);
+		await expect(page.locator('.pile header')).toContainText(/\d+ reads/);
+		await expect(page.getByText(/reads\s+loaded for the stretch the pileup shows/)).toBeVisible();
+		const cost = await fetchCost(page);
+		expect(cost.reads.requests).toBeGreaterThan(0);
+		// A 600 bp stretch at 40x is a few hundred reads, not the window's thousands.
+		const shown = Number((await page.locator('.pile header').innerText()).match(/([\d,]+) reads/)![1].replace(/,/g, ''));
+		expect(shown).toBeGreaterThan(50);
+		expect(shown).toBeLessThan(2000);
+	});
+
+	test('a second visit reads its blocks from disk', async ({ page }) => {
+		await page.goto(link);
+		await waitForDone(page);
+		const first = await fetchCost(page);
+		await page.goto('about:blank');
+		await page.goto(link);
+		await waitForDone(page);
+		const second = await fetchCost(page);
+		expect(second.graph.diskBlocks + second.tracks.diskBlocks).toBeGreaterThan(0);
+		expect(second.graph.bytes + second.tracks.bytes).toBeLessThan(first.graph.bytes + first.tracks.bytes);
+	});
+});

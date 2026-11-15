@@ -175,18 +175,30 @@ export function buildNodePlaces(gfa: Gfa): Map<string, NodePlace> {
 /** Depth bins are this many bp wide at most; a short node gets one bin. */
 export const DEPTH_BIN_BP = 20;
 
+/** Reads below this mapping quality are counted apart: the aligner placed them
+ * by a guess between equally good places, as in a segmental duplication.
+ * Matches LOW_MAPQ in crates/tracks/src/trackdb.rs. */
+export const LOW_MAPQ = 5;
+
 export interface SegDepth {
 	/** Mean read depth over the segment. */
 	mean: number;
 	/** Depth along the segment, forward strand, in equal bins. */
 	bins: Float32Array;
-	/** Reads with at least one aligned base on the segment. */
-	reads: number;
-	/** Of those, reads with mapping quality 0 (placed here by a coin toss). */
-	mapq0: number;
+	/** The part of `mean` and of `bins` that comes from reads below LOW_MAPQ. */
+	low: number;
+	lowBins: Float32Array;
+	/** Reads with at least one aligned base on the segment, and those of them
+	 * below LOW_MAPQ. Null when the depth came from a coverage track and the
+	 * segment stands for several nodes (a read on two of them would count twice). */
+	reads: number | null;
+	lowReads: number | null;
 }
 
 export interface ReadTrack {
+	/** Where depth and link counts came from: the reads themselves, or a
+	 * coverage track (which needs no reads loaded). */
+	source: 'reads' | 'coverage';
 	placed: PlacedRead[];
 	/** Reads the query returned that could not be placed (should be none). */
 	unplaced: number;
@@ -222,13 +234,19 @@ export function buildReadTrack(
 		else unplaced++;
 	}
 
-	const sums = new Map<string, { bins: Float32Array; binBp: number; bp: number; reads: number; mapq0: number }>();
+	const sums = new Map<
+		string,
+		{ bins: Float32Array; lowBins: Float32Array; binBp: number; bp: number; lowBp: number; reads: number; lowReads: number }
+	>();
 	const sumFor = (seg: string) => {
 		let s = sums.get(seg);
 		if (!s) {
 			const len = gfa.segments.get(seg)?.length ?? 1;
 			const n = Math.max(1, Math.ceil(len / DEPTH_BIN_BP));
-			sums.set(seg, (s = { bins: new Float32Array(n), binBp: len / n, bp: 0, reads: 0, mapq0: 0 }));
+			sums.set(
+				seg,
+				(s = { bins: new Float32Array(n), lowBins: new Float32Array(n), binBp: len / n, bp: 0, lowBp: 0, reads: 0, lowReads: 0 })
+			);
 		}
 		return s;
 	};
@@ -249,8 +267,7 @@ export function buildReadTrack(
 		links.add(`${l.from}>${l.to}`);
 		links.add(`${l.to}>${l.from}`);
 	}
-	const ref =
-		gfa.walks.find((w) => w.sample === referenceSample) ?? gfa.walks.find((w) => w.kind !== 'synthetic') ?? null;
+	const ref = referenceWalkOf(gfa, referenceSample);
 	const onRef = new Set<string>();
 	for (const st of ref?.steps ?? []) onRef.add(st.id);
 	interface Kept {
@@ -320,14 +337,18 @@ export function buildReadTrack(
 			const s = sumFor(k.place.seg);
 			const a = k.place.offset + k.piece.start;
 			const b = k.place.offset + k.piece.end;
+			const lowQ = r.aln.mapq < LOW_MAPQ;
 			s.bp += b - a;
+			if (lowQ) s.lowBp += b - a;
 			for (let i = Math.floor(a / s.binBp); i < s.bins.length && i * s.binBp < b; i++) {
-				s.bins[i] += Math.min(b, (i + 1) * s.binBp) - Math.max(a, i * s.binBp);
+				const part = Math.min(b, (i + 1) * s.binBp) - Math.max(a, i * s.binBp);
+				s.bins[i] += part;
+				if (lowQ) s.lowBins[i] += part;
 			}
 			if (!touched.has(k.place.seg)) {
 				touched.add(k.place.seg);
 				s.reads++;
-				if (r.aln.mapq === 0) s.mapq0++;
+				if (lowQ) s.lowReads++;
 			}
 			if (prev && !inside(prev, k) && steps(prev, k)) bump(prev.place.seg, k.place.seg);
 			prev = k;
@@ -336,29 +357,61 @@ export function buildReadTrack(
 
 	const depth = new Map<string, SegDepth>();
 	for (const [seg, s] of sums) {
-		const len = gfa.segments.get(seg)?.length ?? 1;
-		for (let i = 0; i < s.bins.length; i++) s.bins[i] /= s.binBp;
-		depth.set(seg, { mean: s.bp / Math.max(1, len), bins: s.bins, reads: s.reads, mapq0: s.mapq0 });
+		const len = Math.max(1, gfa.segments.get(seg)?.length ?? 1);
+		for (let i = 0; i < s.bins.length; i++) {
+			s.bins[i] /= s.binBp;
+			s.lowBins[i] /= s.binBp;
+		}
+		depth.set(seg, {
+			mean: s.bp / len,
+			bins: s.bins,
+			low: s.lowBp / len,
+			lowBins: s.lowBins,
+			reads: s.reads,
+			lowReads: s.lowReads
+		});
 	}
+	return { source: 'reads', placed, unplaced, depth, linkReads, baseline: depthBaseline(gfa, depth, ref), onRemoved, folded };
+}
 
-	// Baseline: the median bin along the reference walk, so one deletion or
-	// duplication in the sample doesn't move it.
-	const refBins: number[] = [];
+/** The walk depth is measured against: the reference sample's, else the first real one. */
+export function referenceWalkOf(gfa: Gfa, referenceSample?: string) {
+	return gfa.walks.find((w) => w.sample === referenceSample) ?? gfa.walks.find((w) => w.kind !== 'synthetic') ?? null;
+}
+
+/** The sample's typical depth in the window: the depth that half of the bases
+ * aligned along the reference walk sit at or below (a median over bins, each
+ * weighted by its own depth). A plain median follows whatever most of the window
+ * is, so a window that is mostly one homozygous deletion, thinly covered by
+ * stray reads, would call that trickle typical; weighting by depth asks instead
+ * where the reads are. */
+export function depthBaseline(
+	gfa: Gfa,
+	depth: Map<string, SegDepth>,
+	ref: { steps: { id: string }[] } | null
+): number {
+	const covered: number[] = [];
+	let total = 0;
 	const seen = new Set<string>();
 	for (const step of ref?.steps ?? []) {
 		if (seen.has(step.id)) continue;
 		seen.add(step.id);
 		const d = depth.get(step.id);
-		if (d) for (const v of d.bins) refBins.push(v);
-		else {
-			const len = gfa.segments.get(step.id)?.length ?? 0;
-			for (let i = 0; i < Math.ceil(len / DEPTH_BIN_BP); i++) refBins.push(0);
-		}
+		if (!d) continue;
+		// Bins of one segment are equally wide, but segments differ: weigh by bp.
+		const w = (gfa.segments.get(step.id)?.length ?? d.bins.length) / d.bins.length;
+		for (const v of d.bins)
+			if (v > 0) {
+				covered.push(v, w);
+				total += v * w;
+			}
 	}
-	// Of the bins that have reads at all: a large homozygous deletion leaves a long
-	// stretch of reference bare, and that says nothing about the depth elsewhere.
-	const covered = refBins.filter((v) => v > 0).sort((x, y) => x - y);
-	const baseline = covered.length ? covered[covered.length >> 1] : 0;
-
-	return { placed, unplaced, depth, linkReads, baseline, onRemoved, folded };
+	if (total <= 0) return 0;
+	const order = Array.from({ length: covered.length / 2 }, (_, i) => i).sort((x, y) => covered[2 * x] - covered[2 * y]);
+	let acc = 0;
+	for (const i of order) {
+		acc += covered[2 * i] * covered[2 * i + 1];
+		if (acc >= total / 2) return covered[2 * i];
+	}
+	return covered[2 * order[order.length - 1]];
 }

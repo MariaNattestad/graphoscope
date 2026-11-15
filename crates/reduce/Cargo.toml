@@ -21,6 +21,9 @@ getopts = "0.2"
 # GBZ-base pulls in SQLite; keep the bundled build so the wasm target compiles
 # the C sources itself (see scripts/build-wasm.sh for the WASI SDK flags).
 rusqlite = { version = "0.38", features = ["bundled", "fallible_uint"] }
+# The track databases (crates/tracks/src/trackdb.rs) are zstd blocks; gbz and
+# gbz-base already link this version, so it adds nothing to the wasm.
+zstd = "0.13"
 
 # simple-sds 0.4.1 does not build for 32-bit wasm as published: it defaults to a
 # `libc`/mmap feature wasm lacks, and two size constants overflow a 32-bit usize.

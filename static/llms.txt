@@ -15,10 +15,10 @@ Base URL: https://graphoscope.omgenomics.com/
 Do not sleep a fixed time. Every page publishes its progress three ways:
 
 - `<html data-status="...">`: `loading` → `querying` → `layout` → `drawing` → `done`, or `error`. Wait for `done` or `error` (e.g. Playwright: `page.waitForSelector('html[data-status=done], html[data-status=error]')`).
-- `window.graphoscope`: `{ status, error, warnings, query, complexity, layoutMs, ready }`. `await window.graphoscope.ready` settles at done or error.
+- `window.graphoscope`: `{ status, error, warnings, query, complexity, layoutMs, fetch, ready }`. `fetch` says what each remote read of the view cost (`graph`, `tracks`, `reads`: `{ requests, bytes, diskBlocks, ms }`). `await window.graphoscope.ready` settles at done or error.
 - The tab title ends in `· done` (or `· error`), for agents that only see screenshots.
 
-`done` means the query returned, the layout finished, the gene track and marks are drawn, a sample's reads (and the pileup, if open) are in, and nothing is animating: take the screenshot then. (`/api` uses `<main data-status>` and `window.graphoscopeResult` instead.)
+`done` means the query returned, the layout finished, the gene track and marks are drawn, a sample's coverage, calls and reads (and the pileup, if open) are in, and nothing is animating: take the screenshot then. (`/api` uses `<main data-status>` and `window.graphoscopeResult` instead.)
 
 Layouts are deterministic: the same graph, settings and window size always draw the same picture. Use `size=` to pin the size.
 
@@ -34,21 +34,27 @@ Layouts are deterministic: the same graph, settings and window size always draw 
 
 The locus browser can lay a sequenced sample over the pangenome: its reads, as aligned to the graph, and its variant calls in graph coordinates. Nothing is surjected onto the linear reference, so a read that carries an allele the graph already has lies on that allele's node.
 
-- `db`: URL of a GBZ-base (`.gbz.db`) to query instead of the hosted graph: the graph the reads were aligned to, or any graph that contains it (a personalised or sampled graph's parent). `ref` still names the reference sample and gene map. The server must allow CORS and HTTP range requests.
-- `reads`: URL of a GAF-base (`.gaf.db`, built from sorted GAF with GBZ-base's `gafsort` and `gaf2db`; `vg convert --gam-to-gaf` or `crates/tracks`' `gam2gaf` turn GAM into GAF). The reads on the queried window are fetched by range request. Reads are shown for windows up to 500 kb.
-- `calls`: URL of a pgcall `.calls.tsv`: one site per line, `start_node start_strand start_offset end_node end_strand end_offset allele1 allele2 GQ QUAL DP`. No published standard can place a call on a graph node and also carry an allele the graph has no walk for, so this table is read as it is.
-- `sample`: a name for the sample (default: from the reads file name).
+- `dataset`: URL of a dataset manifest (`dataset.json`), which names a graph and, per sample, a coverage track, a calls track and reads. It stands for `db`, `coverage`, `calls` and `reads` together; `sample` picks one of its samples (default: the first). This is the short way to link a hosted dataset: `/?dataset=https://host/dataset.json&locus=chr20:1560000-1625000`.
+- `db`: URL of a GBZ-base (`.gbz.db`) to query instead of the hosted graph: the graph the reads were aligned to, or any graph that contains it (a personalised or sampled graph's parent). `ref` still names the reference sample and gene map.
+- `coverage`: URL of a coverage track (`.cov.db`, built by `graphoscope-index coverage` from GAF): read depth on every node and reads across every link, each split by mapping quality (below 5, and 5 or more). With it, depth is drawn at any window width and no reads are loaded until the pileup opens.
+- `calls`: URL of a calls track (`.calls.db`, built by `graphoscope-index calls`; only the calls on the window are fetched) or of a whole pgcall `.calls.tsv`: one site per line, `start_node start_strand start_offset end_node end_strand end_offset allele1 allele2 GQ QUAL DP`. No published standard can place a call on a graph node and also carry an allele the graph has no walk for, so this table is kept as it is.
+- `reads`: URL of a GAF-base (`.gaf.db`, built from sorted GAF with GBZ-base's `gafsort` and `gaf2db`; `vg convert --gam-to-gaf` or `crates/tracks`' `gam2gaf` turn GAM into GAF). `{contig}` in the URL is replaced with the queried contig, for one file per chromosome. With `coverage`, reads are fetched only for the stretch the pileup shows. Without it, the reads on the whole window are fetched to compute depth, for windows up to 500 kb.
+- `sample`: a name for the sample (default: from the file name), or which sample of a `dataset` to show.
+
+Every file is read by HTTP range request, a window at a time, from any static host: the server must allow CORS and range requests, and expose `Content-Range` (and `ETag`, which lets the browser keep fetched blocks on disk between visits). No file is downloaded whole except a `.calls.tsv` and the manifest.
 - `depth`: `1` | `0`. Draw read depth on the graph. Default `1`.
 - `pileup`: `1` opens the read pileup under the graph. It follows the graph: zoom to a few kb or less with `range` and it shows that stretch.
 
 What is drawn:
 
-- A ribbon under every node, as thick as the read depth there (full thickness = the sample's typical depth). A node with no ribbon has no reads: a homozygous deletion shows as a bare stretch of reference, a heterozygous allele as a half-thick ribbon on both branches.
+- A ribbon under every node, as thick as the read depth there (full thickness = the sample's typical depth in the window). An orange core inside the ribbon is the part of that depth from reads with mapping quality below 5: placed by a guess between equally good places, as in a segmental duplication. A node with no ribbon has no reads: a homozygous deletion shows as a bare stretch of reference, a heterozygous allele as a half-thick ribbon on both branches.
 - Every link as thick as the reads that cross it, with the count on links that choose between alleles (a deletion arc, the links into and out of an alternate allele).
 - Each call as a dot on the node it sits on: filled when both copies carry a non-reference allele, half-filled when one does. Green when a haplotype in the graph spells the called allele, pink when none does (new to the pangenome), grey until the haplotypes are loaded. Clicking a call lists the alleles and how many haplotypes carry each.
 - The pileup: reads base by base on the graph's node columns, under the reference bases and the pangenome's haplotype groups. Gold marks a read lying on an allele off the reference (it agrees with the graph there); a base colour marks a base that differs from the graph walk the read was aligned to.
 
-Example (with your own files): `/?ref=grch38&db=https://host/graph.gbz.db&reads=https://host/sample.gaf.db&calls=https://host/sample.calls.tsv&sample=HG002&locus=chr20:1560000-1625000`
+Example (with your own files): `/?ref=grch38&db=https://host/graph.gbz.db&coverage=https://host/sample.cov.db&calls=https://host/sample.calls.db&reads=https://host/sample.{contig}.gaf.db&sample=HG002&locus=chr20:1560000-1625000`
+
+Bundled example (no network beyond the site): `/?dataset=/examples/micb-kir3dl1.json&locus=chr6:31500000-31506000`
 
 ## GFA viewer parameters
 

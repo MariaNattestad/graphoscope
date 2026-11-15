@@ -13,11 +13,13 @@
 	import { base } from '$app/paths';
 	import ParamWarnings from '$lib/ParamWarnings.svelte';
 	import { graphComplexity } from '$lib/apiReport';
-	import { initAgentStatus, setAgentStatus, setAgentWarnings } from '$lib/agentStatus';
+	import { initAgentStatus, setAgentStatus, setAgentWarnings, noteFetch, clearFetch } from '$lib/agentStatus';
 	import { pageTitle } from '$lib/pageTitle';
 	import { parseGaf, type ParsedGaf } from '$lib/reads/gaf';
 	import { parseCalls, type GraphCall } from '$lib/reads/calls';
-	import { READS_MAX_BP, READS_QUALITY_MAX_BP, type SampleData } from '$lib/reads/sample';
+	import { READS_MAX_BP, READS_QUALITY_MAX_BP, PILEUP_READS_CONTEXT_BP, type SampleData } from '$lib/reads/sample';
+	import { parseTracks } from '$lib/reads/tracks';
+	import { parseDataset, pickSample, readsUrlFor } from '$lib/reads/dataset';
 	import {
 		parseParams,
 		applyPatch,
@@ -63,7 +65,13 @@
 	let dbPick = $state<Pick>({ url: '', file: null });
 	let readsPick = $state<Pick>({ url: '', file: null });
 	let callsPick = $state<Pick>({ url: '', file: null });
+	let covPick = $state<Pick>({ url: '', file: null });
 	let sampleName = $state('');
+	// A dataset manifest names all of the above in one URL (src/lib/reads/dataset.ts).
+	let datasetUrl = $state('');
+	let datasetNote = $state('');
+	let datasetKey = '';
+	let readsContigs: string[] | undefined;
 	// A relative URL (a bundled example) is resolved here: the worker that fetches
 	// it would resolve it against its own script.
 	const sourceOf = (p: Pick): QuerySource | null =>
@@ -73,58 +81,155 @@
 				? { kind: 'url', url: new URL(p.url.trim(), window.location.href).href }
 				: null;
 	const graphSource = (): QuerySource => sourceOf(dbPick) ?? { kind: 'url', url: graph.dbUrl };
+	/** The alignments for one contig: a `{contig}` in the URL is filled in, so a
+	 * genome's reads can be one file per chromosome. */
+	const readsSourceFor = (contig: string): QuerySource | null => {
+		if (readsPick.file) return { kind: 'file', file: readsPick.file };
+		const template = readsPick.url.trim();
+		const url = template ? readsUrlFor(template, contig, readsContigs) : null;
+		return url ? { kind: 'url', url: new URL(url, window.location.href).href } : null;
+	};
+	/** A node-keyed track database (`graphoscope-index`), as opposed to a whole table. */
+	const isTrackDb = (p: Pick) => /\.db$/i.test(p.file?.name ?? p.url.trim().split(/[?#]/)[0]);
+
+	async function ensureDataset() {
+		const url = datasetUrl.trim();
+		if (!url) {
+			datasetKey = '';
+			return;
+		}
+		if (`${url}|${sampleName.trim()}` === datasetKey) return;
+		datasetNote = '';
+		try {
+			const abs = new URL(url, window.location.href).href;
+			const res = await fetch(abs);
+			if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+			const ds = parseDataset(await res.text(), abs);
+			const s = pickSample(ds, sampleName.trim());
+			dbPick = { url: ds.graph?.url ?? '', file: null };
+			if (ds.graph?.reference === 'grch38' || ds.graph?.reference === 'chm13') graphId = ds.graph.reference;
+			covPick = { url: s?.coverage ?? '', file: null };
+			callsPick = { url: s?.calls ?? '', file: null };
+			readsPick = { url: s?.reads ?? '', file: null };
+			readsContigs = s?.readsContigs;
+			if (s) sampleName = s.name;
+			datasetKey = `${url}|${sampleName.trim()}`;
+		} catch (e) {
+			datasetKey = '';
+			datasetNote = `Couldn't load the dataset: ${e instanceof Error ? e.message : String(e)}`;
+		}
+	}
+	/** A file row edited by hand: the link no longer describes the manifest. */
+	function setPick(which: 'db' | 'reads' | 'calls' | 'cov', p: Pick) {
+		if (which === 'db') dbPick = p;
+		else if (which === 'reads') {
+			readsPick = p;
+			readsContigs = undefined;
+		} else if (which === 'calls') callsPick = p;
+		else covPick = p;
+		datasetUrl = '';
+		datasetKey = '';
+	}
 
 	let readsData = $state.raw<ParsedGaf | null>(null);
 	let readsStatus = $state<SampleData['readsStatus']>('none');
 	let readsNote = $state('');
+	let coverageData = $state.raw<SampleData['coverage']>(null);
+	let coverageStatus = $state<SampleData['coverageStatus']>('none');
+	let coverageNote = $state('');
 	let callsData = $state.raw<GraphCall[] | null>(null);
 	let callsNote = $state('');
 	let callsKey = '';
-	const baseName = (s: string) => (s.split(/[\\/]/).pop() ?? s).replace(/\.(gaf\.db|db|calls\.tsv|tsv)$/i, '');
+	const baseName = (s: string) =>
+		(s.split(/[\\/]/).pop() ?? s).replace(/\.(gaf\.db|cov\.db|calls\.db|db|calls\.tsv|tsv)$/i, '');
 	const sample = $derived.by((): SampleData | null => {
-		if (!sourceOf(readsPick) && !sourceOf(callsPick)) return null;
-		const from = readsPick.file?.name || readsPick.url || callsPick.file?.name || callsPick.url;
+		if (!sourceOf(readsPick) && !sourceOf(callsPick) && !sourceOf(covPick)) return null;
+		const from =
+			readsPick.file?.name ||
+			covPick.file?.name ||
+			callsPick.file?.name ||
+			covPick.url ||
+			readsPick.url ||
+			callsPick.url;
 		return {
 			label: sampleName.trim() || baseName(from).split('.')[0] || 'sample',
 			reads: readsData,
 			readsStatus,
 			readsNote,
+			coverage: coverageData,
+			coverageStatus,
+			coverageNote,
 			calls: callsData,
 			callsNote
 		};
 	});
 
 	// A bundled example small enough to ship: GBZ-base's own test graph (two HPRC
-	// loci) and HG003 short reads aligned to it.
+	// loci) and HG003 short reads aligned to it, as a dataset manifest.
 	function loadSampleExample() {
-		dbPick = { url: `${base}/examples/micb-kir3dl1.gbz.db`, file: null };
-		readsPick = { url: `${base}/examples/micb-kir3dl1_HG003.gaf.db`, file: null };
-		callsPick = { url: '', file: null };
+		datasetUrl = `${base}/examples/micb-kir3dl1.json`;
+		datasetKey = '';
 		sampleName = 'HG003';
 		graphId = 'grch38';
 		locusText = 'chr6:31500000-31506000';
 		run('example');
 	}
 
+	/** The locus last queried: the pileup's reads are fetched inside it. */
+	let queriedLocus: ReturnType<typeof parseLocus> | null = null;
+
+	// Coverage and calls from track databases: only what lies on this window.
+	let tracksRequest = 0;
+	async function loadTracks(locus: ReturnType<typeof parseLocus>) {
+		const id = ++tracksRequest;
+		const coverage = sourceOf(covPick);
+		const calls = isTrackDb(callsPick) ? sourceOf(callsPick) : null;
+		coverageData = null;
+		coverageNote = '';
+		if (calls) {
+			callsData = null;
+			callsNote = '';
+			callsKey = '';
+		}
+		if ((!coverage && !calls) || !client) {
+			coverageStatus = 'none';
+			return;
+		}
+		coverageStatus = coverage ? 'loading' : 'none';
+		try {
+			const result = await client.tracks(
+				graphSource(),
+				{ calls: calls ?? undefined, coverage: coverage ?? undefined },
+				locus
+			);
+			if (id !== tracksRequest) return;
+			noteFetch('tracks', result.stats);
+			if (!result.ok) throw new Error((result.stderr || result.error || '').trim());
+			const t = parseTracks(result.gfa ?? '', { calls: !!calls, coverage: !!coverage });
+			if (t.calls) callsData = t.calls;
+			if (t.coverage) {
+				coverageData = { coverage: t.coverage, nodeLengths: t.nodeLengths };
+				coverageStatus = 'ready';
+			}
+		} catch (e) {
+			if (id !== tracksRequest) return;
+			const why = e instanceof Error ? e.message : String(e);
+			if (coverage) {
+				coverageStatus = 'error';
+				coverageNote = `Couldn't read the coverage track: ${why}`;
+			}
+			if (calls) callsNote = `Couldn't read the calls: ${why}`;
+		}
+	}
+
 	let readsRequest = 0;
-	async function loadReads(locus: ReturnType<typeof parseLocus>) {
+	async function fetchReads(source: QuerySource, locus: ReturnType<typeof parseLocus>, quality: boolean) {
 		const id = ++readsRequest;
-		const source = sourceOf(readsPick);
-		readsData = null;
-		if (!source || !client) {
-			readsStatus = 'none';
-			return;
-		}
-		const span = locus.end - locus.start + 2 * (locus.context ?? 0);
-		if (span > READS_MAX_BP) {
-			readsStatus = 'too-wide';
-			readsNote = `Reads are shown for windows up to ${(READS_MAX_BP / 1000).toLocaleString()} kb; this one is ${Math.round(span / 1000).toLocaleString()} kb. Query a narrower locus to see them.`;
-			return;
-		}
 		readsStatus = 'loading';
 		try {
-			const result = await client.reads(graphSource(), source, locus, span <= READS_QUALITY_MAX_BP);
+			const result = await client!.reads(graphSource(), source, locus, quality);
 			if (id !== readsRequest) return;
+			noteFetch('reads', result.stats);
 			if (!result.ok) {
 				readsStatus = 'error';
 				readsNote = `Couldn't read the alignments: ${(result.stderr || result.error || '').trim()}`;
@@ -138,8 +243,55 @@
 			readsNote = `Couldn't read the alignments: ${e instanceof Error ? e.message : String(e)}`;
 		}
 	}
+	async function loadReads(locus: ReturnType<typeof parseLocus>) {
+		++readsRequest;
+		const source = readsSourceFor(locus.contig);
+		readsData = null;
+		readsNote = '';
+		if (!source || !client) {
+			readsStatus = 'none';
+			if (sourceOf(readsPick)) readsNote = `This dataset has no alignments for ${locus.contig}.`;
+			return;
+		}
+		// With a coverage track the depth needs no reads: they wait for the pileup.
+		if (sourceOf(covPick)) {
+			readsStatus = 'on-demand';
+			return;
+		}
+		const span = locus.end - locus.start + 2 * (locus.context ?? 0);
+		if (span > READS_MAX_BP) {
+			readsStatus = 'too-wide';
+			readsNote = `Without a coverage track, reads are shown for windows up to ${(READS_MAX_BP / 1000).toLocaleString()} kb; this one is ${Math.round(span / 1000).toLocaleString()} kb. Query a narrower locus to see them.`;
+			return;
+		}
+		await fetchReads(source, locus, span <= READS_QUALITY_MAX_BP);
+	}
+	/** The pileup opened on (or moved to) a stretch of reference, or closed (null).
+	 * Only with a coverage track: otherwise the window's reads are already here. */
+	function loadPileupReads(region: { start: number; end: number } | null) {
+		if (!sourceOf(covPick) || !queriedLocus || !client) return;
+		const source = readsSourceFor(queriedLocus.contig);
+		if (!source) return;
+		if (!region) {
+			++readsRequest;
+			readsData = null;
+			readsStatus = 'on-demand';
+			return;
+		}
+		void fetchReads(
+			source,
+			{
+				...queriedLocus,
+				start: Math.max(0, Math.floor(region.start)),
+				end: Math.ceil(region.end),
+				context: PILEUP_READS_CONTEXT_BP
+			},
+			true
+		);
+	}
 
 	async function loadCalls() {
+		if (isTrackDb(callsPick)) return; // read per window, by loadTracks
 		const source = sourceOf(callsPick);
 		const key = !source ? '' : source.kind === 'url' ? source.url : `${source.file.name}:${source.file.size}`;
 		if (key === callsKey) return;
@@ -323,6 +475,8 @@
 		dbPick = { url: p.get('db') ?? '', file: null };
 		readsPick = { url: p.get('reads') ?? '', file: null };
 		callsPick = { url: p.get('calls') ?? '', file: null };
+		covPick = { url: p.get('coverage') ?? '', file: null };
+		datasetUrl = p.get('dataset') ?? '';
 		sampleName = p.get('sample') ?? '';
 		const locus = p.get('locus') ?? p.get('gene');
 		if (locus && locus.trim()) locusText = locus.trim();
@@ -354,16 +508,22 @@
 		p.delete('gene');
 		if (contextBp !== DEFAULT_CONTEXT_BP) p.set('context', String(contextBp));
 		else p.delete('context');
-		// Only URLs go in the link; a local file can't be reopened from one.
+		// Only URLs go in the link; a local file can't be reopened from one. A
+		// dataset manifest stands for the files it lists.
+		const viaDataset = !!datasetUrl.trim();
+		if (viaDataset) p.set('dataset', datasetUrl.trim());
+		else p.delete('dataset');
 		for (const [name, pick] of [
 			['db', dbPick],
 			['reads', readsPick],
-			['calls', callsPick]
+			['calls', callsPick],
+			['coverage', covPick]
 		] as const) {
-			if (!pick.file && pick.url.trim()) p.set(name, pick.url.trim());
+			if (!viaDataset && !pick.file && pick.url.trim()) p.set(name, pick.url.trim());
 			else p.delete(name);
 		}
-		if (sampleName.trim() && (sourceOf(readsPick) || sourceOf(callsPick))) p.set('sample', sampleName.trim());
+		if (sampleName.trim() && (sourceOf(readsPick) || sourceOf(callsPick) || sourceOf(covPick)))
+			p.set('sample', sampleName.trim());
 		else p.delete('sample');
 		replaceUrl(p);
 	}
@@ -450,6 +610,7 @@
 		queriedGene = null;
 		showSuggest = false;
 		queryOpen = false;
+		await ensureDataset();
 		const qsource: QuerySource = graphSource();
 		let locus;
 		const raw = locusText.trim();
@@ -501,6 +662,8 @@
 			}
 			const gfaText = result.gfa ?? '';
 			fetchInfo = result.stats ?? null;
+			clearFetch();
+			noteFetch('graph', result.stats);
 
 			if (gfaText.length > MAX_GFA_BYTES) {
 				// The walks are aggregated away before this point, so the reduced
@@ -527,7 +690,9 @@
 
 			rawGfa = gfaText;
 			gfa = parseGfa(gfaText);
-			// The sample's reads and calls follow the graph, which draws meanwhile.
+			// The sample's tracks follow the graph, which draws meanwhile.
+			queriedLocus = locus;
+			void loadTracks(locus);
 			void loadReads(locus);
 			void loadCalls();
 			setAgentStatus('layout', { complexity: { ...graphComplexity(gfa, graph.referenceSample) } });
@@ -915,7 +1080,19 @@
 
 					<div class="qp-block">
 						<span class="qp-head">Sample <span class="qp-unit">optional: reads and variant calls over the graph</span></span>
-						{#each [{ pick: dbPick, set: (p: Pick) => (dbPick = p), label: 'Graph', hint: 'hosted graph, or a .gbz.db URL', accept: '.db' }, { pick: readsPick, set: (p: Pick) => (readsPick = p), label: 'Reads', hint: 'GAF-base (.gaf.db) URL', accept: '.db' }, { pick: callsPick, set: (p: Pick) => (callsPick = p), label: 'Calls', hint: 'pgcall .calls.tsv URL', accept: '.tsv,.txt' }] as row (row.label)}
+						<div class="qp-sample-row">
+							<span class="qp-sample-label">Dataset</span>
+							<input
+								type="text"
+								placeholder="dataset.json URL: names the files below"
+								bind:value={datasetUrl}
+								onkeydown={(e) => e.key === 'Enter' && run()}
+								autocomplete="off"
+								spellcheck="false"
+							/>
+						</div>
+						{#if datasetNote}<span class="qp-ctx-help">{datasetNote}</span>{/if}
+						{#each [{ pick: dbPick, set: (p: Pick) => setPick('db', p), label: 'Graph', hint: 'hosted graph, or a .gbz.db URL', accept: '.db' }, { pick: covPick, set: (p: Pick) => setPick('cov', p), label: 'Coverage', hint: 'coverage track (.cov.db) URL', accept: '.db' }, { pick: readsPick, set: (p: Pick) => setPick('reads', p), label: 'Reads', hint: 'GAF-base (.gaf.db) URL', accept: '.db' }, { pick: callsPick, set: (p: Pick) => setPick('calls', p), label: 'Calls', hint: 'calls track (.calls.db) or pgcall .calls.tsv URL', accept: '.db,.tsv,.txt' }] as row (row.label)}
 							<div class="qp-sample-row">
 								<span class="qp-sample-label">{row.label}</span>
 								{#if row.pick.file}
@@ -956,8 +1133,9 @@
 							>
 						</div>
 						<span class="qp-ctx-help"
-							>Reads: a GBZ-base GAF-base of alignments to this graph (or to a graph it contains). Local files
-							are read in place and never uploaded. Applied on Query.</span
+							>Coverage and calls tracks are built by <code>graphoscope-index</code>; reads are a GBZ-base
+							GAF-base of alignments to this graph (or to a graph it contains). Each is read by range request,
+							a window at a time. Local files are read in place and never uploaded. Applied on Query.</span
 						>
 					</div>
 
@@ -1023,6 +1201,7 @@
 							bare={!pageParams.chrome}
 							initialView={graphView}
 							{sample}
+							onPileupReads={loadPileupReads}
 							onParams={onGraphParams}
 							{onRenderState}
 							onWarnings={(w) => (viewWarnings = w)}

@@ -2,7 +2,7 @@
 	// Sidebar box for a sample laid over the graph: what was loaded, the switch for
 	// the depth ribbons, the door to the pileup, and the list of calls.
 	import type { SampleData } from './sample';
-	import type { ReadTrack } from './model';
+	import { LOW_MAPQ, type ReadTrack } from './model';
 	import type { SiteCall } from './calls';
 
 	let {
@@ -42,12 +42,14 @@
 		<span class="name" title={sample.label}>{sample.label}</span>
 	</div>
 
-	{#if sample.readsStatus === 'loading'}
-		<div class="line"><span class="spin"></span> fetching reads on this window…</div>
-	{:else if sample.readsStatus === 'ready' && track}
+	{#if sample.coverageStatus === 'loading' || (sample.readsStatus === 'loading' && !track)}
+		<div class="line"><span class="spin"></span> fetching {sample.coverageStatus === 'loading' ? 'coverage' : 'reads'} on this window…</div>
+	{:else if track && track.source === 'coverage' && track.baseline <= 0}
+		<div class="line">No read coverage on this window in the coverage track.</div>
+	{:else if track}
 		<div class="line">
-			<b>{track.placed.length.toLocaleString()}</b> reads ·
-			<b>{track.baseline.toFixed(0)}×</b> typical depth
+			{#if track.source === 'reads'}<b>{track.placed.length.toLocaleString()}</b> reads ·{/if}
+			<b>{track.baseline.toFixed(0)}×</b> typical depth{track.source === 'coverage' ? ' in this window' : ''}
 		</div>
 		<label class="check">
 			<input type="checkbox" bind:checked={showDepth} />
@@ -55,24 +57,42 @@
 		</label>
 		{#if showDepth}
 			<div class="legend">
-				<svg viewBox="0 0 150 30" width="150" height="30" aria-hidden="true">
+				<svg viewBox="0 0 200 30" width="200" height="30" aria-hidden="true">
 					<path d="M2 15 L46 15" stroke="#22d3ee" stroke-opacity="0.45" stroke-width="16" />
 					<path d="M2 15 L46 15" stroke="#6b7280" stroke-width="3" stroke-linecap="round" />
-					<path d="M56 15 L100 15" stroke="#22d3ee" stroke-opacity="0.45" stroke-width="8" />
-					<path d="M56 15 L100 15" stroke="#6b7280" stroke-width="3" stroke-linecap="round" />
-					<path d="M110 15 L148 15" stroke="#6b7280" stroke-width="3" stroke-linecap="round" />
+					<path d="M52 15 L96 15" stroke="#22d3ee" stroke-opacity="0.45" stroke-width="8" />
+					<path d="M52 15 L96 15" stroke="#6b7280" stroke-width="3" stroke-linecap="round" />
+					<path d="M102 15 L146 15" stroke="#22d3ee" stroke-opacity="0.45" stroke-width="16" />
+					<path d="M102 15 L146 15" stroke="#fb923c" stroke-opacity="0.7" stroke-width="9" />
+					<path d="M102 15 L146 15" stroke="#6b7280" stroke-width="3" stroke-linecap="round" />
+					<path d="M152 15 L198 15" stroke="#6b7280" stroke-width="3" stroke-linecap="round" />
 				</svg>
-				<div class="legend-labels"><span>typical</span><span>half</span><span>no reads</span></div>
+				<div class="legend-labels wide"><span>typical</span><span>half</span><span>MAPQ&lt;{LOW_MAPQ}</span><span>none</span></div>
 			</div>
 			<p class="hint">
 				The ribbon is as thick as the read depth there; a link is as thick as the reads that cross it.
-				Numbers on links count those reads.
+				The orange core is depth from reads the aligner placed by a guess (mapping quality below {LOW_MAPQ}),
+				as in a duplicated sequence.
 			</p>
 		{/if}
-		<button class="primary" class:on={pileupOpen} onclick={onPileup}>
-			{pileupOpen ? 'Close the read pileup' : 'Open the read pileup'}
-		</button>
-	{:else if sample.readsStatus === 'too-wide' || sample.readsStatus === 'error'}
+		{#if sample.readsStatus !== 'none' && sample.readsStatus !== 'too-wide'}
+			<button class="primary" class:on={pileupOpen} onclick={onPileup}>
+				{pileupOpen ? 'Close the read pileup' : 'Open the read pileup'}
+			</button>
+			{#if track.source === 'coverage'}
+				<p class="hint">
+					{#if sample.readsStatus === 'loading'}<span class="spin"></span> fetching the reads for the pileup…
+					{:else if pileupOpen && sample.readsStatus === 'ready'}<b>{track.placed.length.toLocaleString()}</b> reads
+						loaded for the stretch the pileup shows.
+					{:else}Depth comes from the coverage track; reads are fetched only for the stretch the pileup shows.{/if}
+				</p>
+			{/if}
+		{/if}
+	{/if}
+	{#if sample.coverageStatus === 'error'}
+		<div class="line warn">{sample.coverageNote}</div>
+	{/if}
+	{#if sample.readsNote && (sample.readsStatus === 'too-wide' || sample.readsStatus === 'error' || sample.readsStatus === 'none')}
 		<div class="line warn">{sample.readsNote}</div>
 	{/if}
 
@@ -182,6 +202,9 @@
 		grid-template-columns: 50px 52px 1fr;
 		font-size: 0.62rem;
 		color: #cbd5e1;
+	}
+	.legend-labels.wide {
+		grid-template-columns: 50px 50px 50px 1fr;
 	}
 	.hint {
 		margin: 0;

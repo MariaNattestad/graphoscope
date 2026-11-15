@@ -30,6 +30,9 @@ mod coverage;
 mod gfa;
 mod reduce;
 mod simplify;
+// Shared with the native index builder, so the reader and writer cannot drift.
+#[path = "../../tracks/src/trackdb.rs"]
+mod trackdb;
 
 #[cfg(test)]
 mod tests;
@@ -128,6 +131,60 @@ fn run() -> Result<(), String> {
         return out.flush().map_err(|e| e.to_string());
     }
 
+    // `--calls` / `--coverage` answer from Graphoscope's own track databases
+    // (crates/tracks): the sample's variant calls that start on this window's
+    // nodes, and how many reads cover each node and cross each edge. Only the
+    // blocks those nodes fall in are read. One line per record:
+    //   C <the caller's table line>
+    //   D node reads missed reads_low missed_low     (see trackdb::NodeCov)
+    //   E from orient to orient reads reads_low
+    if config.calls.is_some() || config.coverage.is_some() {
+        let mut nodes: Vec<u64> = subgraph.node_iter().map(|n| n as u64).collect();
+        nodes.sort_unstable();
+        let in_window = |node: u64| nodes.binary_search(&node).is_ok();
+        let stdout = io::stdout();
+        let mut out = io::BufWriter::new(stdout.lock());
+        let io_err = |e: io::Error| e.to_string();
+        out.write_all(b"@NL").map_err(io_err)?;
+        for &node in &nodes {
+            write!(out, "\t{}:{}", node, subgraph.sequence_len(node as usize).unwrap_or(0)).map_err(io_err)?;
+        }
+        out.write_all(b"\n").map_err(io_err)?;
+        if let Some(path) = &config.calls {
+            let conn = trackdb::open(path, "calls")?;
+            trackdb::blocks_for_nodes(&conn, &nodes, trackdb::CALL_SHIFT, |_, data| {
+                for line in trackdb::decode_calls(data)?.lines() {
+                    let start = line.split('\t').next().and_then(|v| v.parse::<u64>().ok());
+                    if start.is_some_and(in_window) {
+                        writeln!(out, "C\t{}", line).map_err(io_err)?;
+                    }
+                }
+                Ok(())
+            })?;
+        }
+        if let Some(path) = &config.coverage {
+            let conn = trackdb::open(path, "coverage")?;
+            trackdb::blocks_for_nodes(&conn, &nodes, trackdb::COV_SHIFT, |_, data| {
+                let block = trackdb::CovBlock::decode(data)?;
+                for (node, c) in &block.nodes {
+                    if in_window(*node) {
+                        writeln!(out, "D\t{}\t{}\t{}\t{}\t{}", node, c.reads[0], c.missed[0], c.reads[1], c.missed[1])
+                            .map_err(io_err)?;
+                    }
+                }
+                let sign = |h: u64| if h & 1 == 1 { '-' } else { '+' };
+                for ((from, to), n) in &block.edges {
+                    if in_window(from >> 1) && in_window(to >> 1) {
+                        writeln!(out, "E\t{}\t{}\t{}\t{}\t{}\t{}", from >> 1, sign(*from), to >> 1, sign(*to), n[0], n[1])
+                            .map_err(io_err)?;
+                    }
+                }
+                Ok(())
+            })?;
+        }
+        return out.flush().map_err(|e| e.to_string());
+    }
+
     // `--raw` short-circuits everything below: emit the subgraph exactly as
     // GBZ-base extracted it, every haplotype walk included. This is what the
     // viewer offers as a download for anyone who wants the unsimplified graph;
@@ -197,6 +254,10 @@ struct Config {
     reads: Option<String>,
     /// Keep the reads' base qualities.
     reads_quality: bool,
+    /// Emit the calls of this track database that start on the subgraph.
+    calls: Option<String>,
+    /// Emit this track database's read coverage of the subgraph.
+    coverage: Option<String>,
 }
 
 impl Config {
@@ -231,6 +292,8 @@ impl Config {
         );
         opts.optopt("", "reads", "emit the reads of this GAF-base on the subgraph, as GAF", "FILE");
         opts.optflag("", "no-quality", "with --reads, leave out base qualities");
+        opts.optopt("", "calls", "emit the variant calls of this .calls.db on the subgraph", "FILE");
+        opts.optopt("", "coverage", "emit the read coverage of this .cov.db on the subgraph", "FILE");
         opts.optopt("", "gfa", "reduce this GFA file instead of querying a database", "FILE");
         let matches = opts.parse(&args[1..]).map_err(|x| x.to_string())?;
 
@@ -262,6 +325,8 @@ impl Config {
                 gfa_input: Some(gfa),
                 reads: None,
                 reads_quality: true,
+                calls: None,
+                coverage: None,
             });
         }
 
@@ -307,6 +372,8 @@ impl Config {
             gfa_input: None,
             reads: matches.opt_str("reads"),
             reads_quality: !matches.opt_present("no-quality"),
+            calls: matches.opt_str("calls"),
+            coverage: matches.opt_str("coverage"),
         })
     }
 }

@@ -57,9 +57,9 @@ export class GbzClient {
 		};
 	}
 
-	private send(source: QuerySource, args: string[], reads?: QuerySource): Promise<QueryResult> {
+	private send(source: QuerySource, args: string[], mounts?: Record<string, QuerySource>): Promise<QueryResult> {
 		const id = this.nextId++;
-		const req: QueryRequest = { id, source, reads, args, wasmUrl: WASM_URL };
+		const req: QueryRequest = { id, source, mounts, args, wasmUrl: WASM_URL };
 		return new Promise((resolve) => {
 			this.pending.set(id, resolve);
 			this.worker.postMessage(req);
@@ -105,7 +105,33 @@ export class GbzClient {
 		];
 		if (locus.context != null) args.push('--context', String(locus.context));
 		if (!quality) args.push('--no-quality');
-		return this.send(source, args, reads);
+		return this.send(source, args, { 'reads.db': reads });
+	}
+
+	/**
+	 * A sample's tracks on the locus's subgraph, from Graphoscope's node-keyed
+	 * track databases (built by `graphoscope-index`): the variant calls that
+	 * start on its nodes and the read coverage of its nodes and edges. Only the
+	 * blocks those nodes fall in are fetched. The text (in the result's `gfa`
+	 * field) is parsed by `parseTracks` in src/lib/reads/tracks.ts.
+	 */
+	tracks(
+		source: QuerySource,
+		tracks: { calls?: QuerySource; coverage?: QuerySource },
+		locus: LocusQuery
+	): Promise<QueryResult> {
+		const args = ['--sample', locus.sample, '--contig', locus.contig, '--interval', `${locus.start}..${locus.end}`];
+		if (locus.context != null) args.push('--context', String(locus.context));
+		const mounts: Record<string, QuerySource> = {};
+		if (tracks.calls) {
+			mounts['calls.db'] = tracks.calls;
+			args.push('--calls', '/data/calls.db');
+		}
+		if (tracks.coverage) {
+			mounts['cov.db'] = tracks.coverage;
+			args.push('--coverage', '/data/cov.db');
+		}
+		return this.send(source, args, mounts);
 	}
 
 	terminate() {

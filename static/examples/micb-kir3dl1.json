@@ -1,0 +1,11 @@
+{
+  "name": "GBZ-base test graph (MICB and KIR3DL1) with HG003 short reads",
+  "graph": { "url": "micb-kir3dl1.gbz.db", "reference": "grch38" },
+  "samples": [
+    {
+      "name": "HG003",
+      "coverage": "micb-kir3dl1_HG003.cov.db",
+      "reads": "micb-kir3dl1_HG003.gaf.db"
+    }
+  ]
+}

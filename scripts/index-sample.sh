@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Build everything Graphoscope needs to lay one sample over a graph from static
+# hosting: a coverage track, a calls track, GAF-bases of reads, and the dataset
+# manifest that names them.
+#
+#   scripts/index-sample.sh --sample HG002 --out DIR \
+#       --graph hprc-v2.1-mc-grch38-eval.gbz.db --reference grch38 \
+#       --reads chr20=HG002.chr20.gam --reads chr21=HG002.chr21.gaf.gz \
+#       --gbz HG002.sampled.gbz \
+#       --calls chr20.calls.tsv --calls chr21.calls.tsv
+#
+# --reads NAME=FILE   alignments for one file of reads: GAM (needs --gbz) or GAF
+#                     (plain or gzipped). NAME is a contig, or `all` for one
+#                     file that holds the whole genome. Repeatable.
+# --calls FILE        a pgcall .calls.tsv. Repeatable.
+# --graph NAME        the graph's .gbz.db, as a URL or a name relative to the
+#                     manifest (it is not copied).
+# --dataset-name TEXT what to call the dataset in the manifest.
+#
+# Needs GBZ-base's `gafsort` and `gaf2db` on PATH (cargo install gbz-base), and
+# this repository's crates/tracks built (cargo build --release there).
+# Re-running adds to the coverage and calls tracks: start from an empty --out.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+TOOLS="$HERE/../crates/tracks/target/release"
+SAMPLE="" OUT="" GRAPH="" REFERENCE="grch38" GBZ="" NAME=""
+READS=() CALLS=()
+while [[ $# -gt 0 ]]; do
+	case "$1" in
+		--sample) SAMPLE="$2"; shift 2 ;;
+		--out) OUT="$2"; shift 2 ;;
+		--graph) GRAPH="$2"; shift 2 ;;
+		--reference) REFERENCE="$2"; shift 2 ;;
+		--gbz) GBZ="$2"; shift 2 ;;
+		--dataset-name) NAME="$2"; shift 2 ;;
+		--reads) READS+=("$2"); shift 2 ;;
+		--calls) CALLS+=("$2"); shift 2 ;;
+		*) echo "unknown option $1" >&2; exit 2 ;;
+	esac
+done
+[[ -n "$SAMPLE" && -n "$OUT" ]] || { sed -n '2,24p' "$0" >&2; exit 2; }
+[[ -x "$TOOLS/graphoscope-index" ]] || { echo "build crates/tracks first: (cd crates/tracks && cargo build --release)" >&2; exit 1; }
+mkdir -p "$OUT"
+
+contigs=()
+for item in ${READS[@]+"${READS[@]}"}; do
+	contig="${item%%=*}" file="${item#*=}"
+	sorted="$OUT/$SAMPLE.$contig.sorted.gaf.gz"
+	if [[ "$file" == *.gam ]]; then
+		[[ -n "$GBZ" ]] || { echo "--gbz is needed to convert $file" >&2; exit 1; }
+		"$TOOLS/gam2gaf" --gbz "$GBZ" "$file" | gzip -1 > "$OUT/$SAMPLE.$contig.unsorted.gaf.gz"
+		file="$OUT/$SAMPLE.$contig.unsorted.gaf.gz"
+	fi
+	gafsort "$file" | gzip -1 > "$sorted"
+	rm -f "$OUT/$SAMPLE.$contig.unsorted.gaf.gz"
+	gaf2db -o "$OUT/$SAMPLE.$contig.gaf.db" "$sorted"
+	"$TOOLS/graphoscope-index" coverage -o "$OUT/$SAMPLE.cov.db" --sample "$SAMPLE" "$sorted"
+	rm -f "$sorted"
+	contigs+=("$contig")
+done
+if [[ ${#CALLS[@]} -gt 0 ]]; then
+	"$TOOLS/graphoscope-index" calls -o "$OUT/$SAMPLE.calls.db" --sample "$SAMPLE" "${CALLS[@]}"
+fi
+
+# The manifest: only the files that were built.
+{
+	echo "{"
+	echo "  \"name\": \"${NAME:-$SAMPLE}\","
+	[[ -n "$GRAPH" ]] && echo "  \"graph\": { \"url\": \"$GRAPH\", \"reference\": \"$REFERENCE\" },"
+	echo "  \"samples\": ["
+	echo "    {"
+	echo -n "      \"name\": \"$SAMPLE\""
+	[[ -s "$OUT/$SAMPLE.cov.db" ]] && echo -n ",
+      \"coverage\": \"$SAMPLE.cov.db\""
+	[[ -s "$OUT/$SAMPLE.calls.db" ]] && echo -n ",
+      \"calls\": \"$SAMPLE.calls.db\""
+	if [[ ${#contigs[@]} -eq 1 && "${contigs[0]}" == all ]]; then
+		echo -n ",
+      \"reads\": \"$SAMPLE.all.gaf.db\""
+	elif [[ ${#contigs[@]} -gt 0 ]]; then
+		list=$(printf '"%s", ' "${contigs[@]}")
+		echo -n ",
+      \"reads\": \"$SAMPLE.{contig}.gaf.db\",
+      \"readsContigs\": [${list%, }]"
+	fi
+	echo
+	echo "    }"
+	echo "  ]"
+	echo "}"
+} > "$OUT/dataset.json"
+echo "wrote $OUT/dataset.json"
+ls -la "$OUT"

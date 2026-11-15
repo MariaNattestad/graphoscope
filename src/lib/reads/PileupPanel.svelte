@@ -226,7 +226,7 @@
 	let drawnKey = $state('');
 	const wantKey = $derived(`${pile?.reads.length}:${totalBp}:${width}:${height}`);
 	$effect(() => {
-		onSettled?.(!gfa ? !loadingFullGraph : drawnKey === wantKey);
+		onSettled?.(!gfa ? !loadingFullGraph : !pile || drawnKey === wantKey);
 	});
 	$effect(() => {
 		pile;

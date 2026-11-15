@@ -235,8 +235,10 @@
 		marks?: Mark[];
 		/** Read depth of a sample along each displayed segment (equal bins along its
 		 * forward strand), drawn as a ribbon under the strand whose thickness follows
-		 * the depth. Null draws none. */
-		sampleDepth?: Map<string, { bins: Float32Array }> | null;
+		 * the depth. Null draws none.
+		 * `lowBins` is the part of that depth from reads with a low mapping quality,
+		 * drawn as a core of another colour inside the ribbon. */
+		sampleDepth?: Map<string, { bins: Float32Array; low?: number; lowBins?: Float32Array }> | null;
 		/** `${from}>${to}` → reads that cross that link, drawn as the link's thickness. */
 		sampleLinks?: Map<string, number> | null;
 		/** The depth one full-thickness ribbon stands for (the sample's typical depth). */
@@ -1024,6 +1026,15 @@
 				const inHl = hl ? hl.has(chain.segId) : activeSkipKey == null;
 				ctx.globalAlpha = inHl ? RIBBON_ALPHA : 0.1;
 				drawDepthRibbon(ctx, pts, d.bins);
+				// Reads the aligner could not place with confidence: a core inside the
+				// ribbon, so a stretch held up only by guesses looks different from one
+				// with real support.
+				if (d.lowBins && (d.low ?? 0) > 0.02 * sampleBaseline) {
+					ctx.fillStyle = LOW_MAPQ_COLOR;
+					ctx.globalAlpha = inHl ? 0.6 : 0.12;
+					drawDepthRibbon(ctx, pts, d.lowBins);
+					ctx.fillStyle = ribbonColor;
+				}
 			}
 			ctx.restore();
 		}
@@ -1090,6 +1101,8 @@
 
 	// ---- a sample's reads and calls, drawn on the graph --------------------------
 	const RIBBON_ALPHA = 0.42;
+	/** Depth from reads below the low mapping-quality cut-off. */
+	const LOW_MAPQ_COLOR = '#fb923c';
 	/** Ribbon thickness in px at the sample's typical depth. */
 	const RIBBON_FULL_PX = 20;
 	/** Depth (or reads across a link) → ribbon thickness, capped at 3× typical. */

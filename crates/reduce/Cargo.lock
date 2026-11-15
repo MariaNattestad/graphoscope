@@ -184,6 +184,7 @@ dependencies = [
  "gbz-base",
  "getopts",
  "rusqlite",
+ "zstd",
 ]
 
 [[package]]

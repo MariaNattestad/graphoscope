@@ -85,14 +85,66 @@ pgcall's variant calls.*
 | ![Reads on a 3.8 kb deletion arc and a 290 bp insertion, pileup below](docs/images/reads-het-deletion.png) | ![A heterozygous CA>TG call: 8 of 458 haplotypes carry it; reads carrying it are gold](docs/images/reads-call-pileup.png) |
 | *26 reads take the 3.8 kb deletion while the reference under it keeps about half its depth; 21 enter a 290 bp insertion. In the pileup, reads on the insertion's own columns are gold.* | *A heterozygous CA>TG: 8 of the 458 haplotypes in the graph spell it. The reads that carry it show it in gold, and carry the next variant too, so the two are on the same chromosome.* |
 
-Inputs, as URLs (`db=`, `reads=`, `calls=`, `sample=`) or local files picked in the query
-menu (read in place, never uploaded):
+Inputs, as one dataset manifest (`dataset=`), as separate URLs (`db=`, `coverage=`,
+`calls=`, `reads=`, `sample=`), or as local files picked in the query menu (read in place,
+never uploaded):
 
 | Input | Format | How to make it |
 | --- | --- | --- |
 | Graph | [GBZ-base](https://github.com/jltsiren/gbz-base) `.gbz.db` of the graph the reads were aligned to, or of a graph that contains it | `gbz2db graph.gbz` |
-| Reads | GBZ-base **GAF-base** `.gaf.db` | `gafsort reads.gaf.gz \| bgzip > sorted.gaf.gz`, then `gaf2db sorted.gaf.gz`. From GAM: `vg convert --gam-to-gaf`, or this repo's `crates/tracks` `gam2gaf --gbz graph.gbz reads.gam` where vg isn't installed |
-| Calls | pgcall `.calls.tsv` (graph coordinates) | `pgcall call` writes it next to its VCF |
+| Coverage | Graphoscope coverage track `.cov.db`: reads on every node and across every edge, split by mapping quality | `graphoscope-index coverage -o sample.cov.db sorted.gaf.gz ...` |
+| Calls | Graphoscope calls track `.calls.db` (or a whole pgcall `.calls.tsv`) | `graphoscope-index calls -o sample.calls.db *.calls.tsv` |
+| Reads | GBZ-base **GAF-base** `.gaf.db`, one file or one per contig (`{contig}` in the URL) | `gafsort reads.gaf.gz \| bgzip > sorted.gaf.gz`, then `gaf2db sorted.gaf.gz`. From GAM: `vg convert --gam-to-gaf`, or this repo's `crates/tracks` `gam2gaf --gbz graph.gbz reads.gam` where vg isn't installed |
+
+`scripts/index-sample.sh` runs all of that for one sample and writes the manifest;
+`scripts/publish-dataset.sh` puts the result on an S3 bucket with the CORS rule a browser
+needs.
+
+#### No server: every file is read by range request
+
+Graphoscope is a static site, and so is its data. Each file above is indexed by graph
+node, and the browser fetches only the 64 KiB blocks a window's nodes fall in:
+
+| What the view needs | Read from | When | Cost of a 100 kb window of HG002 (40×) |
+| --- | --- | --- | --- |
+| Depth ribbons, reads on links | coverage track | every query, at any width | 2 to 7 requests, 0.1 to 1 MB, together with the calls |
+| Call dots and the call list | calls track | every query | (same request batch) |
+| The pileup | GAF-base | only when the pileup opens, for the stretch it shows | about 1,100 reads for 1.8 kb |
+
+For scale: HG002's whole-genome calls (4.5 million sites, 250 MB as tables) are a 76 MB
+calls track; coverage of chr20 to chr22 is 25 MB where the reads themselves are 1.6 GB. A
+500 kb window draws with about 30 MB of JavaScript heap, because no read is in memory
+until the pileup asks for some.
+
+Fetched blocks are kept in a bounded in-memory cache (64 MiB per file) and in the
+browser's origin-private file system (128 MiB per file), so a locus seen before, and the
+index pages of every file, cost no network on a later visit. `window.graphoscope.fetch`
+reports what each read of the current view cost.
+
+The coverage track stores, per node, the number of reads on it and the bases those reads
+left uncovered, so depth is exact without the builder ever needing the graph; and per
+edge, the reads that step straight across. Both are split at mapping quality 5: depth
+from reads the aligner placed by a guess is drawn as an orange core inside the ribbon,
+which is what a collapsed or duplicated sequence looks like.
+
+![The end of the 33 kb SIRPB1 deletion: the little depth on the deleted copy is drawn orange, all of it from reads with mapping quality below 5](docs/images/reads-low-mapq.png)
+
+*The right end of the SIRPB1 deletion, drawn from the coverage track alone. The thin depth
+on the deleted copy is orange: every read there has a mapping quality below 5, because
+the sequence repeats 33 kb upstream. The three pink calls sit on it.*
+
+A manifest names a dataset in one URL:
+
+```json
+{
+  "name": "HPRC v2.1 with HG002",
+  "graph": { "url": "hprc-v2.1-mc-grch38-eval.gbz.db", "reference": "grch38" },
+  "samples": [
+    { "name": "HG002", "coverage": "HG002.cov.db", "calls": "HG002.calls.db",
+      "reads": "HG002.{contig}.gaf.db", "readsContigs": ["chr20", "chr21", "chr22"] }
+  ]
+}
+```
 
 Reads are standard [GAF](https://github.com/vgteam/vg/blob/master/doc/static/GAF.md), and
 GAF-base is GBZ-base's own index for them, so the query stays what it was: a few range
@@ -322,8 +374,10 @@ A query is a shareable link. These params drive the app:
   system (`contig:start-end`, e.g. `chr5:70925029-70953942`)
 - `context` — optional subgraph context margin in bp (see [How it works](#how-it-works));
   default `1000`, omitted from the URL when it's the default
-- `db`, `reads`, `calls`, `sample` — optional: a graph database of your own, a GAF-base of
-  reads and a pgcall calls table to lay over it, and a name for the sample (see
+- `dataset` — optional: a dataset manifest naming a graph and its samples' files
+- `db`, `coverage`, `calls`, `reads`, `sample` — optional, the same files one by one: a
+  graph database of your own, a coverage track, a calls track or pgcall table, a GAF-base
+  of reads, and a name for the sample (see
   [Lay a sample's reads and variant calls over the graph](#lay-a-samples-reads-and-variant-calls-over-the-graph))
 
 ```
