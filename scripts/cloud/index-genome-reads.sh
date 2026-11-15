@@ -40,8 +40,8 @@ gafsort --threads "$(nproc)" unsorted.gaf.gz | gzip -1 > sorted.gaf.gz
 rm unsorted.gaf.gz
 "$T/graphoscope-index" split -o wide.gaf sorted.gaf.gz | gzip -1 > main.gaf.gz
 gzip -f wide.gaf
-gaf2db -o "$SAMPLE.all.gaf.db" main.gaf.gz
-gaf2db -o "$SAMPLE.all.wide.gaf.db" wide.gaf.gz
+gaf2db -r graph.gbz -o "$SAMPLE.all.gaf.db" main.gaf.gz
+gaf2db -r graph.gbz -o "$SAMPLE.all.wide.gaf.db" wide.gaf.gz
 "$T/graphoscope-index" compact "$SAMPLE.all.gaf.db" "$SAMPLE.all.wide.gaf.db"
 aws s3 cp --only-show-errors --content-type application/octet-stream "$SAMPLE.all.wide.gaf.db" "$DEST/$SAMPLE.all.wide.gaf.db"
 "$T/graphoscope-index" coverage -o "$SAMPLE.cov.db" --sample "$SAMPLE" sorted.gaf.gz

@@ -94,10 +94,14 @@ never uploaded):
 | Graph | [GBZ-base](https://github.com/jltsiren/gbz-base) `.gbz.db` of the graph the reads were aligned to, or of a graph that contains it | `gbz2db graph.gbz` |
 | Coverage | Graphoscope coverage track `.cov.db`: reads on every node and across every edge, split by mapping quality | `graphoscope-index coverage -o sample.cov.db sorted.gaf.gz ...` |
 | Calls | Graphoscope calls track `.calls.db` (or a whole pgcall `.calls.tsv`) | `graphoscope-index calls -o sample.calls.db *.calls.tsv` |
-| Reads | GBZ-base **GAF-base** `.gaf.db`, one file or one per contig (`{contig}` in the URL), plus a small companion of wide-spanning reads | `gafsort reads.gaf.gz \| bgzip > sorted.gaf.gz`, `graphoscope-index split -o wide.gaf sorted.gaf.gz > main.gaf`, `gaf2db` each, then `graphoscope-index compact *.gaf.db`. From GAM: `vg convert --gam-to-gaf`, or this repo's `crates/tracks` `gam2gaf --gbz graph.gbz reads.gam` where vg isn't installed |
+| Reads | GBZ-base **GAF-base** `.gaf.db`, one file or one per contig (`{contig}` in the URL), plus a small companion of wide-spanning reads | `gafsort reads.gaf.gz \| bgzip > sorted.gaf.gz`, `graphoscope-index split -o wide.gaf sorted.gaf.gz > main.gaf`, `gaf2db --ref-free graph.gbz` each, then `graphoscope-index compact *.gaf.db`. From GAM: `vg convert --gam-to-gaf`, or this repo's `crates/tracks` `gam2gaf --gbz graph.gbz reads.gam` where vg isn't installed |
 
-A GAF-base straight from `gaf2db` works too, but slowly from a remote host, for two
-reasons the last two steps remove:
+A GAF-base straight from `gaf2db` works too, but slowly from a remote host, for three
+reasons these steps remove:
+
+- Without `--ref-free`, the database holds no node sequences, and the lookup fetches the
+  record of every node of every read it decodes from the multi-gigabyte graph database
+  instead: dozens of scattered round trips. Stored inside, they add about 7% to the file.
 
 - Its index of which block holds which nodes is about a hundred pages scattered evenly
   through the file, and a browser pays a round trip for each. `compact` (SQLite's
@@ -107,8 +111,8 @@ reasons the last two steps remove:
   moves those reads (about 1 in 2,000) into a database of their own, a megabyte or less
   per chromosome, which the manifest names as `readsWide`.
 
-On HG002 chr20, opening the pileup from S3 went from 111 requests to under ten, with the
-same reads returned.
+On HG002 chr20, opening the pileup went from 111 requests to 11 on a first visit and 7
+after, with the same reads returned.
 
 `scripts/index-sample.sh` runs all of that for one sample and writes the manifest;
 `scripts/publish-dataset.sh` puts the result on an S3 bucket with the CORS rule a browser

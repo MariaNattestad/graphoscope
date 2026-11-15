@@ -9,6 +9,9 @@
 #       --gbz HG002.sampled.gbz \
 #       --calls chr20.calls.tsv --calls chr21.calls.tsv
 #
+# --gbz FILE          the graph the reads were aligned to (.gbz). Needed for GAM,
+#                     and strongly advised for GAF: it lets the reads databases
+#                     carry node sequences, which a remote pileup needs to be fast.
 # --reads NAME=FILE   alignments for one file of reads: GAM (needs --gbz) or GAF
 #                     (plain or gzipped). NAME is a contig, or `all` for one
 #                     file that holds the whole genome. Repeatable.
@@ -58,8 +61,11 @@ for item in ${READS[@]+"${READS[@]}"}; do
 	# they don't make whole blocks of unrelated reads candidates for every window.
 	"$TOOLS/graphoscope-index" split -o "$OUT/$SAMPLE.$contig.wide.gaf" "$sorted" | gzip -1 > "$OUT/$SAMPLE.$contig.main.gaf.gz"
 	gzip -f "$OUT/$SAMPLE.$contig.wide.gaf"
-	gaf2db -o "$OUT/$SAMPLE.$contig.gaf.db" "$OUT/$SAMPLE.$contig.main.gaf.gz"
-	gaf2db -o "$OUT/$SAMPLE.$contig.wide.gaf.db" "$OUT/$SAMPLE.$contig.wide.gaf.gz"
+	# With the graph (--gbz), node sequences are stored in the reads database
+	# itself. Without them every read the lookup decodes costs a lookup of each of
+	# its nodes in the multi-gigabyte graph database: dozens of round trips.
+	gaf2db ${GBZ:+-r "$GBZ"} -o "$OUT/$SAMPLE.$contig.gaf.db" "$OUT/$SAMPLE.$contig.main.gaf.gz"
+	gaf2db ${GBZ:+-r "$GBZ"} -o "$OUT/$SAMPLE.$contig.wide.gaf.db" "$OUT/$SAMPLE.$contig.wide.gaf.gz"
 	rm -f "$OUT/$SAMPLE.$contig.main.gaf.gz" "$OUT/$SAMPLE.$contig.wide.gaf.gz"
 	# Lay each table and index out contiguously: the reads index becomes one
 	# range request instead of about a hundred.
