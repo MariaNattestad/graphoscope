@@ -94,7 +94,13 @@ describe('dataset manifest', () => {
 		name: 'test',
 		graph: { url: 'g.gbz.db', reference: 'GRCh38' },
 		samples: [
-			{ name: 'A', coverage: 'a.cov.db', reads: 'reads/a.{contig}.gaf.db', readsContigs: ['chr20'] },
+			{
+				name: 'A',
+				coverage: 'a.cov.db',
+				reads: 'reads/a.{contig}.gaf.db',
+				readsWide: 'reads/a.{contig}.wide.gaf.db',
+				readsContigs: ['chr20']
+			},
 			{ name: 'B', calls: 'https://other.example/b.calls.db' }
 		]
 	});
@@ -104,6 +110,8 @@ describe('dataset manifest', () => {
 		expect(d.graph).toEqual({ url: 'https://data.example/set/g.gbz.db', reference: 'grch38' });
 		expect(d.samples[0].coverage).toBe('https://data.example/set/a.cov.db');
 		expect(d.samples[0].reads).toBe('https://data.example/set/reads/a.{contig}.gaf.db');
+		expect(d.samples[0].readsWide).toBe('https://data.example/set/reads/a.{contig}.wide.gaf.db');
+		expect(d.samples[1].readsWide).toBeUndefined();
 		expect(d.samples[1].calls).toBe('https://other.example/b.calls.db');
 	});
 

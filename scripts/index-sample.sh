@@ -54,7 +54,16 @@ for item in ${READS[@]+"${READS[@]}"}; do
 	fi
 	gafsort "$file" | gzip -1 > "$sorted"
 	rm -f "$OUT/$SAMPLE.$contig.unsorted.gaf.gz"
-	gaf2db -o "$OUT/$SAMPLE.$contig.gaf.db" "$sorted"
+	# Reads that span far-apart nodes go in a small database of their own, so
+	# they don't make whole blocks of unrelated reads candidates for every window.
+	"$TOOLS/graphoscope-index" split -o "$OUT/$SAMPLE.$contig.wide.gaf" "$sorted" | gzip -1 > "$OUT/$SAMPLE.$contig.main.gaf.gz"
+	gzip -f "$OUT/$SAMPLE.$contig.wide.gaf"
+	gaf2db -o "$OUT/$SAMPLE.$contig.gaf.db" "$OUT/$SAMPLE.$contig.main.gaf.gz"
+	gaf2db -o "$OUT/$SAMPLE.$contig.wide.gaf.db" "$OUT/$SAMPLE.$contig.wide.gaf.gz"
+	rm -f "$OUT/$SAMPLE.$contig.main.gaf.gz" "$OUT/$SAMPLE.$contig.wide.gaf.gz"
+	# Lay each table and index out contiguously: the reads index becomes one
+	# range request instead of about a hundred.
+	"$TOOLS/graphoscope-index" compact "$OUT/$SAMPLE.$contig.gaf.db" "$OUT/$SAMPLE.$contig.wide.gaf.db"
 	"$TOOLS/graphoscope-index" coverage -o "$OUT/$SAMPLE.cov.db" --sample "$SAMPLE" "$sorted"
 	rm -f "$sorted"
 	contigs+=("$contig")
@@ -77,11 +86,13 @@ fi
       \"calls\": \"$SAMPLE.calls.db\""
 	if [[ ${#contigs[@]} -eq 1 && "${contigs[0]}" == all ]]; then
 		echo -n ",
-      \"reads\": \"$SAMPLE.all.gaf.db\""
+      \"reads\": \"$SAMPLE.all.gaf.db\",
+      \"readsWide\": \"$SAMPLE.all.wide.gaf.db\""
 	elif [[ ${#contigs[@]} -gt 0 ]]; then
 		list=$(printf '"%s", ' "${contigs[@]}")
 		echo -n ",
       \"reads\": \"$SAMPLE.{contig}.gaf.db\",
+      \"readsWide\": \"$SAMPLE.{contig}.wide.gaf.db\",
       \"readsContigs\": [${list%, }]"
 	fi
 	echo

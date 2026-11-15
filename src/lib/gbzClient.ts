@@ -92,7 +92,14 @@ export class GbzClient {
 	 * header of node lengths). The same window as {@link query}, so the reads
 	 * name the nodes that query returned.
 	 */
-	reads(source: QuerySource, reads: QuerySource, locus: LocusQuery, quality = true): Promise<QueryResult> {
+	reads(
+		source: QuerySource,
+		reads: QuerySource,
+		locus: LocusQuery,
+		quality = true,
+		/** The companion GAF-base of wide-spanning reads (`graphoscope-index split`). */
+		wide?: QuerySource | null
+	): Promise<QueryResult> {
 		const args = [
 			'--sample',
 			locus.sample,
@@ -103,9 +110,14 @@ export class GbzClient {
 			'--reads',
 			'/data/reads.db'
 		];
+		const mounts: Record<string, QuerySource> = { 'reads.db': reads };
+		if (wide) {
+			mounts['reads-wide.db'] = wide;
+			args.push('--reads-wide', '/data/reads-wide.db');
+		}
 		if (locus.context != null) args.push('--context', String(locus.context));
 		if (!quality) args.push('--no-quality');
-		return this.send(source, args, { 'reads.db': reads });
+		return this.send(source, args, mounts);
 	}
 
 	/**

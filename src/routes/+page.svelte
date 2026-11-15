@@ -72,6 +72,8 @@
 	let datasetNote = $state('');
 	let datasetKey = '';
 	let readsContigs: string[] | undefined;
+	/** The manifest's companion file of wide-spanning reads, if it has one. */
+	let readsWideUrl = '';
 	// A relative URL (a bundled example) is resolved here: the worker that fetches
 	// it would resolve it against its own script.
 	const sourceOf = (p: Pick): QuerySource | null =>
@@ -87,6 +89,10 @@
 		if (readsPick.file) return { kind: 'file', file: readsPick.file };
 		const template = readsPick.url.trim();
 		const url = template ? readsUrlFor(template, contig, readsContigs) : null;
+		return url ? { kind: 'url', url: new URL(url, window.location.href).href } : null;
+	};
+	const readsWideFor = (contig: string): QuerySource | null => {
+		const url = readsWideUrl && !readsPick.file ? readsUrlFor(readsWideUrl, contig, readsContigs) : null;
 		return url ? { kind: 'url', url: new URL(url, window.location.href).href } : null;
 	};
 	/** A node-keyed track database (`graphoscope-index`), as opposed to a whole table. */
@@ -112,6 +118,7 @@
 			callsPick = { url: s?.calls ?? '', file: null };
 			readsPick = { url: s?.reads ?? '', file: null };
 			readsContigs = s?.readsContigs;
+			readsWideUrl = s?.readsWide ?? '';
 			if (s) sampleName = s.name;
 			datasetKey = `${url}|${sampleName.trim()}`;
 		} catch (e) {
@@ -125,6 +132,7 @@
 		else if (which === 'reads') {
 			readsPick = p;
 			readsContigs = undefined;
+			readsWideUrl = '';
 		} else if (which === 'calls') callsPick = p;
 		else covPick = p;
 		datasetUrl = '';
@@ -223,11 +231,12 @@
 	}
 
 	let readsRequest = 0;
+	let pileupReadsKey = '';
 	async function fetchReads(source: QuerySource, locus: ReturnType<typeof parseLocus>, quality: boolean) {
 		const id = ++readsRequest;
 		readsStatus = 'loading';
 		try {
-			const result = await client!.reads(graphSource(), source, locus, quality);
+			const result = await client!.reads(graphSource(), source, locus, quality, readsWideFor(locus.contig));
 			if (id !== readsRequest) return;
 			noteFetch('reads', result.stats);
 			if (!result.ok) {
@@ -245,6 +254,7 @@
 	}
 	async function loadReads(locus: ReturnType<typeof parseLocus>) {
 		++readsRequest;
+		pileupReadsKey = '';
 		const source = readsSourceFor(locus.contig);
 		readsData = null;
 		readsNote = '';
@@ -276,8 +286,13 @@
 			++readsRequest;
 			readsData = null;
 			readsStatus = 'on-demand';
+			pileupReadsKey = '';
 			return;
 		}
+		// The view reports the same stretch again when anything about it re-renders.
+		const key = `${queriedLocus.contig}:${Math.floor(region.start)}-${Math.ceil(region.end)}`;
+		if (key === pileupReadsKey && (readsStatus === 'loading' || readsStatus === 'ready')) return;
+		pileupReadsKey = key;
 		void fetchReads(
 			source,
 			{

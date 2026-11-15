@@ -11,7 +11,20 @@
 //! caller's graph-coordinate table (pgcall's `*.calls.tsv`) by the node each
 //! call starts on, keeping every line exactly as written.
 //!
-//! Both commands add to an existing output, so a genome can be indexed one
+//!   graphoscope-index compact  FILE.gaf.db ...
+//!   graphoscope-index split    -o wide.gaf sorted.gaf[.gz] > main.gaf
+//!
+//! `split` prepares a sorted GAF for `gaf2db`: it sets apart the few reads whose
+//! walk spans a wide range of node IDs (a read split between two far-apart
+//! places), writing them to `-o` and everything else to standard output.
+//! `gaf2db` stores reads in blocks of consecutive lines and finds a window's
+//! reads by each block's node range, and the lookup decodes every read of every
+//! candidate block. One wide read makes its whole block a candidate for every
+//! window between its two ends: a thousand reads fetched and decoded for
+//! nothing, with their node records. In a database of their own the wide reads
+//! are a megabyte or two that a browser fetches once and keeps.
+//!
+//! `coverage` and `calls` add to an existing output, so a genome can be indexed one
 //! chromosome's file at a time. Inputs must not repeat: a file given twice is
 //! counted twice.
 
@@ -202,9 +215,56 @@ fn calls(out: &str, sample: Option<&str>, inputs: &[String]) -> Result<(), Strin
     Ok(())
 }
 
+/// A walk spanning more node IDs than this is set apart by `split`. Short reads
+/// cross a few dozen nodes, numbered close together; 5,000 leaves room for long
+/// reads and for the odd run of far-numbered alleles.
+const WIDE_SPAN: u64 = 5_000;
+
+fn split(input: &str, wide_path: &str) -> Result<(), String> {
+    use std::io::Write;
+    let stdout = std::io::stdout();
+    let mut out = std::io::BufWriter::with_capacity(1 << 20, stdout.lock());
+    let wide_file = File::create(wide_path).map_err(|e| format!("{}: {}", wide_path, e))?;
+    let mut wide = std::io::BufWriter::new(wide_file);
+    let mut walk: Vec<u64> = Vec::new();
+    let (mut n, mut n_wide, mut line) = (0u64, 0u64, String::new());
+    let mut reader = open_text(input)?;
+    loop {
+        line.clear();
+        if reader.read_line(&mut line).map_err(|e| format!("{}: {}", input, e))? == 0 {
+            break;
+        }
+        // Header lines go to both files.
+        if line.starts_with('@') {
+            out.write_all(line.as_bytes()).map_err(|e| e.to_string())?;
+            wide.write_all(line.as_bytes()).map_err(|e| e.to_string())?;
+            continue;
+        }
+        n += 1;
+        let is_wide = match line.split('\t').nth(5) {
+            Some(p) if parse_walk(p, &mut walk) => {
+                let lo = walk.iter().map(|h| h >> 1).min().unwrap_or(0);
+                let hi = walk.iter().map(|h| h >> 1).max().unwrap_or(0);
+                hi - lo > WIDE_SPAN
+            }
+            _ => false,
+        };
+        if is_wide {
+            n_wide += 1;
+            wide.write_all(line.as_bytes()).map_err(|e| e.to_string())?;
+        } else {
+            out.write_all(line.as_bytes()).map_err(|e| e.to_string())?;
+        }
+    }
+    out.flush().map_err(|e| e.to_string())?;
+    wide.flush().map_err(|e| e.to_string())?;
+    eprintln!("{}: {} reads, {} wide reads set apart in {}", input, n, n_wide, wide_path);
+    Ok(())
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let usage = "usage: graphoscope-index coverage -o OUT.cov.db [--sample NAME] reads.gaf[.gz] ...\n       graphoscope-index calls -o OUT.calls.db [--sample NAME] calls.tsv ...";
+    let usage = "usage: graphoscope-index coverage -o OUT.cov.db [--sample NAME] reads.gaf[.gz] ...\n       graphoscope-index calls -o OUT.calls.db [--sample NAME] calls.tsv ...\n       graphoscope-index compact FILE.gaf.db ...\n       graphoscope-index split -o wide.gaf sorted.gaf[.gz] > main.gaf";
     let (mut out, mut sample, mut inputs) = (None, None, Vec::new());
     let mut i = 2;
     while i < args.len() {
@@ -220,6 +280,24 @@ fn main() {
             other => inputs.push(other.to_string()),
         }
         i += 1;
+    }
+    if args.get(1).map(String::as_str) == Some("split") && inputs.len() == 1 && out.is_some() {
+        if let Err(e) = split(&inputs[0], out.as_deref().unwrap()) {
+            eprintln!("{}", e);
+            std::process::exit(1);
+        }
+        return;
+    }
+    if args.get(1).map(String::as_str) == Some("compact") && !inputs.is_empty() {
+        for path in &inputs {
+            let done = rusqlite::Connection::open(path).and_then(|c| c.execute_batch("VACUUM;"));
+            if let Err(e) = done {
+                eprintln!("{}: {}", path, e);
+                std::process::exit(1);
+            }
+            eprintln!("{}: compacted", path);
+        }
+        return;
     }
     let result = match (args.get(1).map(String::as_str), out) {
         (Some("coverage"), Some(out)) if !inputs.is_empty() => coverage(&out, sample.as_deref(), &inputs),

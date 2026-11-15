@@ -98,10 +98,18 @@ fn run() -> Result<(), String> {
     // nodes' lengths (`id:length`): the viewer needs them to place a read on a
     // node that Simplify removed from the graph it drew.
     if let Some(reads) = &config.reads {
-        let gaf_base = GAFBase::open(reads)?;
-        let read_set =
-            ReadSet::new(GraphReference::Db(&mut graph_if), &subgraph, &gaf_base, AlignmentOutput::Clipped)?;
-        eprintln!("reads\t{}\tblocks\t{}", read_set.len(), read_set.blocks());
+        // `--reads-wide` is a second, small GAF-base holding the reads whose walk
+        // spans far-apart node IDs (`graphoscope-index split`). Kept out of the
+        // main database they no longer make whole blocks of unrelated reads
+        // candidates for this window.
+        let mut read_sets = Vec::new();
+        for path in std::iter::once(reads).chain(config.reads_wide.iter()) {
+            let gaf_base = GAFBase::open(path)?;
+            let read_set =
+                ReadSet::new(GraphReference::Db(&mut graph_if), &subgraph, &gaf_base, AlignmentOutput::Clipped)?;
+            eprintln!("reads\t{}\tblocks\t{}", read_set.len(), read_set.blocks());
+            read_sets.push(read_set);
+        }
         let stdout = io::stdout();
         let mut out = io::BufWriter::new(stdout.lock());
         out.write_all(b"@NL").map_err(|e| e.to_string())?;
@@ -109,9 +117,11 @@ fn run() -> Result<(), String> {
             write!(out, "\t{}:{}", node, subgraph.sequence_len(node).unwrap_or(0)).map_err(|e| e.to_string())?;
         }
         out.write_all(b"\n").map_err(|e| e.to_string())?;
-        if config.reads_quality {
-            read_set.to_gaf(&mut out)?;
-        } else {
+        for read_set in &read_sets {
+            if config.reads_quality {
+                read_set.to_gaf(&mut out)?;
+                continue;
+            }
             // Base qualities are about half of a short read's line; a wide window
             // asks for the reads without them.
             let mut text: Vec<u8> = Vec::new();
@@ -252,6 +262,8 @@ struct Config {
     gfa_input: Option<String>,
     /// Emit the reads of this GAF-base that lie on the subgraph, as GAF.
     reads: Option<String>,
+    /// A second GAF-base, of the reads set apart for spanning far-apart nodes.
+    reads_wide: Option<String>,
     /// Keep the reads' base qualities.
     reads_quality: bool,
     /// Emit the calls of this track database that start on the subgraph.
@@ -291,6 +303,7 @@ impl Config {
             "INT",
         );
         opts.optopt("", "reads", "emit the reads of this GAF-base on the subgraph, as GAF", "FILE");
+        opts.optopt("", "reads-wide", "with --reads, a second GAF-base of the wide-spanning reads", "FILE");
         opts.optflag("", "no-quality", "with --reads, leave out base qualities");
         opts.optopt("", "calls", "emit the variant calls of this .calls.db on the subgraph", "FILE");
         opts.optopt("", "coverage", "emit the read coverage of this .cov.db on the subgraph", "FILE");
@@ -324,6 +337,7 @@ impl Config {
                 raw: false,
                 gfa_input: Some(gfa),
                 reads: None,
+                reads_wide: None,
                 reads_quality: true,
                 calls: None,
                 coverage: None,
@@ -371,6 +385,7 @@ impl Config {
             raw: matches.opt_present("raw"),
             gfa_input: None,
             reads: matches.opt_str("reads"),
+            reads_wide: matches.opt_str("reads-wide"),
             reads_quality: !matches.opt_present("no-quality"),
             calls: matches.opt_str("calls"),
             coverage: matches.opt_str("coverage"),

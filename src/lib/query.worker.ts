@@ -14,7 +14,7 @@ import {
 	wasi
 } from '@bjorn3/browser_wasi_shim';
 import { HttpRangeReader, BlobRangeReader, LazyFile, type RangeReader } from './vfs';
-import { warmGbzDb } from './sqliteWarm';
+import { warmGbzDb, warmGafDb } from './sqliteWarm';
 
 export type QuerySource = { kind: 'url'; url: string } | { kind: 'file'; file: File };
 
@@ -104,6 +104,11 @@ function getReader(source: QuerySource, role = 'graph'): Promise<RangeReader> {
 		const r = source.kind === 'url' ? await HttpRangeReader.open(source.url) : new BlobRangeReader(source.file);
 		// Remote graph only: a local file has no round trips to save.
 		if (source.kind === 'url' && role === 'graph') await warmGbzDb(r).catch(() => {});
+		if (source.kind === 'url' && role === 'reads.db') await warmGafDb(r).catch(() => {});
+		// The wide-read companion is a megabyte or two and nearly all of it is read
+		// by any window: take it whole, once.
+		if (source.kind === 'url' && role === 'reads-wide.db' && r.size <= 16 * 1024 * 1024)
+			await r.prefetch(0, r.size).catch(() => {});
 		return r;
 	})();
 	cachedReaders.set(role, { key, reader });

@@ -3,6 +3,12 @@
 # in S3 becomes one whole-genome GAF-base and the whole-genome coverage track,
 # uploaded next to the dataset's other files.
 #
+# One whole-genome file is the simple layout, not the fast one: the reads lookup
+# walks the block index from its start, so a locus late in the genome reads most
+# of an index fifty times the size of one chromosome's. Prefer one file per
+# contig (scripts/index-sample.sh with --reads chrN=...) when the alignments can
+# be had per chromosome.
+#
 # NOT YET RUN END TO END. Each step is the one scripts/index-sample.sh runs
 # (tested locally on chr20 to chr22); this only adds the S3 copies around them.
 # A 40x genome is about 190 GB of GAM: use a machine with 600 GB of scratch and
@@ -32,9 +38,14 @@ aws s3 cp --only-show-errors "$GBZ_S3" graph.gbz
 aws s3 cp --only-show-errors "$GAM_S3" - | "$T/gam2gaf" --gbz graph.gbz /dev/stdin | gzip -1 > unsorted.gaf.gz
 gafsort --threads "$(nproc)" unsorted.gaf.gz | gzip -1 > sorted.gaf.gz
 rm unsorted.gaf.gz
-gaf2db -o "$SAMPLE.all.gaf.db" sorted.gaf.gz
+"$T/graphoscope-index" split -o wide.gaf sorted.gaf.gz | gzip -1 > main.gaf.gz
+gzip -f wide.gaf
+gaf2db -o "$SAMPLE.all.gaf.db" main.gaf.gz
+gaf2db -o "$SAMPLE.all.wide.gaf.db" wide.gaf.gz
+"$T/graphoscope-index" compact "$SAMPLE.all.gaf.db" "$SAMPLE.all.wide.gaf.db"
+aws s3 cp --only-show-errors --content-type application/octet-stream "$SAMPLE.all.wide.gaf.db" "$DEST/$SAMPLE.all.wide.gaf.db"
 "$T/graphoscope-index" coverage -o "$SAMPLE.cov.db" --sample "$SAMPLE" sorted.gaf.gz
 
 aws s3 cp --only-show-errors --content-type application/octet-stream "$SAMPLE.all.gaf.db" "$DEST/$SAMPLE.all.gaf.db"
 aws s3 cp --only-show-errors --content-type application/octet-stream "$SAMPLE.cov.db" "$DEST/$SAMPLE.cov.db"
-echo "done: set \"reads\": \"$SAMPLE.all.gaf.db\" in $DEST/dataset.json and drop readsContigs"
+echo "done: set \"reads\": \"$SAMPLE.all.gaf.db\" and \"readsWide\": \"$SAMPLE.all.wide.gaf.db\" in $DEST/dataset.json and drop readsContigs"

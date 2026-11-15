@@ -10,13 +10,16 @@
 //         "coverage": "HG002.cov.db",
 //         "calls": "HG002.calls.db",
 //         "reads": "reads/HG002.{contig}.gaf.db",
+//         "readsWide": "reads/HG002.{contig}.wide.gaf.db",
 //         "readsContigs": ["chr20", "chr21", "chr22"] }
 //     ]
 //   }
 //
 // URLs are relative to the manifest. `{contig}` in `reads` is replaced with the
 // queried contig, so alignments can be one file per chromosome; `readsContigs`
-// (optional) lists the contigs that have a file.
+// (optional) lists the contigs that have a file. `readsWide` (optional) is the
+// small companion GAF-base `graphoscope-index split` sets wide-spanning reads
+// apart in; both are queried and their reads shown together.
 //
 // Pure (no Svelte, no DOM) so it is unit-tested directly.
 
@@ -25,6 +28,7 @@ export interface DatasetSample {
 	coverage?: string;
 	calls?: string;
 	reads?: string;
+	readsWide?: string;
 	readsContigs?: string[];
 }
 
@@ -65,6 +69,7 @@ export function parseDataset(text: string, manifestUrl: string): Dataset {
 				reads: str(s.reads)
 					? decodeURI(absolute(str(s.reads), manifestUrl)!)
 					: undefined,
+				readsWide: str(s.readsWide) ? decodeURI(absolute(str(s.readsWide), manifestUrl)!) : undefined,
 				readsContigs: Array.isArray(s.readsContigs) ? s.readsContigs.filter((c): c is string => typeof c === 'string') : undefined
 			}))
 	};

@@ -176,6 +176,10 @@ abstract class BlockCachedReader implements RangeReader {
 	// and how long the current sequential run is (drives the window size).
 	private expectedNextBlock = -1;
 	private seqRun = 0;
+	/** Blocks fetched at least, per miss, as one aligned chunk. 1 fetches exactly
+	 * the block asked for; more trades bytes for round trips, for a database whose
+	 * lookups are many small hops near each other. */
+	minWindow = 1;
 	requestCount = 0;
 	bytesFetched = 0;
 
@@ -238,21 +242,31 @@ abstract class BlockCachedReader implements RangeReader {
 		// Fetch a contiguous run of blocks we don't hold, starting at `index`, so a
 		// widened window never re-downloads pages we already have.
 		const totalBlocks = Math.ceil(this.size / BLOCK_SIZE);
+		let firstBlock = index;
+		let limit = index + windowBlocks;
+		if (windowBlocks < this.minWindow) {
+			// A lookup that hops around a neighbourhood (a read set's node records):
+			// take the whole aligned chunk the block sits in, behind it as well as
+			// ahead, so the next hops land in it.
+			const chunk = Math.floor(index / this.minWindow) * this.minWindow;
+			while (firstBlock > chunk && !this.held(firstBlock - 1)) firstBlock--;
+			limit = chunk + this.minWindow;
+		}
 		let endBlock = index + 1;
-		while (endBlock < index + windowBlocks && endBlock < totalBlocks && !this.held(endBlock)) {
+		while (endBlock < limit && endBlock < totalBlocks && !this.held(endBlock)) {
 			endBlock++;
 		}
 
-		const start = index * BLOCK_SIZE;
+		const start = firstBlock * BLOCK_SIZE;
 		const end = Math.min(endBlock * BLOCK_SIZE, this.size);
 		const data = this.fetch(start, end);
 		this.requestCount++;
 		this.bytesFetched += data.length;
 
-		const first = data.subarray(0, Math.min(BLOCK_SIZE, data.length));
-		this.store(index, data);
+		this.store(firstBlock, data);
 		this.expectedNextBlock = endBlock;
-		return first;
+		const at = (index - firstBlock) * BLOCK_SIZE;
+		return data.subarray(at, Math.min(at + BLOCK_SIZE, data.length));
 	}
 
 	/** Fetch bytes [start, end) asynchronously (for prefetching). */

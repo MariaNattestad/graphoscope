@@ -26,6 +26,7 @@ const MAX_TABLE_BYTES = 16 * 1024 * 1024;
 
 const SQLITE_MAGIC = 'SQLite format 3\0';
 const INTERIOR_TABLE = 0x05;
+const INTERIOR_INDEX = 0x02;
 const LEAF_TABLE = 0x0d;
 
 function readVarint(buf: Uint8Array, pos: number): [value: number, next: number] {
@@ -56,13 +57,13 @@ interface BtreePage {
 function parsePage(page: Uint8Array, headerOffset: number): BtreePage {
 	const type = page[headerOffset];
 	const count = u16(page, headerOffset + 3);
-	const interior = type === INTERIOR_TABLE || type === 0x02;
+	const interior = type === INTERIOR_TABLE || type === INTERIOR_INDEX;
 	const ptrs = headerOffset + (interior ? 12 : 8);
 	const cells = Array.from({ length: count }, (_, i) => u16(page, ptrs + 2 * i));
 	return { type, cells, rightChild: interior ? u32(page, headerOffset + 8) : undefined };
 }
 
-/** Child page numbers of an interior table page, in key order. */
+/** Child page numbers of an interior page (table or index), in key order. */
 function interiorChildren(page: Uint8Array, p: BtreePage): number[] {
 	return [...p.cells.map((c) => u32(page, c)), p.rightChild!];
 }
@@ -124,6 +125,21 @@ export function readSchema(page1: Uint8Array, pageSize: number): Map<string, num
  * `Paths` then `ReferenceIndex`. The level walk afterwards confirms it from the
  * cache, and fetches whatever a differently laid-out file kept elsewhere. */
 export async function warmGbzDb(reader: RangeReader): Promise<void> {
+	return warmFullScans(reader, FULL_SCAN_TABLES);
+}
+
+/** The same for a GAF-base of reads. Its lookup,
+ *   SELECT … FROM Alignments WHERE min_handle <= ? AND max_handle >= ?
+ * walks the `AlignmentNodeInterval` index, which is small (about 100 pages per
+ * chromosome of 40× short reads) but read a page per round trip. In a file as
+ * `gaf2db` leaves it those pages are scattered through the whole database, one
+ * every few megabytes, so nothing can fetch them together; after `VACUUM` they
+ * sit side by side and this pulls them in with one request. */
+export async function warmGafDb(reader: RangeReader): Promise<void> {
+	return warmFullScans(reader, ['AlignmentNodeInterval']);
+}
+
+async function warmFullScans(reader: RangeReader, tables: string[]): Promise<void> {
 	await reader.prefetch(0, 100);
 	const header = reader.readRange(0, 100);
 	if (new TextDecoder().decode(header.subarray(0, 16)) !== SQLITE_MAGIC) return;
@@ -136,7 +152,7 @@ export async function warmGbzDb(reader: RangeReader): Promise<void> {
 	const roots = readSchema(page(1), pageSize - reserved);
 	const sortedRoots = [...new Set(roots.values())].sort((a, b) => a - b);
 
-	for (const table of FULL_SCAN_TABLES) {
+	for (const table of tables) {
 		const root = roots.get(table);
 		if (root === undefined) continue;
 		let budget = MAX_TABLE_BYTES;
@@ -157,7 +173,7 @@ export async function warmGbzDb(reader: RangeReader): Promise<void> {
 			const children = level.flatMap((n) => {
 				const pg = page(n);
 				const p = parsePage(pg, n === 1 ? 100 : 0);
-				return p.type === INTERIOR_TABLE ? interiorChildren(pg, p) : [];
+				return p.type === INTERIOR_TABLE || p.type === INTERIOR_INDEX ? interiorChildren(pg, p) : [];
 			});
 			if (children.length === 0) break; // reached the leaves
 			const lo = Math.min(...children);
