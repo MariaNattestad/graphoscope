@@ -1,0 +1,47 @@
+diff --git a/src/read_set.rs b/src/read_set.rs
+index 0dee99a..61d8f67 100644
+--- a/src/read_set.rs
++++ b/src/read_set.rs
+@@ -300,13 +300,36 @@ impl ReadSet {
+         // Get the reads that may overlap with the subgraph. We keep track of row ids
+         // we have encountered to avoid duplicating reads that overlap multiple clusters.
+         let mut row_ids: HashSet<usize> = HashSet::new();
+-        let mut get_reads = database.connection.prepare(
+-            "SELECT id, min_handle, max_handle, alignments, read_length, gbwt_starts, names, quality_strings, difference_strings, flags, numbers, optional
+-            FROM Alignments
+-            WHERE min_handle <= ?1 AND max_handle >= ?2"
+-        ).map_err(|x| x.to_string())?;
++        // Graphoscope: a database finished with `graphoscope-index compact` lists its
++        // few long blocks (handle span above the tagged threshold) in `LongBlocks`.
++        // Every other block that reaches the interval starts within the threshold
++        // of it, so the index is entered at that point instead of scanned from its
++        // start. Without the tag this is the original query.
++        let long_block_span: Option<usize> = database.connection.query_row(
++            "SELECT value FROM Tags WHERE key = 'graphoscope_long_block_span'",
++            (),
++            |row| row.get::<_, String>(0)
++        ).optional().map_err(|x| x.to_string())?.and_then(|value| value.parse().ok());
++        const BLOCK_COLUMNS: &str = "id, min_handle, max_handle, alignments, read_length, gbwt_starts, names, quality_strings, difference_strings, flags, numbers, optional";
++        let statement = match long_block_span {
++            Some(_) => format!(
++                "SELECT {0} FROM Alignments
++                WHERE min_handle >= ?3 AND min_handle <= ?1 AND max_handle >= ?2
++                UNION ALL
++                SELECT {0} FROM Alignments
++                WHERE id IN (SELECT id FROM LongBlocks WHERE min_handle <= ?1 AND max_handle >= ?2)",
++                BLOCK_COLUMNS
++            ),
++            None => format!(
++                "SELECT {0} FROM Alignments
++                WHERE min_handle <= ?1 AND max_handle >= ?2 AND ?3 >= 0",
++                BLOCK_COLUMNS
++            ),
++        };
++        let mut get_reads = database.connection.prepare(&statement).map_err(|x| x.to_string())?;
+         for (min_handle, max_handle) in clusters.into_iter() {
+-            let mut rows = get_reads.query((max_handle, min_handle)).map_err(|x| x.to_string())?;
++            let first_start = min_handle.saturating_sub(long_block_span.unwrap_or(0));
++            let mut rows = get_reads.query((max_handle, min_handle, first_start)).map_err(|x| x.to_string())?;
+             while let Some(row) = rows.next().map_err(|x| x.to_string())? {
+                 let row_id = Self::get_row_id(row)?;
+                 if row_ids.contains(&row_id) {

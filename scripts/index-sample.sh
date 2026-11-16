@@ -67,8 +67,9 @@ for item in ${READS[@]+"${READS[@]}"}; do
 	gaf2db ${GBZ:+-r "$GBZ"} -o "$OUT/$SAMPLE.$contig.gaf.db" "$OUT/$SAMPLE.$contig.main.gaf.gz"
 	gaf2db ${GBZ:+-r "$GBZ"} -o "$OUT/$SAMPLE.$contig.wide.gaf.db" "$OUT/$SAMPLE.$contig.wide.gaf.gz"
 	rm -f "$OUT/$SAMPLE.$contig.main.gaf.gz" "$OUT/$SAMPLE.$contig.wide.gaf.gz"
-	# Lay each table and index out contiguously: the reads index becomes one
-	# range request instead of about a hundred.
+	# List the long blocks, so the lookup enters the block index next to the
+	# window instead of walking it from its start, and lay each table out
+	# contiguously.
 	"$TOOLS/graphoscope-index" compact "$OUT/$SAMPLE.$contig.gaf.db" "$OUT/$SAMPLE.$contig.wide.gaf.db"
 	"$TOOLS/graphoscope-index" coverage -o "$OUT/$SAMPLE.cov.db" --sample "$SAMPLE" "$sorted"
 	rm -f "$sorted"

@@ -130,16 +130,19 @@ export async function warmGbzDb(reader: RangeReader): Promise<void> {
 
 /** The same for a GAF-base of reads. Its lookup,
  *   SELECT … FROM Alignments WHERE min_handle <= ? AND max_handle >= ?
- * walks the `AlignmentNodeInterval` index, which is small (about 100 pages per
- * chromosome of 40× short reads) but read a page per round trip. In a file as
- * `gaf2db` leaves it those pages are scattered through the whole database, one
- * every few megabytes, so nothing can fetch them together; after `VACUUM` they
- * sit side by side and this pulls them in with one request. */
+ * walks the `AlignmentNodeInterval` index from its start up to the window. A
+ * file finished with `graphoscope-index compact` carries a `LongBlocks` table
+ * instead: the lookup scans that short list in full and enters the index next
+ * to the window (see scripts/vendor-gbz-base.sh), so only the list is worth
+ * fetching ahead, whatever the file's size. A file without the list gets its
+ * whole index fetched: about 100 pages per chromosome of 40× short reads, side
+ * by side after `VACUUM`. */
 export async function warmGafDb(reader: RangeReader): Promise<void> {
-	return warmFullScans(reader, ['AlignmentNodeInterval']);
+	return warmFullScans(reader, ['LongBlocks', 'AlignmentNodeInterval'], true);
 }
 
-async function warmFullScans(reader: RangeReader, tables: string[]): Promise<void> {
+/** With `firstPresent`, only the first of `tables` the file has is fetched. */
+async function warmFullScans(reader: RangeReader, tables: string[], firstPresent = false): Promise<void> {
 	await reader.prefetch(0, 100);
 	const header = reader.readRange(0, 100);
 	if (new TextDecoder().decode(header.subarray(0, 16)) !== SQLITE_MAGIC) return;
@@ -152,7 +155,8 @@ async function warmFullScans(reader: RangeReader, tables: string[]): Promise<voi
 	const roots = readSchema(page(1), pageSize - reserved);
 	const sortedRoots = [...new Set(roots.values())].sort((a, b) => a - b);
 
-	for (const table of tables) {
+	const wanted = firstPresent ? tables.filter((t) => roots.has(t)).slice(0, 1) : tables;
+	for (const table of wanted) {
 		const root = roots.get(table);
 		if (root === undefined) continue;
 		let budget = MAX_TABLE_BYTES;

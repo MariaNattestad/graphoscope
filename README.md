@@ -103,9 +103,14 @@ reasons these steps remove:
   record of every node of every read it decodes from the multi-gigabyte graph database
   instead: dozens of scattered round trips. Stored inside, they add about 7% to the file.
 
-- Its index of which block holds which nodes is about a hundred pages scattered evenly
-  through the file, and a browser pays a round trip for each. `compact` (SQLite's
-  `VACUUM`) puts them side by side, and the viewer fetches them in one request.
+- Its index of which block holds which nodes is sorted by each block's first node, and
+  the lookup (blocks starting before the window's end and ending after its start) can use
+  only half of that: it walks the index from the beginning up to the window. That is a
+  hundred pages on one chromosome and megabytes on a whole genome, scattered through the
+  file. `compact` lists the few blocks that cover a long range of nodes (about 1 in
+  1,000) in a small table, so the lookup can enter the index right next to the window and
+  read a few pages whatever the file's size; then SQLite's `VACUUM` puts each table's
+  pages side by side. One whole-genome file is therefore as fast as one per chromosome.
 - A read split between two far-apart places makes its whole block of a thousand reads a
   candidate for every window between the two, and every candidate is decoded. `split`
   moves those reads (about 1 in 2,000) into a database of their own, a megabyte or less
@@ -219,8 +224,8 @@ browser_wasi_shim and Bandage. AI agents can drive it entirely through URLs, see
   so they're seekable).
 - **`query.wasm`** is this repo's own Rust program (`crates/reduce`, see
   [The locus query](#the-locus-query-cratesreduce)) compiled to `wasm32-wasip1`.
-  It uses the GBZ-base library, unmodified, for the coordinate→subgraph
-  extraction, then simplifies the subgraph and aggregates its haplotype walks
+  It uses the GBZ-base library for the coordinate→subgraph extraction (with one
+  SQL statement patched, the read lookup: `scripts/vendor-gbz-base.sh`), then simplifies the subgraph and aggregates its haplotype walks
   before emitting GFA. It runs in a Web Worker.
 - **Context window.** The extracted subgraph is the requested locus plus a
   **context** margin (GBZ-base's `--context`, default **1,000 bp**): how far past
@@ -590,8 +595,10 @@ The wasm at `static/query.wasm` is built from **`crates/reduce`**, this repo's o
 Rust crate. It does three things per query:
 
 1. **Retrieve** the locus subgraph, using
-   [GBZ-base](https://github.com/jltsiren/gbz-base) unmodified as a crates.io
-   dependency — that's what it's for, and it's the only thing it does here.
+   [GBZ-base](https://github.com/jltsiren/gbz-base), pinned and vendored by
+   `scripts/vendor-gbz-base.sh` with one SQL statement patched (how the blocks of
+   reads on a window are found) — retrieval is what it's for, and it's the only
+   thing it does here.
 2. **Simplify** the subgraph, in two stages, then merge non-branching chains.
    Stage 1 (`src/simplify.rs`) collapses small reference-anchored superbubbles
    onto the reference: a site collapses only if its *longest* entry→exit path is

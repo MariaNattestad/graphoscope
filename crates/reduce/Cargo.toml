@@ -11,9 +11,10 @@ name = "graphoscope-reduce"
 path = "src/main.rs"
 
 [dependencies]
-# GBZ-base is used unmodified, from crates.io, purely for indexed subgraph
-# retrieval (open the .gbz.db, extract the locus). Everything downstream of
-# that — simplification, walk aggregation, the reduced GFA — is ours.
+# GBZ-base does the indexed retrieval (open the .gbz.db, extract the locus; open
+# the .gaf.db, extract the reads). Everything downstream of that —
+# simplification, walk aggregation, the reduced GFA — is ours. One SQL statement
+# of it is patched (see scripts/vendor-gbz-base.sh).
 gbz-base = "0.5.1"
 gbz = "0.6.1"
 getopts = "0.2"
@@ -32,6 +33,9 @@ zstd = "0.13"
 # (Native builds resolve this the same way, so both targets stay identical.)
 [patch.crates-io]
 simple-sds = { path = "vendor/simple-sds" }
+# The read-block lookup, bounded so that a whole-genome reads database is read
+# by a few pages per window: scripts/vendor-gbz-base.sh.
+gbz-base = { path = "vendor/gbz-base" }
 
 [profile.release]
 opt-level = 3

@@ -45,6 +45,7 @@ jobs:
           workspaces: crates/reduce
       # Cargo.toml patches simple-sds to a vendored, patched copy (gitignored).
       - run: scripts/vendor-simple-sds.sh
+      - run: scripts/vendor-gbz-base.sh
       - run: cargo test --locked --manifest-path crates/reduce/Cargo.toml
 
   e2e:

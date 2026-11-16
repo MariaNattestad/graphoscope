@@ -3,11 +3,9 @@
 # in S3 becomes one whole-genome GAF-base and the whole-genome coverage track,
 # uploaded next to the dataset's other files.
 #
-# One whole-genome file is the simple layout, not the fast one: the reads lookup
-# walks the block index from its start, so a locus late in the genome reads most
-# of an index fifty times the size of one chromosome's. Prefer one file per
-# contig (scripts/index-sample.sh with --reads chrN=...) when the alignments can
-# be had per chromosome.
+# One whole-genome file is as fast to read as one per contig: `compact` lists
+# the long blocks, so the lookup enters the block index next to the window
+# instead of walking it from its start (see scripts/vendor-gbz-base.sh).
 #
 # NOT YET RUN END TO END. Each step is the one scripts/index-sample.sh runs
 # (tested locally on chr20 to chr22); this only adds the S3 copies around them.

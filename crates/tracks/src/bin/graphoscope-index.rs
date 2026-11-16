@@ -24,6 +24,17 @@
 //! nothing, with their node records. In a database of their own the wide reads
 //! are a megabyte or two that a browser fetches once and keeps.
 //!
+//! `compact` finishes a `gaf2db` database for reading by range request. The
+//! block index is sorted by each block's first node, and the lookup asks for
+//! blocks that start before a window's end and end after its start: only the
+//! first half can use the order, so it walks the index from the beginning, which
+//! on a whole-genome file is megabytes. Nearly every block covers a short range
+//! of nodes, though, so `compact` lists the few that do not (more than
+//! LONG_BLOCK_SPAN handles) in a `LongBlocks` table and tags the threshold; the
+//! lookup then enters the index one threshold before the window and adds the
+//! listed blocks that reach it. Last, `VACUUM` puts each table's pages side by
+//! side.
+//!
 //! `coverage` and `calls` add to an existing output, so a genome can be indexed one
 //! chromosome's file at a time. Inputs must not repeat: a file given twice is
 //! counted twice.
@@ -262,6 +273,11 @@ fn split(input: &str, wide_path: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// A block of reads whose handles span more than this is listed in `LongBlocks`.
+/// In a sorted, split 40x short-read file a block spans about 500 handles and
+/// one block in a thousand passes this.
+const LONG_BLOCK_SPAN: u64 = 20_000;
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let usage = "usage: graphoscope-index coverage -o OUT.cov.db [--sample NAME] reads.gaf[.gz] ...\n       graphoscope-index calls -o OUT.calls.db [--sample NAME] calls.tsv ...\n       graphoscope-index compact FILE.gaf.db ...\n       graphoscope-index split -o wide.gaf sorted.gaf[.gz] > main.gaf";
@@ -290,7 +306,19 @@ fn main() {
     }
     if args.get(1).map(String::as_str) == Some("compact") && !inputs.is_empty() {
         for path in &inputs {
-            let done = rusqlite::Connection::open(path).and_then(|c| c.execute_batch("VACUUM;"));
+            let done = rusqlite::Connection::open(path).and_then(|c| {
+                c.execute_batch(&format!(
+                    "BEGIN;
+                    DROP TABLE IF EXISTS LongBlocks;
+                    CREATE TABLE LongBlocks (id INTEGER PRIMARY KEY, min_handle INTEGER NOT NULL, max_handle INTEGER NOT NULL);
+                    INSERT INTO LongBlocks SELECT id, min_handle, max_handle FROM Alignments
+                        WHERE max_handle - min_handle > {span};
+                    INSERT OR REPLACE INTO Tags(key, value) VALUES ('graphoscope_long_block_span', '{span}');
+                    COMMIT;
+                    VACUUM;",
+                    span = LONG_BLOCK_SPAN
+                ))
+            });
             if let Err(e) = done {
                 eprintln!("{}: {}", path, e);
                 std::process::exit(1);

@@ -3,9 +3,10 @@
 # query that extracts a subgraph, simplifies it, and aggregates haplotype walks
 # into per-node/edge counts (see crates/reduce/src/main.rs).
 #
-# GBZ-base is consumed unmodified as a published crates.io dependency; no
-# checkout, fork, or patch of it is needed. The one thing that does need
-# patching is `simple-sds`, which doesn't build for 32-bit wasm as published
+# Two dependencies are vendored with a small patch each. GBZ-base gets one SQL
+# statement changed (scripts/vendor-gbz-base.sh: the read-block lookup, bounded
+# so a whole-genome reads database stays cheap to query by range request).
+# `simple-sds` doesn't build for 32-bit wasm as published
 # (it defaults to a `libc`/mmap feature wasm lacks, and two size constants
 # overflow a 32-bit usize). scripts/vendor-simple-sds.sh vendors a pinned copy
 # with scripts/simple-sds-wasm32.patch applied, and the crate points at it via
@@ -33,6 +34,7 @@ fi
 
 # Vendor + patch simple-sds for wasm32, pinned to the version gbz-base needs.
 "$HERE/vendor-simple-sds.sh"
+"$HERE/vendor-gbz-base.sh"
 
 export CC_wasm32_wasip1="${WASI_SDK_DIR}/bin/clang"
 export AR_wasm32_wasip1="${WASI_SDK_DIR}/bin/llvm-ar"

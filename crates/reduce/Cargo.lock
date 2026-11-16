@@ -133,8 +133,6 @@ dependencies = [
 [[package]]
 name = "gbz-base"
 version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "05c051a0bb7c89679363cc5643d56f2d659f82a5baf4676d25d66d992c6b9e73"
 dependencies = [
  "flate2",
  "gbz",
