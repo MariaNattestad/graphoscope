@@ -108,7 +108,8 @@
 		datasetNote = '';
 		try {
 			const abs = new URL(url, window.location.href).href;
-			const res = await fetch(abs);
+			// The manifest names the files: always ask the server for the current one.
+			const res = await fetch(abs, { cache: 'no-cache' });
 			if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
 			const ds = parseDataset(await res.text(), abs);
 			const s = pickSample(ds, sampleName.trim());

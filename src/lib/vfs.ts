@@ -328,7 +328,13 @@ export class HttpRangeReader extends BlockCachedReader {
 	 * as the size probe, so opening costs one round trip and leaves the header
 	 * cached for the query. */
 	static async open(url: string, persist = true): Promise<HttpRangeReader> {
-		const res = await fetch(url, { headers: { Range: `bytes=0-${BLOCK_SIZE - 1}` } });
+		// `no-cache`: the browser must check with the server before answering from
+		// its HTTP cache. Without it a file replaced on the server keeps opening as
+		// the old one (its size, its first block and so every block kept on disk)
+		// for as long as the browser guesses the old copy is fresh, which for a
+		// day-old file is hours. The check also makes the browser drop the ranges
+		// of the old version it holds, so the block requests that follow are safe.
+		const res = await fetch(url, { headers: { Range: `bytes=0-${BLOCK_SIZE - 1}` }, cache: 'no-cache' });
 		if (res.status !== 206) {
 			throw new Error(
 				`Server does not support range requests (status ${res.status}). ` +
