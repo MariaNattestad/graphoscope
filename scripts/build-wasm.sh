@@ -3,9 +3,10 @@
 # query that extracts a subgraph, simplifies it, and aggregates haplotype walks
 # into per-node/edge counts (see crates/reduce/src/main.rs).
 #
-# Two dependencies are vendored with a small patch each. GBZ-base gets one SQL
-# statement changed (scripts/vendor-gbz-base.sh: the read-block lookup, bounded
-# so a whole-genome reads database stays cheap to query by range request).
+# Two dependencies are vendored with a small patch each. GBZ-base gets two SQL
+# statements changed (scripts/vendor-gbz-base.sh: the read-block lookup and the
+# block count at open, so a whole-genome reads database stays cheap to query by
+# range request).
 # `simple-sds` doesn't build for 32-bit wasm as published
 # (it defaults to a `libc`/mmap feature wasm lacks, and two size constants
 # overflow a 32-bit usize). scripts/vendor-simple-sds.sh vendors a pinned copy

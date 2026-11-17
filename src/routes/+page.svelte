@@ -186,6 +186,8 @@
 
 	/** The locus last queried: the pileup's reads are fetched inside it. */
 	let queriedLocus: ReturnType<typeof parseLocus> | null = null;
+	/** The stretch the last query asked for, for the pileup to start on. */
+	let askedRange = $state<{ start: number; end: number } | null>(null);
 
 	// Coverage and calls from track databases: only what lies on this window.
 	let tracksRequest = 0;
@@ -300,7 +302,8 @@
 				...queriedLocus,
 				start: Math.max(0, Math.floor(region.start)),
 				end: Math.ceil(region.end),
-				context: PILEUP_READS_CONTEXT_BP
+				// A stretch narrowed for its depth gets less graph around it, too.
+				context: Math.min(PILEUP_READS_CONTEXT_BP, Math.ceil((region.end - region.start) / 4))
 			},
 			true
 		);
@@ -708,6 +711,7 @@
 			gfa = parseGfa(gfaText);
 			// The sample's tracks follow the graph, which draws meanwhile.
 			queriedLocus = locus;
+			askedRange = { start: locus.start, end: locus.end };
 			void loadTracks(locus);
 			void loadReads(locus);
 			void loadCalls();
@@ -1218,6 +1222,7 @@
 							initialView={graphView}
 							{sample}
 							onPileupReads={loadPileupReads}
+							askedRange={askedRange}
 							onParams={onGraphParams}
 							{onRenderState}
 							onWarnings={(w) => (viewWarnings = w)}

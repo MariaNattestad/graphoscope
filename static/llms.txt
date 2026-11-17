@@ -43,7 +43,7 @@ The locus browser can lay a sequenced sample over the pangenome: its reads, as a
 
 Every file is read by HTTP range request, a window at a time, from any static host: the server must allow CORS and range requests, and expose `Content-Range` (and `ETag`, which lets the browser keep fetched blocks on disk between visits). No file is downloaded whole except a `.calls.tsv` and the manifest.
 - `depth`: `1` | `0`. Draw read depth on the graph. Default `1`.
-- `pileup`: `1` opens the read pileup under the graph. It follows the graph: zoom to a few kb or less with `range` and it shows that stretch.
+- `pileup`: `1` opens the read pileup under the graph. It follows the graph: zoom to 6 kb or less with `range` and it shows that stretch. With no `range` it starts on the `locus` asked for when that is 6 kb or less (the graph itself may show more: a window is widened to whole variant sites). Where depth is extreme (a mitochondrial genome at 25,000×) it shows only the middle of the stretch, and says so.
 
 What is drawn:
 

@@ -49,7 +49,7 @@
 	{:else if track}
 		<div class="line">
 			{#if track.source === 'reads'}<b>{track.placed.length.toLocaleString()}</b> reads ·{/if}
-			<b>{track.baseline.toFixed(0)}×</b> typical depth{track.source === 'coverage' ? ' in this window' : ''}
+			<b>{Math.round(track.baseline).toLocaleString()}×</b> typical depth{track.source === 'coverage' ? ' in this window' : ''}
 		</div>
 		<label class="check">
 			<input type="checkbox" bind:checked={showDepth} />

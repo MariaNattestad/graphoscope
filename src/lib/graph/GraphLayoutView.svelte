@@ -89,6 +89,7 @@
 		initialView = { marks: [] },
 		sample = null,
 		onPileupReads,
+		askedRange = null,
 		onParams,
 		onRenderState,
 		onWarnings
@@ -184,6 +185,10 @@
 		/** With a coverage track, reads are fetched only for the stretch the pileup
 		 * shows: called with that stretch when it opens or moves, null when it closes. */
 		onPileupReads?: (region: { start: number; end: number } | null) => void;
+		/** The stretch of reference the query asked for. The graph may show more (a
+		 * window is widened to whole variant sites), and the pileup starts here when
+		 * the graph in view is too wide for it. */
+		askedRange?: { start: number; end: number } | null;
 		/** This view's settings changed: the URL parameters to set or remove, so the
 		 * address bar keeps reproducing what's on screen. */
 		onParams?: (patch: ParamPatch) => void;
@@ -498,25 +503,56 @@
 
 	// The pileup shares the split under the graph with the MSA view. It follows the
 	// graph: the stretch of reference in view when that is a few kb or less,
-	// otherwise a window around the selected call or node.
+	// otherwise a window around the selected call or node, otherwise the stretch
+	// the query asked for (the graph shows more when the window was widened to
+	// whole variant sites).
 	let pileupOpen = $state(false);
 	let pileupSettled = $state(true);
 	let pileupRegion = $state<{ start: number; end: number } | null>(null);
+	/** Why the pileup shows less than the stretch it was pointed at, if it does. */
+	let pileupNote = $state('');
 	let pileupTimer: ReturnType<typeof setTimeout> | null = null;
+	/** A new stretch is about to be given to the pileup: the page is not done. */
+	let pileupPending = $state(false);
+	/** Reads the pileup is given at most. Past this the stretch is narrowed: at the
+	 * 25,000× of a mitochondrial genome, 2 kb is 700,000 reads and 20 MB. */
+	const PILEUP_MAX_READS = 30_000;
+	const PILEUP_READ_BP = 150;
 	$effect(() => {
 		if (!pileupOpen) return;
+		// The depth decides how wide a stretch can be loaded: wait for it, or a
+		// 25,000× stretch is asked for in full before anything says to narrow it.
+		if (sample?.coverageStatus === 'loading') return;
 		const call = selectedCall;
-		const next =
+		const asked =
+			askedRange && !msaSelected && askedRange.end - askedRange.start <= limits.maxMsaColumns ? askedRange : null;
+		let next =
 			viewRange && viewFitsMsa
 				? { start: viewRange.start, end: viewRange.end }
 				: call?.refStart != null
 					? { start: call.refStart - 200, end: (call.refEnd ?? call.refStart + 1) + 200 }
-					: null;
+					: asked
+						? { start: asked.start, end: asked.end }
+						: null;
+		let note = '';
+		const depth = coverageTrack?.baseline ?? 0;
+		if (next && depth > 0) {
+			// A read reaches the stretch from a read length before it, too.
+			const maxSpan = Math.max(50, Math.round((PILEUP_MAX_READS * PILEUP_READ_BP) / depth) - PILEUP_READ_BP);
+			if (next.end - next.start > maxSpan) {
+				const mid = (next.start + next.end) / 2;
+				next = { start: Math.round(mid - maxSpan / 2), end: Math.round(mid + maxSpan / 2) };
+				note = `middle ${maxSpan.toLocaleString()} bp only, for the ${Math.round(depth).toLocaleString()}× depth`;
+			}
+		}
 		// Panning the graph reports a new range every frame; settle before rebuilding.
 		if (pileupTimer) clearTimeout(pileupTimer);
+		pileupPending = true;
 		pileupTimer = setTimeout(() => {
 			pileupTimer = null;
 			if (next?.start !== pileupRegion?.start || next?.end !== pileupRegion?.end) pileupRegion = next;
+			pileupNote = note;
+			pileupPending = false;
 		}, 180);
 	});
 	function openPileup() {
@@ -1737,7 +1773,7 @@
 			!initialApplied ||
 			!pinsApplied ||
 			((msaOpen || pileupOpen) && discoLoading) ||
-			(pileupOpen && !pileupSettled) ||
+			(pileupOpen && (!pileupSettled || pileupPending)) ||
 			sample?.readsStatus === 'loading' ||
 			sample?.coverageStatus === 'loading' ||
 			!canvasApi;
@@ -2686,6 +2722,7 @@
 							activeCallKey={selectedCallKey}
 							selectedSegId={msaSelected}
 							region={pileupRegion}
+							regionNote={pileupNote}
 							sampleLabel={sample.label}
 							{lightMode}
 							loadingFullGraph={discoLoading && !msaGfa}

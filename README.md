@@ -117,7 +117,9 @@ reasons these steps remove:
   per chromosome, which the manifest names as `readsWide`.
 
 On HG002 chr20, opening the pileup went from 111 requests to 11 on a first visit and 7
-after, with the same reads returned.
+after, with the same reads returned. On the whole HG002 genome (927 million reads in one
+28 GB file) a first pileup reads 2.5 MB of that file, and the 12.6 MB of wide-spanning
+reads once; a pileup anywhere after that reads under 1 MB.
 
 `scripts/index-sample.sh` runs all of that for one sample and writes the manifest;
 `scripts/publish-dataset.sh` puts the result on an S3 bucket with the CORS rule a browser
@@ -596,8 +598,8 @@ Rust crate. It does three things per query:
 
 1. **Retrieve** the locus subgraph, using
    [GBZ-base](https://github.com/jltsiren/gbz-base), pinned and vendored by
-   `scripts/vendor-gbz-base.sh` with one SQL statement patched (how the blocks of
-   reads on a window are found) — retrieval is what it's for, and it's the only
+   `scripts/vendor-gbz-base.sh` with two SQL statements patched (how the blocks of
+   reads on a window are found, and how they are counted when the file opens) — retrieval is what it's for, and it's the only
    thing it does here.
 2. **Simplify** the subgraph, in two stages, then merge non-branching chains.
    Stage 1 (`src/simplify.rs`) collapses small reference-anchored superbubbles

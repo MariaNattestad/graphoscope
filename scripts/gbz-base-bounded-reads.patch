@@ -1,3 +1,26 @@
+diff --git a/src/db.rs b/src/db.rs
+index a788dea..966291e 100644
+--- a/src/db.rs
++++ b/src/db.rs
+@@ -599,8 +599,17 @@ impl GAFBase {
+         let bidirectional_gbwt = Self::get_boolean_value(&tags, Self::KEY_BIDIRECTIONAL_GBWT)?;
+ 
+         // Also determine the number of rows in the Alignments table.
+-        let mut count_rows = connection.prepare(
++        // Graphoscope: counting rows reads the whole block index, which is every
++        // page of it over HTTP each time the file is opened. `gaf2db` numbers the
++        // blocks from 1 and a database finished with `graphoscope-index compact`
++        // (it carries this tag) has had none removed, so the last id is the count.
++        let count_query = if tags.contains_key("graphoscope_long_block_span") {
++            "SELECT COALESCE(MAX(id), 0) FROM Alignments"
++        } else {
+             "SELECT COUNT(*) FROM Alignments"
++        };
++        let mut count_rows = connection.prepare(
++            count_query
+         ).map_err(|x| x.to_string())?;
+         let blocks = count_rows.query_row((), |row|
+             row.get::<_, usize>(0)
 diff --git a/src/read_set.rs b/src/read_set.rs
 index 0dee99a..61d8f67 100644
 --- a/src/read_set.rs

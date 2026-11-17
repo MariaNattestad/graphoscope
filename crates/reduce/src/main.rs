@@ -6,7 +6,8 @@
 //! range-request VFS (see `src/lib/query.worker.ts` and `src/lib/vfs.ts`), so a
 //! multi-GB `.gbz.db` is queried without downloading it.
 //!
-//! GBZ-base is used unmodified, as a published dependency, for what it is for:
+//! GBZ-base is used as published (but for two SQL statements of its reads
+//! database, see scripts/vendor-gbz-base.sh) for what it is for:
 //! indexed retrieval of the locus. Everything after that — the simplification
 //! and the walk aggregation, i.e. the part that makes a large locus renderable
 //! at all — is implemented here.

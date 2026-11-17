@@ -226,6 +226,14 @@ test.describe('a dataset from static files', () => {
 		expect(shown).toBeLessThan(2000);
 	});
 
+	test('with no range, the pileup starts on the locus asked for', async ({ page }) => {
+		// The graph shows more than the 2 kb asked for (its context), too much for
+		// the pileup: it shows the 2 kb.
+		await page.goto('/?dataset=/examples/micb-kir3dl1.json&locus=chr6:31502000-31504000&context=10000&pileup=1');
+		await waitForDone(page);
+		await expect(page.locator('.pile header')).toContainText(/chr6:31,50[12],\d+–31,50[34],\d+ · [\d,]+ reads/);
+	});
+
 	test('a second visit reads its blocks from disk', async ({ page }) => {
 		await page.goto(link);
 		await waitForDone(page);

@@ -21,6 +21,7 @@
 		activeCallKey = null,
 		selectedSegId = null,
 		region = null,
+		regionNote = '',
 		sampleLabel = 'sample',
 		lightMode = false,
 		loadingFullGraph = false,
@@ -40,6 +41,8 @@
 		/** Node (an id in `gfa`) to centre on when there is no `region`. */
 		selectedSegId?: string | null;
 		region?: { start: number; end: number } | null;
+		/** Why `region` is less than the stretch asked for, shown beside it. */
+		regionNote?: string;
 		sampleLabel?: string;
 		lightMode?: boolean;
 		loadingFullGraph?: boolean;
@@ -651,7 +654,8 @@
 				<span class="dim">
 					{#if grid.contig && grid.window}{grid.contig}:{Math.round(grid.window.start).toLocaleString()}–{Math.round(
 							grid.window.end
-						).toLocaleString()} ·{/if}
+						).toLocaleString()}{#if regionNote}
+							<span class="note">({regionNote})</span>{/if} ·{/if}
 					{pile.reads.length.toLocaleString()} reads{#if offRefReads}, <b>{offRefReads.toLocaleString()}</b> on alleles off the
 						reference{/if}{#if pile.hidden}
 						· {pile.hidden.toLocaleString()} more not shown{/if}
@@ -665,7 +669,10 @@
 			{:else if grid?.note}
 				<span class="dim">{grid.note}</span>
 			{:else}
-				<span class="dim">Zoom the graph in, or select a node or a call, to see its reads base by base.</span>
+				<span class="dim"
+					>The pileup shows reads base by base on up to {limits.maxMsaColumns.toLocaleString()} bp: zoom the graph in
+					that far, or select a call.</span
+				>
 			{/if}
 		</div>
 		<div class="controls">
@@ -744,6 +751,9 @@
 	}
 	.who {
 		font-weight: 600;
+	}
+	.note {
+		color: #fbbf24;
 	}
 	.dim {
 		opacity: 0.72;
