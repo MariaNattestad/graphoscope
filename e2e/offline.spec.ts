@@ -234,6 +234,17 @@ test.describe('a dataset from static files', () => {
 		await expect(page.locator('.pile header')).toContainText(/chr6:31,50[12],\d+–31,50[34],\d+ · [\d,]+ reads/);
 	});
 
+	test('zoomed out, a selected node gets its reads', async ({ page }) => {
+		// The window is too wide for the pileup, so it lays out the stretch around
+		// the selected node: the reads for that stretch are fetched too.
+		await page.goto(
+			'/?dataset=/examples/micb-kir3dl1.json&locus=chr6:31502000-31504000&context=10000&pileup=1&select=u59'
+		);
+		await waitForDone(page);
+		const header = await page.locator('.pile header').innerText();
+		expect(Number(header.match(/([\d,]+) reads/)![1].replace(/,/g, ''))).toBeGreaterThan(50);
+	});
+
 	test('a second visit reads its blocks from disk', async ({ page }) => {
 		await page.goto(link);
 		await waitForDone(page);

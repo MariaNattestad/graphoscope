@@ -478,7 +478,7 @@
 	const readsOnDemand = $derived(!!sample && sample.coverageStatus !== 'none' && sample.readsStatus !== 'none');
 	$effect(() => {
 		if (!readsOnDemand) return;
-		const region = pileupOpen ? pileupRegion : null;
+		const region = pileupOpen ? pileupReadsRegion : null;
 		untrack(() => onPileupReads?.(region));
 	});
 	const siteCalls = $derived(sample?.calls ? placeCalls(sample.calls, gfa, msaGfa, referenceSample) : []);
@@ -509,6 +509,10 @@
 	let pileupOpen = $state(false);
 	let pileupSettled = $state(true);
 	let pileupRegion = $state<{ start: number; end: number } | null>(null);
+	/** The stretch reads are asked for: `pileupRegion`, or with a node selected
+	 * and no region, the stretch the pileup itself lays out around that node. */
+	let pileupReadsRegion = $state<{ start: number; end: number } | null>(null);
+	let pileupNodeWindow = $state<{ seg: string; start: number; end: number } | null>(null);
 	/** Why the pileup shows less than the stretch it was pointed at, if it does. */
 	let pileupNote = $state('');
 	let pileupTimer: ReturnType<typeof setTimeout> | null = null;
@@ -526,14 +530,18 @@
 		const call = selectedCall;
 		const asked =
 			askedRange && !msaSelected && askedRange.end - askedRange.start <= limits.maxMsaColumns ? askedRange : null;
-		let next =
-			viewRange && viewFitsMsa
-				? { start: viewRange.start, end: viewRange.end }
-				: call?.refStart != null
-					? { start: call.refStart - 200, end: (call.refEnd ?? call.refStart + 1) + 200 }
+		const node = pileupNodeWindow && pileupNodeWindow.seg === msaSelected ? pileupNodeWindow : null;
+		const onView = !!viewRange && viewFitsMsa;
+		let next = onView
+			? { start: viewRange!.start, end: viewRange!.end }
+			: call?.refStart != null
+				? { start: call.refStart - 200, end: (call.refEnd ?? call.refStart + 1) + 200 }
+				: node
+					? { start: node.start, end: node.end }
 					: asked
 						? { start: asked.start, end: asked.end }
 						: null;
+		const onNode = !onView && call?.refStart == null && !!node;
 		let note = '';
 		const depth = coverageTrack?.baseline ?? 0;
 		if (next && depth > 0) {
@@ -550,7 +558,11 @@
 		pileupPending = true;
 		pileupTimer = setTimeout(() => {
 			pileupTimer = null;
-			if (next?.start !== pileupRegion?.start || next?.end !== pileupRegion?.end) pileupRegion = next;
+			// Around a node the pileup lays itself out (and scrolls to the node); it is
+			// given a stretch only when that had to be narrowed.
+			const shown = onNode && !note ? null : next;
+			if (shown?.start !== pileupRegion?.start || shown?.end !== pileupRegion?.end) pileupRegion = shown;
+			if (next?.start !== pileupReadsRegion?.start || next?.end !== pileupReadsRegion?.end) pileupReadsRegion = next;
 			pileupNote = note;
 			pileupPending = false;
 		}, 180);
@@ -2730,11 +2742,14 @@
 							onClose={() => {
 								pileupOpen = false;
 								pileupRegion = null;
+								pileupReadsRegion = null;
+								pileupNodeWindow = null;
 							}}
 							onNodeFlash={flashGraphNode}
 							onReadSelect={(r) => (tracedRead = r)}
 							onCallSelect={(key) => focusCall(key, false)}
 							onSettled={(v) => (pileupSettled = v)}
+							onNodeWindow={(w) => (pileupNodeWindow = w)}
 						/>
 					</div>
 				</div>

@@ -30,7 +30,8 @@
 		onNodeFlash,
 		onReadSelect,
 		onCallSelect,
-		onSettled
+		onSettled,
+		onNodeWindow
 	}: {
 		/** The full graph (every node and haplotype walk), or null while it loads. */
 		gfa: Gfa | null;
@@ -55,6 +56,9 @@
 		onCallSelect?: (key: string) => void;
 		/** Whether the pileup has drawn what it was given. */
 		onSettled?: (settled: boolean) => void;
+		/** With no `region`, the stretch of reference shown around the selected
+		 * node: the reads for it are still to be asked for. */
+		onNodeWindow?: (w: { seg: string; start: number; end: number } | null) => void;
 	} = $props();
 
 	const theme = $derived(lightMode ? baseThemeLight : baseThemeDark);
@@ -74,6 +78,12 @@
 			: null
 	);
 	const ok = $derived(!!grid && !grid.note && grid.blocks.length > 0);
+	$effect(() => {
+		if (region) return;
+		const w = ok && selectedSegId ? grid?.window : null;
+		const seg = selectedSegId;
+		untrack(() => onNodeWindow?.(w && seg ? { seg, start: w.start, end: w.end } : null));
+	});
 
 	/** Blocks whose reference row reads the node's reverse strand. */
 	const reversed = $derived.by(() => {
@@ -671,7 +681,7 @@
 			{:else}
 				<span class="dim"
 					>The pileup shows reads base by base on up to {limits.maxMsaColumns.toLocaleString()} bp: zoom the graph in
-					that far, or select a call.</span
+					that far, or select a call or a node.</span
 				>
 			{/if}
 		</div>
