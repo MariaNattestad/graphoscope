@@ -201,6 +201,44 @@ function buildBackbone(ref: Walkish, gfa: Gfa, o2d: Map<string, string>): {
 	return { nodes, index };
 }
 
+/**
+ * Put the alt nodes of one gap in the order the walks take them. Walks are read
+ * in turn and a node is first met in whichever walk takes it first, so in first-met
+ * order an allele the first walk skipped (the other base of a SNP inside an
+ * insertion, say) would land after everything that walk took, at the far end of
+ * the gap. Instead every node goes after the nodes some walk takes just before
+ * it; among the nodes free to go next, the one met first goes first. A loop
+ * (walks that disagree on the order) is broken at the node met first.
+ */
+export function orderGapAlts(alts: string[], runs: readonly string[][]): string[] {
+	if (alts.length < 2) return alts;
+	const known = new Set(alts);
+	const next = new Map<string, Set<string>>();
+	const before = new Map<string, number>(alts.map((id) => [id, 0]));
+	for (const run of runs) {
+		const r = run.filter((id) => known.has(id));
+		for (let i = 0; i + 1 < r.length; i++) {
+			const [a, b] = [r[i], r[i + 1]];
+			if (a === b) continue;
+			let out = next.get(a);
+			if (!out) next.set(a, (out = new Set()));
+			if (out.has(b)) continue;
+			out.add(b);
+			before.set(b, before.get(b)! + 1);
+		}
+	}
+	const order: string[] = [];
+	const placed = new Set<string>();
+	while (order.length < alts.length) {
+		const id =
+			alts.find((x) => !placed.has(x) && before.get(x)! <= 0) ?? alts.find((x) => !placed.has(x))!;
+		placed.add(id);
+		order.push(id);
+		for (const b of next.get(id) ?? []) before.set(b, before.get(b)! - 1);
+	}
+	return order;
+}
+
 export function buildMsaGrid(gfa: Gfa, opts: BuildOptions): MsaGrid {
 	const {
 		referenceSample,
@@ -367,23 +405,31 @@ export function buildMsaGrid(gfa: Gfa, opts: BuildOptions): MsaGrid {
 		altSeen.add(segId);
 		gapAlts[windowPos].push(segId);
 	};
+	// The runs of alt nodes each walk takes through each gap, in walk order: what
+	// the gap's columns are put in order by.
+	const gapRuns: string[][][] = gapAlts.map(() => []);
 	for (const { p } of windowWalks) {
 		let lastPos = -1;
 		let entered = false;
+		let run: string[] = [];
 		for (const s of p.steps) {
 			const bi = backboneIdx.get(s.id);
 			if (bi != null && bi >= firstIdx && bi <= lastIdx) {
 				lastPos = bi - firstIdx;
 				entered = true;
+				run = [];
+				gapRuns[lastPos].push(run);
 			} else if (bi != null) {
 				// A backbone node outside the window: if we'd already exited past the
 				// right edge, stop; otherwise ignore (still in flank).
 				if (entered && bi > lastIdx) break;
 			} else if (entered) {
 				recordAlt(lastPos, s.id);
+				run.push(s.id);
 			}
 		}
 	}
+	for (let i = 0; i < gapAlts.length; i++) gapAlts[i] = orderGapAlts(gapAlts[i], gapRuns[i]);
 	// Ensure the selected alt node is always present, even if capped out (a fixed
 	// window shows only what's inside it).
 	if (selected && !fixedWindow && !selectedOnBackbone && !altSeen.has(selected)) {

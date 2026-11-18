@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { parseGfa } from '../gfa';
-import { buildMsaGrid, revcomp, type MsaGrid } from './msa';
+import { buildMsaGrid, orderGapAlts, revcomp, type MsaGrid } from './msa';
 
 // Small hand-built graphs. Backbone is ref >1>2>3>4>5 (anchors 1..5); alt alleles
 // use ids 20+. Sequences are chosen so a substitution/insertion/inversion is
@@ -122,6 +122,42 @@ describe('buildMsaGrid — insertion', () => {
 		expect(cellAt(a, '#ref', '20')).toBe(null);
 		const alt = a.rows.find((r) => !r.isReference)!;
 		expect(alt.cells[ids.indexOf('20')]).toBe('TTTT');
+	});
+});
+
+describe('buildMsaGrid — SNP inside an insertion', () => {
+	// ref: 1 → 3. The insertion is 10 → (11 | 12) → 13. The first walk takes
+	// base 11; base 12 is met only in the second walk.
+	const gfa = parseGfa(
+		[
+			'H\tVN:Z:1.1\tRS:Z:ref',
+			'S\t1\tACGTACGT',
+			'S\t3\tGGGGTTTT',
+			'S\t10\tCCCCCCCC',
+			'S\t11\tA',
+			'S\t12\tC',
+			'S\t13\tTTTTTTTT',
+			'W\tref\t0\tchr1\t0\t16\t>1>3',
+			'W\thapA\t0\tchr1\t0\t33\t>1>10>11>13>3',
+			'W\thapB\t0\tchr1\t0\t33\t>1>10>12>13>3'
+		].join('\n')
+	);
+
+	it('puts the second base of the SNP beside the first, not at the end of the insertion', () => {
+		const a = buildMsaGrid(gfa, { referenceSample: 'ref', selectedSegId: '1', windowBp: 10000 });
+		expect(blockIds(a)).toEqual(['1', '10', '11', '12', '13', '3']);
+	});
+});
+
+describe('orderGapAlts', () => {
+	it('keeps first-met order when the walks agree', () => {
+		expect(orderGapAlts(['a', 'b', 'c'], [['a', 'b', 'c']])).toEqual(['a', 'b', 'c']);
+	});
+	it('puts an allele met late between the nodes the walks take around it', () => {
+		expect(orderGapAlts(['a', 'x', 'b', 'y'], [['a', 'x', 'b'], ['a', 'y', 'b']])).toEqual(['a', 'x', 'y', 'b']);
+	});
+	it('breaks a loop at the node met first', () => {
+		expect(orderGapAlts(['a', 'b'], [['a', 'b'], ['b', 'a']])).toEqual(['a', 'b']);
 	});
 });
 
