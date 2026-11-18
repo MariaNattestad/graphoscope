@@ -21,6 +21,23 @@ export interface FetchCost {
 	ms: number;
 }
 
+export interface AgentSample {
+	name: string;
+	/** Alignments loaded (for the window, or for the stretch the pileup shows when
+	 * there is a coverage track); null when no reads were given. */
+	reads: number | null;
+	readsStatus: string;
+	coverage: 'none' | 'loading' | 'ready' | 'error';
+	/** Graph-coordinate calls loaded (pgcall table or calls track); null for none. */
+	graphCalls: number | null;
+	/** Variants from a VCF on this window; null when the calls are not a VCF. */
+	vcf: { variants: number | null; sample: string | null; status: string; note: string } | null;
+	/** Set when the reads or coverage were aligned to another graph: what disagrees. */
+	graphMismatch: string | null;
+	/** Problems loading any of it, in words. */
+	notes: string[];
+}
+
 export interface AgentState {
 	status: AgentStage;
 	error: string | null;
@@ -37,6 +54,10 @@ export interface AgentState {
 	 * reads). `diskBlocks` are 64 KiB blocks served from the browser's on-disk
 	 * store instead of the network. */
 	fetch: Record<string, FetchCost>;
+	/** A sample laid over the graph, once loaded: what came in for this window,
+	 * so an agent can tell what a picture holds without reading it. Null without
+	 * a sample. */
+	sample: AgentSample | null;
 	/** Settles with this object when the current render reaches done or error. */
 	ready: Promise<AgentState>;
 }
@@ -66,6 +87,7 @@ export function initAgentStatus(title: string): void {
 		complexity: null,
 		layoutMs: null,
 		fetch: {},
+		sample: null,
 		ready: freshReady()
 	};
 	(window as unknown as { graphoscope: AgentState }).graphoscope = state;
@@ -89,6 +111,10 @@ export function agentStatus(): AgentStage | null {
 
 export function setAgentWarnings(warnings: string[]): void {
 	if (state) state.warnings = warnings;
+}
+
+export function setAgentSample(sample: AgentSample | null): void {
+	if (state) state.sample = sample;
 }
 
 /** Record what one remote read cost (see AgentState.fetch). */

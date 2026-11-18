@@ -16,6 +16,7 @@
 	import { trackEvent } from '../analytics';
 	import { pngWithText } from '../pngText';
 	import type { Mark, GenomicRange } from '../urlState';
+	import { vcfPassed, type VcfVariant } from '../reads/vcf';
 
 	interface RefCoord {
 		contig: string;
@@ -142,6 +143,10 @@
 		calls = [],
 		activeCallKey = null,
 		onSelectCall,
+		refVariants = null,
+		refVariantsLabel = 'VCF',
+		activeRefVariantKey = null,
+		onSelectRefVariant,
 		onReady,
 		onViewRange,
 		showResetButton = true,
@@ -249,6 +254,14 @@
 		calls?: CanvasCall[];
 		activeCallKey?: string | null;
 		onSelectCall?: (key: string | null) => void;
+		/** Variants from a VCF, in reference coordinates: drawn in a band of their own
+		 * between the reference axis and the gene track. Null draws no band; empty
+		 * draws the band with nothing in it. */
+		refVariants?: VcfVariant[] | null;
+		/** Named at the band's left edge. */
+		refVariantsLabel?: string;
+		activeRefVariantKey?: string | null;
+		onSelectRefVariant?: (key: string | null) => void;
 		onReady?: (api: CanvasApi) => void;
 		/** Draw the reset-view button over the canvas's corner. Off when the parent
 		 * puts its own outside the canvas, so screenshots of the canvas stay clean. */
@@ -347,6 +360,9 @@
 	const GENE_ROW = 15;
 	const GENE_MAX_ROWS = 4;
 	const geneBand = $derived(showGenes && genes.length > 0 ? GENE_BAND : 0);
+	// A VCF's variants, just above the gene track: on the same reference axis.
+	const VCF_BAND = 34;
+	const vcfBand = $derived(refVariants && refCoords && refCoords.size > 0 ? VCF_BAND : 0);
 
 	let canvasEl: HTMLCanvasElement | undefined = $state();
 	let containerEl: HTMLDivElement | undefined = $state();
@@ -630,7 +646,7 @@
 		// only reserved when there are reference coordinates to draw (the
 		// playground graphs have none), and the gene band only when there are genes.
 		const axisBand = refCoords && refCoords.size > 0 ? AXIS_BAND : 0;
-		const fitH = Math.max(1, height - axisBand - geneBand);
+		const fitH = Math.max(1, height - axisBand - geneBand - vcfBand);
 
 		// Reference-free: one scale fits both axes, and the whole transform (x, y, k)
 		// comes straight from d3-zoom — no separate vertical fit to track.
@@ -711,7 +727,7 @@
 		if (!Number.isFinite(minY)) return null;
 		const height = canvasEl.clientHeight || 1;
 		const axisBand = refCoords && refCoords.size > 0 ? AXIS_BAND : 0;
-		const fitH = Math.max(1, height - axisBand - geneBand);
+		const fitH = Math.max(1, height - axisBand - geneBand - vcfBand);
 		const cap = Math.min(8, Number.isFinite(minRowHeight) ? MAX_ROW_PX / minRowHeight : 8);
 		const fill = (fitH * 0.9) / Math.max(1e-6, maxY - minY);
 		const scale = Math.min(fill, cap);
@@ -1095,6 +1111,7 @@
 		drawMarkLabels(ctx, markAnchors, width);
 		reportViewRange(width);
 		drawGeneTrack(ctx, width, height);
+		drawRefVariants(ctx, width, height);
 		drawFlash(ctx);
 		drawMsaLabels(ctx);
 		drawLinkCounts(ctx, linkCountLabels, width, height);
@@ -1610,7 +1627,7 @@
 	}
 
 	function drawMarkBands(ctx: CanvasRenderingContext2D, anchors: RefAnchor[], width: number, height: number) {
-		const bottom = height - geneBand;
+		const bottom = height - geneBand - vcfBand;
 		ctx.save();
 		for (const { x0, x1 } of markSpans(anchors)) {
 			if (x1 < 0 || x0 > width) continue;
@@ -1867,6 +1884,166 @@
 			}
 		}
 		ctx.restore();
+	}
+
+	// ---- Variants from a VCF, on the reference axis ------------------------------
+	// A band between the reference axis and the gene track, positioned through the
+	// same anchors as both, so a variant sits under the reference bases it changes.
+	// A deletion wide enough to see is a bar over the bases it removes; anything
+	// narrower is a disc (a triangle for an insertion, which sits between two
+	// bases). Full when both chromosomes carry it, half when one does, like the
+	// graph's own calls. Filtered records (not PASS) are faint.
+	const VCF_COLOR = '#38bdf8';
+	interface RefVariantHit {
+		x0: number;
+		x1: number;
+		y0: number;
+		y1: number;
+		key: string;
+		label: string;
+	}
+	let refVariantHits: RefVariantHit[] = [];
+
+	function drawRefVariants(ctx: CanvasRenderingContext2D, width: number, height: number) {
+		refVariantHits = [];
+		if (!refVariants || !vcfBand) return;
+		const anchors = buildRefAnchors();
+		if (anchors.length === 0) return;
+		const gx = (bp: number) => genomicToScreenX(bp, anchors);
+		const contig = anchors[0].coord.contig;
+		const top = height - geneBand - VCF_BAND;
+		// The band's name takes a line at the top; the variants run under it.
+		const y = top + 22;
+		const R = 4.5;
+		const bg = lightMode ? '#ffffff' : '#0b0d12';
+		ctx.save();
+		ctx.beginPath();
+		ctx.rect(0, top, width, VCF_BAND);
+		ctx.clip();
+		ctx.strokeStyle = theme.geneBandLine;
+		ctx.lineWidth = 1;
+		ctx.beginPath();
+		ctx.moveTo(0, top + 0.5);
+		ctx.lineTo(width, top + 0.5);
+		ctx.stroke();
+
+		const hom = (v: VcfVariant) => v.zygosity === 'hom' || v.zygosity === 'hemi';
+		const where = (v: VcfVariant) =>
+			`${contig}:${v.alleles[0].start.toLocaleString()} · VCF POS ${v.pos.toLocaleString()}`;
+		const points: { x: number; v: VcfVariant }[] = [];
+		for (const v of refVariants) {
+			const s = Math.min(...v.alleles.map((a) => a.start));
+			const e = Math.max(...v.alleles.map((a) => a.end));
+			const x0 = gx(s);
+			const x1 = gx(e);
+			if (x1 < -R || x0 > width + R) continue;
+			if (e > s && x1 - x0 >= R * 2) {
+				const active = v.key === activeRefVariantKey;
+				ctx.globalAlpha = vcfPassed(v) ? 1 : 0.4;
+				const h = active ? 8 : 6;
+				ctx.fillStyle = VCF_COLOR;
+				if (hom(v)) ctx.fillRect(x0, y - h / 2, x1 - x0, h);
+				else {
+					ctx.fillRect(x0, y - h / 2, x1 - x0, h / 2);
+					ctx.strokeStyle = VCF_COLOR;
+					ctx.lineWidth = 1;
+					ctx.strokeRect(x0 + 0.5, y - h / 2 + 0.5, x1 - x0 - 1, h - 1);
+				}
+				if (active) {
+					ctx.strokeStyle = lightMode ? '#111827' : '#ffffff';
+					ctx.lineWidth = 1.5;
+					ctx.strokeRect(x0 - 1, y - h / 2 - 1, x1 - x0 + 2, h + 2);
+				}
+				refVariantHits.push({ x0, x1, y0: y - 6, y1: y + 6, key: v.key, label: `${where(v)} · ${v.label}` });
+			} else points.push({ x: (x0 + x1) / 2, v });
+		}
+		ctx.globalAlpha = 1;
+
+		points.sort((a, b) => a.x - b.x);
+		let i = 0;
+		while (i < points.length) {
+			let j = i + 1;
+			while (
+				j < points.length &&
+				points[j].x - points[j - 1].x < R * 2 + 1 &&
+				points[j].v.key !== activeRefVariantKey &&
+				points[i].v.key !== activeRefVariantKey
+			)
+				j++;
+			const group = points.slice(i, j);
+			const x = (group[0].x + group[group.length - 1].x) / 2;
+			if (group.length === 1) {
+				const v = group[0].v;
+				const active = v.key === activeRefVariantKey;
+				const r = active ? R + 1.5 : R;
+				const ins = v.alleles.every((a) => a.end === a.start);
+				ctx.globalAlpha = vcfPassed(v) ? 1 : 0.4;
+				const shape = () => {
+					ctx.beginPath();
+					if (ins) {
+						ctx.moveTo(x - r, y - r);
+						ctx.lineTo(x + r, y - r);
+						ctx.lineTo(x, y + r);
+						ctx.closePath();
+					} else ctx.arc(x, y, r, 0, Math.PI * 2);
+				};
+				shape();
+				ctx.fillStyle = bg;
+				ctx.fill();
+				ctx.save();
+				shape();
+				ctx.clip();
+				ctx.fillStyle = VCF_COLOR;
+				// Hom: the whole shape. Het: its left half.
+				ctx.fillRect(x - r - 1, y - r - 1, hom(v) ? 2 * r + 2 : r + 1, 2 * r + 2);
+				ctx.restore();
+				shape();
+				ctx.strokeStyle = active ? (lightMode ? '#111827' : '#ffffff') : VCF_COLOR;
+				ctx.lineWidth = active ? 2 : 1.5;
+				ctx.stroke();
+				ctx.globalAlpha = 1;
+				refVariantHits.push({ x0: x - r - 2, x1: x + r + 2, y0: y - r - 2, y1: y + r + 2, key: v.key, label: `${where(v)} · ${v.label}` });
+			} else {
+				const text = String(group.length);
+				ctx.font = '700 9px ui-sans-serif, system-ui, sans-serif';
+				const w = Math.max(R * 2 + 2, ctx.measureText(text).width + 8);
+				ctx.beginPath();
+				ctx.roundRect(x - w / 2, y - R - 1, w, R * 2 + 2, R + 1);
+				ctx.fillStyle = VCF_COLOR;
+				ctx.fill();
+				ctx.fillStyle = '#0b0d12';
+				ctx.textAlign = 'center';
+				ctx.textBaseline = 'middle';
+				ctx.fillText(text, x, y + 0.5);
+				refVariantHits.push({
+					x0: x - w / 2,
+					x1: x + w / 2,
+					y0: y - R - 1,
+					y1: y + R + 1,
+					key: group[0].v.key,
+					label: `${group.length} variants · zoom in to separate them`
+				});
+			}
+			i = j;
+		}
+
+		// The band's name, at its left edge.
+		const name = refVariants.length === 0 ? `${refVariantsLabel} · no variants here` : refVariantsLabel;
+		ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
+		ctx.textBaseline = 'middle';
+		ctx.textAlign = 'left';
+		ctx.fillStyle = theme.geneLabel;
+		ctx.fillText(name, 7, top + 8);
+		ctx.restore();
+	}
+
+	function findRefVariantAt(px: number, py: number): RefVariantHit | null {
+		// Discs (pushed after bars) win over a bar they sit on.
+		for (let i = refVariantHits.length - 1; i >= 0; i--) {
+			const h = refVariantHits[i];
+			if (px >= h.x0 && px <= h.x1 && py >= h.y0 && py <= h.y1) return h;
+		}
+		return null;
 	}
 
 	// Trace the current disco walk as a single polyline through the layout: for each
@@ -2279,6 +2456,7 @@
 		// emptying, or toggling), since that changes the vertical fit.
 		layout;
 		geneBand;
+		vcfBand;
 		untrack(() => {
 			setHovered(null);
 			fitToView();
@@ -2315,6 +2493,8 @@
 		sampleBaseline;
 		calls;
 		activeCallKey;
+		refVariants;
+		activeRefVariantKey;
 		untrack(() => draw());
 	});
 
@@ -2437,6 +2617,16 @@
 			// Priority among the bottom-band features and the graph: a gene-track exon,
 			// then a strand, then a skip-bubble arc, then an off-locus exit cue. All are
 			// emitted — with null for the misses — so selecting one clears the rest.
+			const variant = findRefVariantAt(px, py);
+			onSelectRefVariant?.(variant ? variant.key : null);
+			if (variant) {
+				onSelectCall?.(null);
+				onSelectFeature?.(null);
+				onSelectSegment?.(null);
+				onSelectSkip?.(null);
+				onSelectExit?.(null);
+				return;
+			}
 			const call = findCallAt(px, py);
 			onSelectCall?.(call ? call.key : null);
 			if (call) {
@@ -2490,6 +2680,17 @@
 					draw();
 				}
 				hoverLabel = callHit.label;
+				canvasEl!.style.cursor = 'pointer';
+				return;
+			}
+
+			const variantHit = findRefVariantAt(px, py);
+			if (variantHit) {
+				if (hoveredSegment !== null) {
+					setHovered(null);
+					draw();
+				}
+				hoverLabel = variantHit.label;
 				canvasEl!.style.cursor = 'pointer';
 				return;
 			}

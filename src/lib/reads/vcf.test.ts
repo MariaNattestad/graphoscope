@@ -1,0 +1,96 @@
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { isVcfName, parseVcfLine, pickVcfSample, vcfContig, vcfSamples } from './vcf';
+import { readVcfWindow } from './vcfReader';
+
+const fixture = (name: string) => fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url));
+const asFile = (name: string) => new File([readFileSync(fixture(name))], name);
+
+describe('parseVcfLine', () => {
+	it('reads a het SNV for the sample', () => {
+		const v = parseVcfLine('chr20\t1000\t.\tA\tG\t50\tPASS\t.\tGT:GQ\t0/1:40', 0)!;
+		expect(v.start).toBe(999);
+		expect(v.end).toBe(1000);
+		expect(v.zygosity).toBe('het');
+		expect(v.gq).toBe(40);
+		expect(v.alleles).toEqual([{ alt: 'G', kind: 'snv', start: 999, end: 1000, inserted: 0, label: 'A>G' }]);
+	});
+	it('places a deletion on the bases it removes, after the padding base', () => {
+		const v = parseVcfLine('chr20\t2000\t.\tACGT\tA\t60\tPASS\t.\tGT\t1|1', 0)!;
+		expect(v.zygosity).toBe('hom');
+		expect(v.phased).toBe(true);
+		expect(v.alleles[0]).toMatchObject({ kind: 'del', start: 2000, end: 2003, label: '−3 bp CGT' });
+	});
+	it('places an insertion between two bases', () => {
+		const v = parseVcfLine('chr20\t3000\t.\tC\tCTTT\t30\tLowQual\t.\tGT\t1/1', 0)!;
+		expect(v.alleles[0]).toMatchObject({ kind: 'ins', start: 3000, end: 3000, inserted: 3 });
+		expect(v.label).toContain('FILTER LowQual');
+	});
+	it('reads a symbolic deletion from END', () => {
+		const v = parseVcfLine('chr20\t5000\tsv1\tN\t<DEL>\t.\tPASS\tEND=7000;SVLEN=-2000\tGT\t0/1', 0)!;
+		expect(v.alleles[0]).toMatchObject({ kind: 'sv', start: 5000, end: 7000, label: '<DEL> 2,000 bp' });
+	});
+	it('keeps both ALTs of a 1/2 genotype', () => {
+		const v = parseVcfLine('chr20\t9000\t.\tG\tA,T\t70\tPASS\t.\tGT\t1/2', 0)!;
+		expect(v.alleles.map((a) => a.alt)).toEqual(['A', 'T']);
+		expect(v.label).toContain('two alt alleles');
+	});
+	it('leaves out what the sample does not carry', () => {
+		expect(parseVcfLine('chr20\t1000\t.\tA\tG\t50\tPASS\t.\tGT\t0/0', 0)).toBeNull();
+		expect(parseVcfLine('chr20\t1000\t.\tA\tG\t50\tPASS\t.\tGT\t./.', 0)).toBeNull();
+	});
+	it('draws every record of a sites-only VCF', () => {
+		const v = parseVcfLine('chr20\t1000\t.\tA\tG,T\t50\tPASS\t.', -1)!;
+		expect(v.zygosity).toBe('site');
+		expect(v.alleles).toHaveLength(2);
+	});
+});
+
+describe('samples and contigs', () => {
+	it('picks the named sample, else the first', () => {
+		const s = vcfSamples(['##x', '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tHG002\tHG003']);
+		expect(s).toEqual(['HG002', 'HG003']);
+		expect(pickVcfSample(s, 'HG003')).toBe(1);
+		expect(pickVcfSample(s, 'NA12878')).toBe(0);
+		expect(pickVcfSample([], 'HG002')).toBe(-1);
+	});
+	it('matches contigs with or without chr', () => {
+		expect(vcfContig(['20', '21'], 'chr20')).toBe('20');
+		expect(vcfContig(['chr20'], 'chr20')).toBe('chr20');
+		expect(vcfContig(['chr20'], '20')).toBe('chr20');
+		expect(vcfContig(['chr21'], 'chr20')).toBeNull();
+	});
+	it('knows a VCF by its name', () => {
+		expect(isVcfName('https://x/calls.vcf.gz?sig=1')).toBe(true);
+		expect(isVcfName('calls.vcf')).toBe(true);
+		expect(isVcfName('calls.calls.tsv')).toBe(false);
+	});
+});
+
+describe('readVcfWindow', () => {
+	it('reads a window through a tabix index', async () => {
+		const w = await readVcfWindow(
+			{ kind: 'file', file: asFile('tiny.vcf.gz'), index: asFile('tiny.vcf.gz.tbi') },
+			'chr20',
+			1500,
+			6000,
+			'HG002'
+		);
+		expect(w.indexed).toBe(true);
+		expect(w.sample).toBe('HG002');
+		// The deletion at 2000 and the SV over 5000–7000; HG002 does not carry 3000.
+		expect(w.variants.map((v) => v.pos)).toEqual([2000, 5000]);
+	});
+	it('reads a plain VCF whole, for another sample and contig spelling', async () => {
+		const w = await readVcfWindow({ kind: 'file', file: asFile('tiny.vcf') }, '20', 0, 100000, 'HG003');
+		expect(w.indexed).toBe(false);
+		expect(w.contig).toBe('chr20');
+		expect(w.variants.map((v) => v.pos)).toEqual([2000, 3000, 9000]);
+	});
+	it('reads a .vcf.gz with no index whole', async () => {
+		const w = await readVcfWindow({ kind: 'file', file: asFile('tiny.vcf.gz') }, 'chr20', 900, 1001);
+		expect(w.indexed).toBe(false);
+		expect(w.variants.map((v) => v.pos)).toEqual([1000]);
+	});
+});

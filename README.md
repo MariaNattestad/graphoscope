@@ -97,7 +97,7 @@ never uploaded):
 | --- | --- | --- |
 | Graph | [GBZ-base](https://github.com/jltsiren/gbz-base) `.gbz.db` of the graph the reads were aligned to, or of a graph that contains it | `gbz2db graph.gbz` |
 | Coverage | Graphoscope coverage track `.cov.db`: reads on every node and across every edge, split by mapping quality | `graphoscope-index coverage -o sample.cov.db sorted.gaf.gz ...` |
-| Calls | Graphoscope calls track `.calls.db` (or a whole pgcall `.calls.tsv`) | `graphoscope-index calls -o sample.calls.db *.calls.tsv` |
+| Calls | An ordinary VCF from any caller (`.vcf.gz` with its `.tbi` beside it, read a window at a time; drawn along the reference), or graph-coordinate calls: a Graphoscope calls track `.calls.db` or a whole pgcall `.calls.tsv` (drawn on the nodes and compared with the pangenome) | `bgzip calls.vcf && tabix -p vcf calls.vcf.gz`; `graphoscope-index calls -o sample.calls.db *.calls.tsv` |
 | Reads | GBZ-base **GAF-base** `.gaf.db`, one file or one per contig (`{contig}` in the URL), plus a small companion of wide-spanning reads | `gafsort reads.gaf.gz \| bgzip > sorted.gaf.gz`, `graphoscope-index split -o wide.gaf sorted.gaf.gz > main.gaf`, `gaf2db --ref-free graph.gbz` each, then `graphoscope-index compact *.gaf.db`. From GAM: `vg convert --gam-to-gaf`, or this repo's `crates/tracks` `gam2gaf --gbz graph.gbz reads.gam` where vg isn't installed |
 
 **The reads must be aligned to the graph you view.** Node ids mean nothing in another
@@ -463,8 +463,20 @@ Don't wait a fixed time before a screenshot. The locus browser and `/gfa` set
 `<html data-status>` through `loading` → `querying` → `layout` → `drawing` →
 `done` (or `error`), mirror it at the end of the tab title, and expose
 `window.graphoscope` (`status`, `error`, `warnings`, `query`, `complexity`,
-`layoutMs`, and a `ready` promise). `done` means the layout, gene track and marks
-are drawn and nothing is animating. Layouts are deterministic, so the same link at
+`layoutMs`, `fetch`, `sample`, and a `ready` promise). `done` means the layout, gene
+track and marks are drawn, a sample's coverage, calls (or VCF window) and reads are
+in, and nothing is animating. `sample` says what a sample loaded for the window
+(read, graph-call and VCF-variant counts, and `graphMismatch` when the reads were
+aligned to another graph), so an agent can check a picture's contents without
+reading it.
+
+A dataset of your own opens by its manifest's URL, from any host that allows
+CORS and range requests, including this machine while you work on it:
+
+```bash
+node scripts/db-server.mjs path/to/dataset-folder 8787
+# then open /?dataset=http://localhost:8787/dataset.json&locus=chr20:1559000-1562000
+``` Layouts are deterministic, so the same link at
 the same `size` gives the same pixels.
 
 ```js
@@ -537,7 +549,8 @@ these places:
 | Any of the above | `static/llms.txt` (the parameter reference and its examples) and the [Query by URL](#query-by-url-and-for-ai-agents) section above |
 | A new async step before the picture is final (a fetch, a second layout pass, an animation) | keep `done` after it: `onRenderState` in `GraphLayoutView.svelte`, `isSettled()` in `GraphCanvas.svelte`, and the `setAgentStatus` calls in `src/routes/+page.svelte` and `src/routes/gfa/+page.svelte` (`src/lib/agentStatus.ts` defines the states) |
 | `/api` params or response shape | `API_PARAMS` and `help()` in `src/routes/api/+page.svelte`, `src/lib/apiReport.ts`, and the JSON example above |
-| A new page | `initAgentStatus` in its `onMount`, a `pages` entry for its params in `urlState.ts`, and a line in `llms.txt`'s page list |
+| A new page | `initAgentStatus` in its `onMount`, a `pages` entry for its params in `urlState.ts`, a line in `llms.txt`'s page list, and a `<url>` in `static/sitemap.xml` |
+| A new kind of sample data (a file format, a track) | its loading status in `onRenderState`'s wait list, its counts in `setAgentSample` (`src/routes/+page.svelte`), and `llms.txt`'s sample section (the parameter, the manifest key, what is drawn) |
 
 `src/lib/urlState.test.ts` fails when `llms.txt` is missing a parameter, layout id,
 colour mode or `/gfa` example id, and the "links for agents" tests in

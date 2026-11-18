@@ -136,9 +136,12 @@
 				<td>Depth ribbons at any width, in a few requests. Reads are then fetched only when the pileup opens.</td>
 			</tr>
 			<tr>
-				<td><b>Calls</b> <code>.calls.db</code></td>
+				<td><b>Calls</b> <code>.vcf.gz</code> or <code>.calls.db</code></td>
 				<td>Optional</td>
-				<td>Variant dots on the graph and a list of them, each marked as already in the pangenome or new to it.</td>
+				<td>
+					A VCF from any caller: its variants in a band along the reference, above the genes. Or pgcall's graph
+					calls: dots on the graph's own alleles, each marked as already in the pangenome or new to it.
+				</td>
 			</tr>
 		</tbody>
 	</table>
@@ -257,9 +260,11 @@
 			<pre>vg giraffe -Z graph.gbz -m graph.min -d graph.dist -f r1.fq.gz -f r2.fq.gz -o gaf | gzip &gt; HG002.gaf.gz</pre>
 		</li>
 		<li>
-			<b>Call variants on the same alignments</b>, if you want calls. Graphoscope reads the graph-coordinate
-			table <code>pgcall</code> writes, because a VCF can only place a call on a linear reference, and a
-			call can carry a base the graph has no walk for.
+			<b>Bring variant calls</b>, if you want them. An ordinary VCF works as it is: bgzip it and index it
+			(<code>tabix -p vcf calls.vcf.gz</code>), put the <code>.tbi</code> beside it, and give the
+			<code>.vcf.gz</code> as the calls. Its variants are drawn along the reference. Graph-coordinate calls
+			(<code>pgcall</code>'s table) go further: they sit on the graph's own alleles and are compared with the
+			pangenome, since a VCF can only place a call on a linear reference.
 		</li>
 		<li>
 			<b>Build the tracks.</b> <code>--gbz</code> stores node sequences inside the reads database, which
@@ -288,7 +293,8 @@
 	<h2>Files you already have, not a manifest</h2>
 	<p>
 		The query menu also takes each file by itself, as a URL or a file picked from your computer (read in place,
-		never uploaded). A <code>.calls.tsv</code> straight from pgcall works without any indexing. The same files
+		never uploaded). For a local VCF, pick the <code>.vcf.gz</code> and its <code>.tbi</code> together. A
+		<code>.calls.tsv</code> straight from pgcall works without any indexing. The same files
 		can be linked with <code>reads=</code>, <code>coverage=</code>, <code>calls=</code>, <code>db=</code>
 		and <code>sample=</code>; <a href="{base}/llms.txt">llms.txt</a> lists every parameter.
 	</p>

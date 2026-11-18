@@ -14,8 +14,10 @@
 		showDepth = $bindable(true),
 		pileupOpen,
 		selectedCallKey,
+		selectedVariantKey = null,
 		onPileup,
-		onCall
+		onCall,
+		onVariant = () => {}
 	}: {
 		sample: SampleData;
 		track: ReadTrack | null;
@@ -27,6 +29,9 @@
 		selectedCallKey: string | null;
 		onPileup: () => void;
 		onCall: (key: string) => void;
+		/** A VCF variant, by its key. */
+		selectedVariantKey?: string | null;
+		onVariant?: (key: string) => void;
 	} = $props();
 
 	const novel = $derived(calls.filter((c) => c.novel === true).length);
@@ -66,7 +71,7 @@
 		</label>
 		{#if showDepth}
 			<div class="legend">
-				<svg viewBox="0 0 200 30" width="200" height="30" aria-hidden="true">
+				<svg viewBox="0 0 200 30" class="legend-art" aria-hidden="true">
 					<path d="M2 15 L46 15" stroke="#22d3ee" stroke-opacity="0.45" stroke-width="16" />
 					<path d="M2 15 L46 15" stroke="#6b7280" stroke-width="3" stroke-linecap="round" />
 					<path d="M52 15 L96 15" stroke="#22d3ee" stroke-opacity="0.45" stroke-width="8" />
@@ -153,6 +158,44 @@
 			{/if}
 		{/if}
 	{/if}
+
+	{#if sample.vcf}
+		{@const vcf = sample.vcf}
+		{#if vcf.status === 'loading'}
+			<div class="line"><span class="spin"></span> reading the VCF on this window…</div>
+		{:else if vcf.status === 'error'}
+			<div class="line warn">{vcf.note}</div>
+		{:else if vcf.variants}
+			<div class="calls-head">
+				<span
+					><b>{vcf.variants.length.toLocaleString()}</b> variant{vcf.variants.length === 1 ? '' : 's'} from the VCF
+					here</span
+				>
+			</div>
+			<p class="hint">
+				Drawn in the band along the reference, above the genes{vcf.sample ? `, for ${vcf.sample}` : ''}: in reference
+				coordinates only, not placed on the graph's alleles.{#if vcf.note}{' '}{vcf.note}{/if}
+			</p>
+			{#if vcf.variants.length > 0}
+				<ul class="calls">
+					{#each vcf.variants.slice(0, SHOWN) as v (v.key)}
+						<li>
+							<button class:active={v.key === selectedVariantKey} onclick={() => onVariant(v.key)}>
+								<i class="dot vcf" class:het={v.zygosity === 'het'}></i>
+								<span class="pos" title="VCF POS {v.pos.toLocaleString()} (1-based)"
+									>{Math.min(...v.alleles.map((a) => a.start)).toLocaleString()}</span
+								>
+								<span class="what">{v.alleles.map((a) => a.label).join(' / ')}</span>
+							</button>
+						</li>
+					{/each}
+				</ul>
+				{#if vcf.variants.length > SHOWN}
+					<p class="hint">{(vcf.variants.length - SHOWN).toLocaleString()} more: zoom the query in to list them.</p>
+				{/if}
+			{/if}
+		{/if}
+	{/if}
 </section>
 
 <style>
@@ -224,8 +267,17 @@
 		font-size: 0.62rem;
 		color: #cbd5e1;
 	}
+	/* Scales to the box: each of the four samples is a quarter of it, and so is
+	   each label under it. */
+	.legend-art {
+		display: block;
+		width: 100%;
+		max-width: 240px;
+		height: auto;
+	}
 	.legend-labels.wide {
-		grid-template-columns: 50px 50px 50px 1fr;
+		grid-template-columns: repeat(4, 1fr);
+		max-width: 240px;
 	}
 	.hint {
 		margin: 0;
@@ -301,6 +353,14 @@
 	}
 	.dot.het.novel {
 		color: #f472b6;
+	}
+	.dot.vcf {
+		background: #38bdf8;
+		border-color: #0284c7;
+	}
+	.dot.het.vcf {
+		background: linear-gradient(90deg, currentColor 50%, #fff 50%);
+		color: #38bdf8;
 	}
 	.calls {
 		list-style: none;

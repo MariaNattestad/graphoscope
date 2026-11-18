@@ -13,10 +13,19 @@
 	import { base } from '$app/paths';
 	import ParamWarnings from '$lib/ParamWarnings.svelte';
 	import { graphComplexity } from '$lib/apiReport';
-	import { initAgentStatus, setAgentStatus, setAgentWarnings, noteFetch, clearFetch } from '$lib/agentStatus';
+	import {
+		initAgentStatus,
+		setAgentStatus,
+		setAgentWarnings,
+		setAgentSample,
+		noteFetch,
+		clearFetch
+	} from '$lib/agentStatus';
 	import { pageTitle } from '$lib/pageTitle';
 	import { parseGaf, type ParsedGaf } from '$lib/reads/gaf';
 	import { parseCalls, type GraphCall } from '$lib/reads/calls';
+	import { isVcfName } from '$lib/reads/vcf';
+	import { readVcfWindow, type VcfInput } from '$lib/reads/vcfReader';
 	import { READS_MAX_BP, READS_QUALITY_MAX_BP, PILEUP_READS_CONTEXT_BP, type SampleData } from '$lib/reads/sample';
 	import { parseTracks } from '$lib/reads/tracks';
 	import { parseDataset, pickSample, readsUrlFor } from '$lib/reads/dataset';
@@ -62,7 +71,8 @@
 	// any graph that contains it), a GAF-base of reads, and a table of variant
 	// calls in graph coordinates. Each is a URL (kept in the link) or a local file
 	// (read in place, never uploaded).
-	type Pick = { url: string; file: File | null };
+	/** `index`: a local VCF's .tbi or .csi, picked with it. */
+	type Pick = { url: string; file: File | null; index?: File | null };
 	let dbPick = $state<Pick>({ url: '', file: null });
 	let readsPick = $state<Pick>({ url: '', file: null });
 	let callsPick = $state<Pick>({ url: '', file: null });
@@ -107,6 +117,14 @@
 	const moreShown = $derived(moreToggled ?? (!datasetUrl.trim() && !!sourceOf(dbPick)));
 	/** A node-keyed track database (`graphoscope-index`), as opposed to a whole table. */
 	const isTrackDb = (p: Pick) => /\.db$/i.test(p.file?.name ?? p.url.trim().split(/[?#]/)[0]);
+	/** An ordinary VCF (reference coordinates), as opposed to pgcall's graph calls. */
+	const isVcf = (p: Pick) => isVcfName(p.file?.name ?? p.url.trim());
+	const vcfInputOf = (p: Pick): VcfInput | null =>
+		p.file
+			? { kind: 'file', file: p.file, index: p.index ?? null }
+			: p.url.trim()
+				? { kind: 'url', url: new URL(p.url.trim(), window.location.href).href }
+				: null;
 
 	async function ensureDataset() {
 		const url = datasetUrl.trim();
@@ -159,8 +177,9 @@
 	let callsData = $state.raw<GraphCall[] | null>(null);
 	let callsNote = $state('');
 	let callsKey = '';
+	let vcfData = $state.raw<SampleData['vcf']>(null);
 	const baseName = (s: string) =>
-		(s.split(/[\\/]/).pop() ?? s).replace(/\.(gaf\.db|cov\.db|calls\.db|db|calls\.tsv|tsv)$/i, '');
+		(s.split(/[\\/]/).pop() ?? s).replace(/\.(gaf\.db|cov\.db|calls\.db|db|calls\.tsv|tsv|vcf\.b?gz|vcf)$/i, '');
 	// Reads and coverage name nodes by id, which mean nothing in another graph:
 	// say so when what loaded cannot have been aligned to the graph shown.
 	const graphMismatch = $derived.by(() =>
@@ -181,7 +200,7 @@
 			readsPick.url ||
 			callsPick.url;
 		return {
-			label: sampleName.trim() || baseName(from).split('.')[0] || 'sample',
+			label: sampleName.trim() || vcfData?.sample || baseName(from).split('.')[0] || 'sample',
 			reads: readsData,
 			readsStatus,
 			readsNote,
@@ -190,20 +209,10 @@
 			coverageNote,
 			calls: callsData,
 			callsNote,
+			vcf: vcfData,
 			graphMismatch
 		};
 	});
-
-	// A bundled example small enough to ship: GBZ-base's own test graph (two HPRC
-	// loci) and HG003 short reads aligned to it, as a dataset manifest.
-	function loadSampleExample() {
-		datasetUrl = `${base}/examples/micb-kir3dl1.json`;
-		datasetKey = '';
-		sampleName = 'HG003';
-		graphId = 'grch38';
-		locusText = 'chr6:31500000-31506000';
-		run('example');
-	}
 
 	// HG002 40x Illumina over the HPRC v2.1 graph (a benchmark build, whose graph
 	// database is hosted beside the reads): the whole-genome example of reads and calls.
@@ -340,8 +349,45 @@
 		);
 	}
 
+	// A VCF: the window's variants, by range requests when it is indexed.
+	let vcfRequest = 0;
+	async function loadVcf(locus: ReturnType<typeof parseLocus>) {
+		const id = ++vcfRequest;
+		const input = isVcf(callsPick) ? vcfInputOf(callsPick) : null;
+		if (!input) {
+			vcfData = null;
+			return;
+		}
+		vcfData = { variants: null, status: 'loading', sample: vcfData?.sample ?? null };
+		try {
+			// The graph reaches past the locus by its context.
+			const w = await readVcfWindow(
+				input,
+				locus.contig,
+				Math.max(0, locus.start - contextBp),
+				locus.end + contextBp,
+				sampleName.trim() || undefined
+			);
+			if (id !== vcfRequest) return;
+			const note = !w.contig
+				? `The VCF has no ${locus.contig}, with or without "chr".`
+				: !w.indexed
+					? 'Read whole: no .tbi or .csi index was found beside it.'
+					: '';
+			vcfData = { variants: w.variants, status: 'ready', sample: w.sample, note };
+		} catch (e) {
+			if (id !== vcfRequest) return;
+			vcfData = {
+				variants: null,
+				status: 'error',
+				sample: null,
+				note: `Couldn't read the VCF: ${e instanceof Error ? e.message : String(e)}`
+			};
+		}
+	}
+
 	async function loadCalls() {
-		if (isTrackDb(callsPick)) return; // read per window, by loadTracks
+		if (isTrackDb(callsPick) || isVcf(callsPick)) return; // read per window, by loadTracks or loadVcf
 		const source = sourceOf(callsPick);
 		const key = !source ? '' : source.kind === 'url' ? source.url : `${source.file.name}:${source.file.size}`;
 		if (key === callsKey) return;
@@ -505,6 +551,29 @@
 	const warnings = $derived([...urlWarnings, ...viewWarnings]);
 	// An agent reads the graph-mismatch warning too (the page shows it in the Sample box).
 	$effect(() => setAgentWarnings(graphMismatch ? [...warnings, graphMismatch] : warnings));
+	$effect(() =>
+		setAgentSample(
+			sample
+				? {
+						name: sample.label,
+						reads: sample.reads ? sample.reads.reads.length : null,
+						readsStatus: sample.readsStatus,
+						coverage: sample.coverageStatus,
+						graphCalls: sample.calls ? sample.calls.length : null,
+						vcf: sample.vcf
+							? {
+									variants: sample.vcf.variants?.length ?? null,
+									sample: sample.vcf.sample,
+									status: sample.vcf.status,
+									note: sample.vcf.note ?? ''
+								}
+							: null,
+						graphMismatch: sample.graphMismatch ?? null,
+						notes: [sample.readsNote, sample.coverageNote, sample.callsNote].filter((n): n is string => !!n)
+					}
+				: null
+		)
+	);
 	// simplify=off: show the unsimplified graph once the first query lands.
 	let simplifyOffPending = $state(false);
 	// Nothing is written back to the URL until it has been read.
@@ -747,6 +816,7 @@
 			void loadTracks(locus);
 			void loadReads(locus);
 			void loadCalls();
+			void loadVcf(locus);
 			setAgentStatus('layout', { complexity: { ...graphComplexity(gfa, graph.referenceSample) } });
 			trackEvent('query', {
 				graph: graph.id,
@@ -1149,9 +1219,6 @@
 							<button class="chip" onclick={loadHg002Example} disabled={running}
 								>HG002 40× Illumina, whole genome (hosted)</button
 							>
-							<button class="chip" onclick={loadSampleExample} disabled={running}
-								>HG003 at MICB (bundled, 600 kB)</button
-							>
 						</div>
 						{#if sampleShown}
 							<div class="qp-sample-row">
@@ -1167,7 +1234,7 @@
 							</div>
 							{#if datasetNote}<span class="qp-ctx-help">{datasetNote}</span>{/if}
 							<span class="qp-or">or one file at a time, whichever you have:</span>
-							{#each [{ pick: readsPick, set: (p: Pick) => setPick('reads', p), label: 'Reads', hint: 'GAF-base .gaf.db: the pileup', accept: '.db' }, { pick: covPick, set: (p: Pick) => setPick('cov', p), label: 'Coverage', hint: '.cov.db: depth at any zoom', accept: '.db' }, { pick: callsPick, set: (p: Pick) => setPick('calls', p), label: 'Calls', hint: '.calls.db or pgcall .calls.tsv: variant dots', accept: '.db,.tsv,.txt' }] as row (row.label)}
+							{#each [{ pick: readsPick, set: (p: Pick) => setPick('reads', p), label: 'Reads', hint: 'GAF-base .gaf.db: the pileup', accept: '.db' }, { pick: covPick, set: (p: Pick) => setPick('cov', p), label: 'Coverage', hint: '.cov.db: depth at any zoom', accept: '.db' }, { pick: callsPick, set: (p: Pick) => setPick('calls', p), label: 'Calls', hint: 'VCF (.vcf.gz with .tbi beside it), or pgcall .calls.db / .calls.tsv', accept: '.vcf,.gz,.bgz,.tbi,.csi,.db,.tsv,.txt', multiple: true }] as row (row.label)}
 								{@render fileRow(row)}
 							{/each}
 							{#if moreShown}
@@ -1199,11 +1266,13 @@
 	</AppBar>
 	{/if}
 
-{#snippet fileRow(row: { pick: Pick; set: (p: Pick) => void; label: string; hint: string; accept: string })}
+{#snippet fileRow(row: { pick: Pick; set: (p: Pick) => void; label: string; hint: string; accept: string; multiple?: boolean })}
 	<div class="qp-sample-row">
 		<span class="qp-sample-label">{row.label}</span>
 		{#if row.pick.file}
-			<span class="qp-sample-file" title={row.pick.file.name}>{row.pick.file.name}</span>
+			<span class="qp-sample-file" title={row.pick.file.name}
+				>{row.pick.file.name}{row.pick.index ? ` + ${row.pick.index.name.split('.').pop()}` : ''}</span
+			>
 			<button class="chip" onclick={() => row.set({ url: '', file: null })}>clear</button>
 		{:else}
 			<input
@@ -1220,9 +1289,13 @@
 				<input
 					type="file"
 					accept={row.accept}
+					multiple={row.multiple}
 					onchange={(e) => {
-						const f = e.currentTarget.files?.[0];
-						if (f) row.set({ url: '', file: f });
+						// A VCF can come with its index, picked together.
+						const files = [...(e.currentTarget.files ?? [])];
+						const isIndex = (x: File) => /\.(tbi|csi)$/i.test(x.name);
+						const f = files.find((x) => !isIndex(x));
+						if (f) row.set({ url: '', file: f, index: files.find(isIndex) ?? null });
 					}}
 				/>
 			</label>

@@ -36,8 +36,11 @@
   "dependencies": {
     "@bjorn3/browser_wasi_shim": "^0.4.2",
     "@gmod/bbi": "^9.3.3",
+    "@gmod/bgzf-filehandle": "^6.8.5",
+    "@gmod/tabix": "^3.13.1",
     "d3-force": "^3.0.0",
     "d3-selection": "^3.0.0",
-    "d3-zoom": "^3.0.0"
+    "d3-zoom": "^3.0.0",
+    "generic-filehandle2": "^2.5.1"
   }
 }

@@ -1,5 +1,7 @@
 // Dev-only static server with HTTP range support and permissive CORS, for
-// serving the (multi-GB) .gbz.db locally the way R2/S3 will in production.
+// serving the (multi-GB) .gbz.db locally the way R2/S3 will in production, or a
+// folder with a dataset.json and its files, to open with
+// `?dataset=http://localhost:8787/dataset.json`.
 // Usage: node scripts/db-server.mjs /path/to/dir [port]
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
@@ -16,6 +18,9 @@ createServer(async (req, res) => {
 	res.setHeader('Accept-Ranges', 'bytes');
 	if (req.method === 'OPTIONS') {
 		res.setHeader('Access-Control-Allow-Headers', 'Range');
+		// The hosted site (a public origin) reading from this machine: Chrome asks
+		// the local server first whether it may.
+		res.setHeader('Access-Control-Allow-Private-Network', 'true');
 		res.writeHead(204).end();
 		return;
 	}

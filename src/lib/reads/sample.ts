@@ -5,6 +5,7 @@
 import type { ParsedGaf } from './gaf';
 import type { GraphCall } from './calls';
 import type { Coverage } from './tracks';
+import type { VcfVariant } from './vcf';
 
 export interface SampleData {
 	/** What to call the sample in the UI. */
@@ -25,6 +26,15 @@ export interface SampleData {
 	 * calls track. The view keeps those on the graph it shows. */
 	calls: GraphCall[] | null;
 	callsNote?: string;
+	/** Calls from an ordinary VCF instead: in reference coordinates, the window's
+	 * only, drawn along the reference. Null when the calls are not a VCF. */
+	vcf?: {
+		variants: VcfVariant[] | null;
+		status: 'loading' | 'ready' | 'error';
+		/** The VCF sample read, when it has samples. */
+		sample: string | null;
+		note?: string;
+	} | null;
 	/** Set when the reads or coverage cannot have been aligned to the graph shown:
 	 * what disagrees, in words (see graphCheck.ts). */
 	graphMismatch?: string | null;

@@ -1,0 +1,12 @@
+##fileformat=VCFv4.2
+##contig=<ID=chr20,length=64444167>
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Genotype quality">
+##INFO=<ID=END,Number=1,Type=Integer,Description="End">
+##INFO=<ID=SVLEN,Number=.,Type=Integer,Description="SV length">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	HG002	HG003
+chr20	1000	.	A	G	50	PASS	.	GT:GQ	0/1:40	0/0:50
+chr20	2000	.	ACGT	A	60	PASS	.	GT:GQ	1|1:60	0/1:30
+chr20	3000	.	C	CTTT	30	LowQual	.	GT:GQ	0/0:20	1/1:20
+chr20	5000	sv1	N	<DEL>	.	PASS	END=7000;SVLEN=-2000	GT	0/1	./.
+chr20	9000	.	G	A,T	70	PASS	.	GT:GQ	1/2:70	1/1:70

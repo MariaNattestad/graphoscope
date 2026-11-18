@@ -28,6 +28,7 @@
 	import SampleBox from '../reads/SampleBox.svelte';
 	import { base } from '$app/paths';
 	import CallCard from '../reads/CallCard.svelte';
+	import VcfVariantCard from '../reads/VcfVariantCard.svelte';
 	import { buildReadTrack, LOW_MAPQ, type PlacedRead } from '../reads/model';
 	import { placeCalls } from '../reads/calls';
 	import type { SampleData } from '../reads/sample';
@@ -509,6 +510,34 @@
 			label: c.label
 		}))
 	);
+	// Calls from an ordinary VCF: in reference coordinates, drawn in a band along the
+	// reference rather than on the graph's nodes.
+	const refVariants = $derived(sample?.vcf ? (sample.vcf.variants ?? []) : null);
+	let selectedVariantKey = $state<string | null>(null);
+	const selectedVariant = $derived(
+		selectedVariantKey ? (refVariants?.find((v) => v.key === selectedVariantKey) ?? null) : null
+	);
+	/** The reference stretch a selected VCF variant changes. */
+	const selectedVariantSpan = $derived(
+		selectedVariant
+			? {
+					start: Math.min(...selectedVariant.alleles.map((a) => a.start)),
+					end: Math.max(...selectedVariant.alleles.map((a) => a.end))
+				}
+			: null
+	);
+	function focusVariant(key: string, zoom: boolean) {
+		selectedVariantKey = key;
+		selectedCallKey = null;
+		selected = null;
+		inspectorDismissed = false;
+		const span = refVariants?.find((v) => v.key === key);
+		if (zoom && span && locusWindow) {
+			const s = Math.min(...span.alleles.map((a) => a.start));
+			const e = Math.max(...span.alleles.map((a) => a.end));
+			canvasApi?.zoomToRange({ contig: locusWindow.contig, start: s - 400, end: e + 400 });
+		}
+	}
 	let selectedCallKey = $state<string | null>(null);
 	const selectedCall = $derived(
 		selectedCallKey ? (siteCalls.find((c) => c.call.key === selectedCallKey) ?? null) : null
@@ -544,7 +573,7 @@
 		// The depth decides how wide a stretch can be loaded: wait for it, or a
 		// 25,000× stretch is asked for in full before anything says to narrow it.
 		if (sample?.coverageStatus === 'loading') return;
-		const call = selectedCall;
+		const call = selectedCall ?? (selectedVariantSpan ? { refStart: selectedVariantSpan.start, refEnd: selectedVariantSpan.end } : null);
 		const asked =
 			askedRange && !msaSelected && askedRange.end - askedRange.start <= limits.maxMsaColumns ? askedRange : null;
 		const node = pileupNodeWindow && pileupNodeWindow.seg === msaSelected ? pileupNodeWindow : null;
@@ -595,6 +624,7 @@
 	/** Select a call, bring it into view and show its reads. */
 	function focusCall(key: string, zoom: boolean) {
 		selectedCallKey = key;
+		selectedVariantKey = null;
 		selected = null;
 		inspectorDismissed = false;
 		const c = siteCalls.find((x) => x.call.key === key);
@@ -1808,6 +1838,7 @@
 			(pileupOpen && (!pileupSettled || pileupPending)) ||
 			sample?.readsStatus === 'loading' ||
 			sample?.coverageStatus === 'loading' ||
+			sample?.vcf?.status === 'loading' ||
 			!canvasApi;
 		const api = canvasApi;
 		untrack(() => onRenderState(stage, { layoutMs: ms }));
@@ -2039,6 +2070,8 @@
 					{selectedCallKey}
 					onPileup={() => (pileupOpen ? (pileupOpen = false) : openPileup())}
 					onCall={(key) => focusCall(key, true)}
+					{selectedVariantKey}
+					onVariant={(key) => focusVariant(key, true)}
 				/>
 			{:else}
 				<section class="group sample-empty">
@@ -2606,6 +2639,13 @@
 							if (key) focusCall(key, false);
 							else selectedCallKey = null;
 						}}
+						{refVariants}
+						refVariantsLabel={sample?.vcf?.sample ? `VCF · ${sample.vcf.sample}` : 'VCF'}
+						activeRefVariantKey={selectedVariantKey}
+						onSelectRefVariant={(key) => {
+							if (key) focusVariant(key, false);
+							else selectedVariantKey = null;
+						}}
 						onSelectSegment={(id) => {
 							selected = id;
 							if (id) {
@@ -2829,7 +2869,25 @@
 				     desktop it still floats over the graph's top-left corner — absolute,
 				     anchored to .stage-col. The × only hides the box (keeping the frozen
 				     highlight lit); clicking the empty graph clears the selection. -->
-				{#if selectedCall && !inspectorDismissed}
+				{#if selectedVariant && !selectedCall && !inspectorDismissed}
+					<div class="inspector">
+						<div class="insp-head">
+							<span class="insp-title">Variant (VCF)</span>
+							<button class="insp-close" onclick={() => (inspectorDismissed = true)} aria-label="Close">×</button>
+						</div>
+						<VcfVariantCard
+							variant={selectedVariant}
+							contig={locusWindow?.contig ?? null}
+							sampleLabel={sample?.label ?? 'sample'}
+							hasReads={!!sample && sample.readsStatus !== 'none'}
+							onShowReads={() => {
+								focusVariant(selectedVariant.key, true);
+								openPileup();
+							}}
+						/>
+					</div>
+				{/if}
+				{#if (selectedCall || selectedVariant) && !inspectorDismissed}
 					<!-- the call card above -->
 				{:else if selected && !inspectorDismissed && hoverMode !== 'none'}
 					<div class="inspector">
