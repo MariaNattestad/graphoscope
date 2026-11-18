@@ -23,6 +23,7 @@
 		selectedSegIds = null,
 		region = null,
 		regionNote = '',
+		readsLoading = false,
 		sampleLabel = 'sample',
 		lightMode = false,
 		loadingFullGraph = false,
@@ -48,6 +49,8 @@
 		region?: { start: number; end: number } | null;
 		/** Why `region` is less than the stretch asked for, shown beside it. */
 		regionNote?: string;
+		/** Reads for the stretch shown are on their way. */
+		readsLoading?: boolean;
 		sampleLabel?: string;
 		lightMode?: boolean;
 		loadingFullGraph?: boolean;
@@ -174,7 +177,7 @@
 	const callBands = $derived.by(() => {
 		if (!grid || !ok) return [];
 		const byId = new Map(grid.blocks.map((b) => [b.segId, b]));
-		const out: { key: string; c0: number; c1: number; site: SiteCall; runs: [number, number][] }[] = [];
+		const out: { key: string; c0: number; c1: number; site: SiteCall; runs: [number, number][]; hot: [number, number][] }[] = [];
 		for (const site of calls) {
 			const a = byId.get(site.call.startNode);
 			const b = byId.get(site.call.endNode);
@@ -194,7 +197,21 @@
 				const hi = Math.min(c1, blk.colStart + blk.bpLen);
 				if (hi > lo) runs.push([lo, hi]);
 			}
-			out.push({ key: site.call.key, c0, c1, site, runs: runs.length ? runs : [[c0, c1]] });
+			// Within the site, the reference bases an allele changes. The site itself
+			// is padded with the bases either side that every allele shares.
+			const refCols: number[] = [];
+			for (const [lo, hi] of runs) for (let c = lo; c < hi; c++) refCols.push(c);
+			const hot: [number, number][] = [];
+			for (const a of site.alleles) {
+				const ch = a.change;
+				if (ch.kind === 'ref' || !site.refSeq || refCols.length !== site.refSeq.length) continue;
+				if (ch.ref.length === 0) {
+					// Inserted bases: the boundary they go in at.
+					const at = refCols[Math.min(ch.offset, refCols.length - 1)];
+					hot.push(ch.offset < refCols.length ? [at, at] : [at + 1, at + 1]);
+				} else hot.push([refCols[ch.offset], refCols[ch.offset + ch.ref.length - 1] + 1]);
+			}
+			out.push({ key: site.call.key, c0, c1, site, runs: runs.length ? runs : [[c0, c1]], hot });
 		}
 		return out;
 	});
@@ -372,13 +389,23 @@
 			const novel = band.site.novel;
 			const color = novel === true ? '244,114,182' : novel === false ? '163,230,53' : '163,163,163';
 			const active = band.key === activeCallKey;
+			// The whole site faintly; the bases the call changes, clearly.
+			const whole = band.hot.length === 0;
 			for (const [a, b] of band.runs) {
 				const x0 = X(a);
 				const w = Math.max(2, X(b) - x0);
-				ctx.fillStyle = `rgba(${color},${active ? 0.22 : 0.1})`;
+				ctx.fillStyle = `rgba(${color},${whole ? (active ? 0.22 : 0.1) : active ? 0.1 : 0.04})`;
+				ctx.fillRect(x0, RULER_H, w, height - RULER_H);
+				ctx.fillStyle = `rgba(${color},${whole ? 1 : 0.35})`;
+				ctx.fillRect(x0, RULER_H - 4, w, whole ? 4 : 2);
+			}
+			for (const [a, b] of band.hot) {
+				const x0 = b > a ? X(a) : X(a) - 1.5;
+				const w = b > a ? Math.max(2, X(b) - x0) : 3;
+				ctx.fillStyle = `rgba(${color},${active ? 0.3 : 0.16})`;
 				ctx.fillRect(x0, RULER_H, w, height - RULER_H);
 				ctx.fillStyle = `rgb(${color})`;
-				ctx.fillRect(x0, RULER_H - 4, w, 4);
+				ctx.fillRect(x0, RULER_H - 5, w, 5);
 			}
 		}
 
@@ -394,7 +421,7 @@
 			ctx.fillStyle = b.isBackbone ? theme.rulerText : lightMode ? '#0e7490' : '#67e8f9';
 			ctx.textAlign = 'left';
 			if (x0 + 3 > lastRight) {
-				const coord = b.isBackbone && b.refStart != null && x1 - x0 > 110 ? `  ${b.refStart.toLocaleString()}` : '';
+				const coord = b.isBackbone && b.refStart != null && x1 - x0 > 110 ? `  ${(b.refStart + 1).toLocaleString()}` : '';
 				const text = `${b.simpleName}${coord}`;
 				ctx.fillText(text, x0 + 3, 11);
 				lastRight = x0 + 3 + ctx.measureText(text).width + 6;
@@ -522,13 +549,14 @@
 			const isSel = selectedRead?.read === r.read;
 			const lowMq = r.read.aln.mapq < 10;
 			// Connector across what the read skips: other alleles' columns, or a deletion edge.
+			// In the read's own colour, so it reads as one read going round the node.
 			if (r.spans.length > 1) {
-				ctx.strokeStyle = strand.line;
-				ctx.lineWidth = 1;
-				ctx.beginPath();
-				ctx.moveTo(X(r.spans[0].c1), y + H / 2 + 0.5);
-				ctx.lineTo(X(r.spans[r.spans.length - 1].c0), y + H / 2 + 0.5);
-				ctx.stroke();
+				ctx.fillStyle = r.reverse ? strand.rev : strand.fwd;
+				ctx.globalAlpha = lowMq ? 0.35 : 1;
+				const t = Math.max(1.5, Math.round(H * 0.4));
+				const xa = X(r.spans[0].c1);
+				ctx.fillRect(xa, y + (H - t) / 2, X(r.spans[r.spans.length - 1].c0) - xa, t);
+				ctx.globalAlpha = 1;
 			}
 			ctx.fillStyle = r.reverse ? strand.rev : strand.fwd;
 			ctx.globalAlpha = lowMq ? 0.35 : 1;
@@ -735,7 +763,7 @@
 							grid.window.end
 						).toLocaleString()}{#if regionNote}
 							<span class="note">({regionNote})</span>{/if} ·{/if}
-					{pile.reads.length.toLocaleString()} reads{#if offRefReads}, <b>{offRefReads.toLocaleString()}</b> on alleles off the
+					{#if readsLoading && pile.reads.length === 0}reads loading…{:else}{pile.reads.length.toLocaleString()} reads{/if}{#if offRefReads}, <b>{offRefReads.toLocaleString()}</b> on alleles off the
 						reference{/if}{#if pile.hidden}
 						· {pile.hidden.toLocaleString()} more not shown{/if}
 					{#if hapTotal}· above them, {hapTotal.toLocaleString()} pangenome haplotypes{/if}
@@ -793,6 +821,9 @@
 			onpointerup={onUp}
 			onpointerleave={() => (hover = null)}
 		></canvas>
+		{#if readsLoading && ok}
+			<div class="loading" style="top:{READS_TOP + 10}px" role="status">Reads loading…</div>
+		{/if}
 		{#if hover}
 			<div
 				class="tip"
@@ -909,6 +940,29 @@
 	}
 	button:hover {
 		background: rgba(148, 163, 184, 0.3);
+	}
+	.loading {
+		position: absolute;
+		left: 50%;
+		transform: translateX(-50%);
+		font-size: 0.8rem;
+		font-weight: 600;
+		padding: 0.3rem 0.8rem;
+		border-radius: 999px;
+		background: rgba(15, 23, 42, 0.85);
+		color: #e2e8f0;
+		border: 1px solid rgba(148, 163, 184, 0.4);
+		pointer-events: none;
+		animation: pulse 1.2s ease-in-out infinite;
+	}
+	.light .loading {
+		background: rgba(255, 255, 255, 0.9);
+		color: #0f172a;
+	}
+	@keyframes pulse {
+		50% {
+			opacity: 0.55;
+		}
 	}
 	.canvas-wrap {
 		position: relative;

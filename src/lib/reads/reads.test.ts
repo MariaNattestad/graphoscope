@@ -8,7 +8,7 @@ import { parseGfa } from '../gfa';
 import { buildMsaGrid } from '../graph/msa';
 import { parseCs, parseGaf, parseGafLine, type ReadAln } from './gaf';
 import { buildReadTrack, placeRead } from './model';
-import { describeAllele, parseCalls, placeCalls } from './calls';
+import { callPosition, describeAllele, parseCalls, placeCalls } from './calls';
 import { buildPileup, findDifferences } from './pileup';
 
 const gaf = (walk: string, start: number, end: number, cs: string, extra = '') =>
@@ -231,6 +231,16 @@ describe('variant calls in graph coordinates', () => {
 		expect(novel.novel).toBe(true);
 		expect(novel.hom).toBe(true);
 		expect(novel.alleles[0].change.label).toContain('+1 bp');
+	});
+
+	it('gives a call the position a VCF would', () => {
+		const [known] = placeCalls(calls, full, full, 'REF');
+		// The site starts on reference base 110 (1-based); the insertion goes in after it.
+		expect(callPosition(known)).toBe(110);
+		// A site padded with a base either side of an SNV: the SNV is the second base.
+		const snv = placeCalls(parseCalls('1\t+\t7\t1\t+\t9\tAGA\tAGA'), full, full, 'REF')[0];
+		expect(snv.refStart).toBe(107);
+		if (snv.alleles[0].change.kind === 'snv') expect(callPosition(snv)).toBe(108 + snv.alleles[0].change.offset);
 	});
 
 	it('leaves the comparison open without the haplotype walks', () => {

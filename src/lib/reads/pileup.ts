@@ -141,12 +141,22 @@ export function buildPileup(
 		});
 	}
 
-	// Pack into rows, leftmost first, each read on the first row with room.
-	reads.sort((a, b) => a.minCol - b.minCol || a.maxCol - b.maxCol);
+	// Pack into rows, each read on the first row with room. The reads on an allele
+	// off the reference go first, leftmost first, and then the rest: over an
+	// insertion the reads that carry it are together at the top, and the reads that
+	// skip it bridge its columns below them.
+	reads.sort((a, b) => Number(b.offRef) - Number(a.offRef) || a.minCol - b.minCol || a.maxCol - b.maxCol);
 	const rowEnd: number[] = [];
+	const taken: [number, number][][] = [];
 	let hidden = 0;
-	for (const r of reads) {
-		let row = rowEnd.findIndex((end) => end + 2 <= r.minCol);
+	const firstOnRef = reads.findIndex((r) => !r.offRef);
+	for (let i = 0; i < reads.length; i++) {
+		const r = reads[i];
+		// The second pass fits between reads already placed, not only after them.
+		let row =
+			firstOnRef >= 0 && i >= firstOnRef
+				? taken.findIndex((runs) => runs.every(([a, b]) => r.maxCol + 2 <= a || b + 2 <= r.minCol))
+				: rowEnd.findIndex((end) => end + 2 <= r.minCol);
 		if (row < 0) {
 			if (rowEnd.length >= maxRows) {
 				hidden++;
@@ -154,8 +164,10 @@ export function buildPileup(
 			}
 			row = rowEnd.length;
 			rowEnd.push(0);
+			taken.push([]);
 		}
-		rowEnd[row] = r.maxCol;
+		rowEnd[row] = Math.max(rowEnd[row], r.maxCol);
+		taken[row].push([r.minCol, r.maxCol]);
 		r.row = row;
 	}
 	let maxDepth = 0;

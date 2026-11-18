@@ -2739,6 +2739,7 @@
 							selectedSegIds={msaSelected && selected ? (gfa.segments.get(selected)?.members ?? null) : null}
 							region={pileupRegion}
 							regionNote={pileupNote}
+							readsLoading={sample.readsStatus === 'loading' || (readsOnDemand && pileupPending)}
 							sampleLabel={sample.label}
 							{lightMode}
 							loadingFullGraph={discoLoading && !msaGfa}

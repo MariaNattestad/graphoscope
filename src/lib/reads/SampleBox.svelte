@@ -3,7 +3,7 @@
 	// the depth ribbons, the door to the pileup, and the list of calls.
 	import type { SampleData } from './sample';
 	import { LOW_MAPQ, type ReadTrack } from './model';
-	import type { SiteCall } from './calls';
+	import { callPosition, type SiteCall } from './calls';
 
 	let {
 		sample,
@@ -126,7 +126,7 @@
 								class:novel={c.novel === true}
 								class:het={!c.hom}
 							></i>
-							<span class="pos">{c.refStart != null ? (c.refStart + 1).toLocaleString() : c.call.startNode}</span>
+							<span class="pos">{callPosition(c)?.toLocaleString() ?? c.call.startNode}</span>
 							<span class="what"
 								>{[...new Set(c.alleles.filter((a) => a.change.kind !== 'ref').map((a) => a.change.label))].join(
 									' / '

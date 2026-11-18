@@ -302,3 +302,18 @@ export function placeCalls(
 	}
 	return out;
 }
+
+/**
+ * Where a VCF would put the call: the 1-based reference position of the first
+ * base an allele changes, or for a pure insertion or deletion the base before
+ * it. The site itself starts earlier: it is padded with bases every allele
+ * shares. Null when the site is not on the reference.
+ */
+export function callPosition(site: SiteCall): number | null {
+	if (site.refStart == null) return null;
+	const changes = site.alleles.map((a) => a.change).filter((c) => c.kind !== 'ref');
+	if (changes.length === 0) return site.refStart + 1;
+	const c = changes.reduce((a, b) => (b.offset < a.offset ? b : a));
+	const indel = c.kind === 'ins' || c.kind === 'del';
+	return site.refStart + c.offset + (indel && c.offset > 0 ? 0 : 1);
+}

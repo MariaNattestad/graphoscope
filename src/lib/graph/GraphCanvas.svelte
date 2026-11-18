@@ -1130,8 +1130,32 @@
 		return { x: a.x + dx * t, y: a.y + dy * t, tx: dx / m, ty: dy / m };
 	}
 
-	function drawDepthRibbon(ctx: CanvasRenderingContext2D, pts: { x: number; y: number }[], bins: Float32Array) {
+	/** The curve `traceSmooth` draws through a strand's vertices, as a polyline
+	 * with the same number of points per vertex, so a fraction along it by index
+	 * is still a fraction along the sequence. */
+	function smoothPts(pts: { x: number; y: number }[], per = 8): { x: number; y: number }[] {
+		const n = pts.length;
+		if (n < 3) return pts;
+		const mid = (a: { x: number; y: number }, b: { x: number; y: number }) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+		const out = [pts[0]];
+		for (let i = 1; i <= n - 2; i++) {
+			const a = i === 1 ? pts[0] : mid(pts[i - 1], pts[i]);
+			const c = pts[i];
+			const b = i === n - 2 ? pts[n - 1] : mid(pts[i], pts[i + 1]);
+			for (let k = 1; k <= per; k++) {
+				const t = k / per;
+				const u = 1 - t;
+				out.push({ x: u * u * a.x + 2 * u * t * c.x + t * t * b.x, y: u * u * a.y + 2 * u * t * c.y + t * t * b.y });
+			}
+		}
+		return out;
+	}
+
+	function drawDepthRibbon(ctx: CanvasRenderingContext2D, rawPts: { x: number; y: number }[], bins: Float32Array) {
 		const n = bins.length;
+		// Along the curve the strand itself is drawn on, not its straight-sided
+		// skeleton: round a bend the ribbon stays centred on the strand.
+		const pts = asm?.shape ? rawPts : smoothPts(rawPts);
 		if (pts.length === 1) {
 			const r = ribbonWidth(bins[0]) / 2;
 			if (r <= 0) return;
