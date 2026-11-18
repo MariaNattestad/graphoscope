@@ -108,6 +108,10 @@ export interface SiteCall {
 	/** Displayed segment the site starts on, and where on it. */
 	seg: string;
 	segOffset: number;
+	/** Displayed segment the site ends on, and its last base there; null when
+	 * that node is not drawn. */
+	endSeg: string | null;
+	endSegOffset: number;
 	/** Reference coordinates (0-based, half-open) of the site, when the start
 	 * node is on the reference walk. */
 	refStart: number | null;
@@ -206,6 +210,14 @@ export function placeCalls(
 		const segOffset =
 			place.offset + (call.startOrient === '+' ? call.startOffset : Math.max(0, startLen - 1 - call.startOffset));
 		const segRef = refStartOf.get(place.seg);
+		const endPlace = places.get(call.endNode);
+		const endSegLen = endPlace ? (shown.segments.get(endPlace.seg)?.length ?? 0) : 0;
+		const endLen = endPlace
+			? ((shown.segments.get(endPlace.seg)?.memberLengths ?? [endSegLen])[endPlace.index] ?? endSegLen)
+			: 0;
+		const endSegOffset = endPlace
+			? endPlace.offset + (call.endOrient === '+' ? call.endOffset : Math.max(0, endLen - 1 - call.endOffset))
+			: 0;
 		let refSeq = '';
 		let haplotypes: number | null = null;
 		const carriers: [number | null, number | null] = [null, null];
@@ -289,6 +301,8 @@ export function placeCalls(
 			call,
 			seg: place.seg,
 			segOffset,
+			endSeg: endPlace?.seg ?? null,
+			endSegOffset,
 			refStart: segRef == null ? null : segRef + segOffset,
 			refEnd: segRef == null || !refSeq ? null : segRef + segOffset + refSeq.length,
 			refSeq,

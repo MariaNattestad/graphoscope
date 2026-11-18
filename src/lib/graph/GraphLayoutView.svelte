@@ -487,6 +487,11 @@
 			key: c.call.key,
 			seg: c.seg,
 			frac: (c.segOffset + 0.5) / Math.max(1, gfa.segments.get(c.seg)?.length ?? 1),
+			// A site wider than an SNV with its two flanking bases is drawn at its length.
+			end:
+				c.endSeg && c.refSeq.length > 3
+					? { seg: c.endSeg, frac: (c.endSegOffset + 0.5) / Math.max(1, gfa.segments.get(c.endSeg)?.length ?? 1) }
+					: undefined,
 			hom: c.hom,
 			novel: c.novel,
 			label: c.label

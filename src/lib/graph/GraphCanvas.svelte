@@ -60,6 +60,8 @@
 		/** Displayed segment and how far along it (0–1) the call starts. */
 		seg: string;
 		frac: number;
+		/** Where the site ends, when it is more than a base or two long. */
+		end?: { seg: string; frac: number };
 		/** Both chromosomes carry a non-reference allele. */
 		hom: boolean;
 		/** An allele no haplotype in the graph carries; null while that isn't known. */
@@ -1243,12 +1245,32 @@
 		if (calls.length === 0) return;
 		const R = 4.5;
 		const placed: { x: number; y: number; c: CanvasCall }[] = [];
+		ctx.save();
+		ctx.lineCap = 'round';
 		for (const c of calls) {
 			const pts = chainScreenPts(c.seg);
 			if (!pts) continue;
 			const p = alongPts(pts, c.frac);
 			placed.push({ x: p.x, y: p.y, c });
+			// The stretch of reference the site covers: a bracket under it, from the
+			// dot at its start. The alleles differ somewhere in there, not at the dot.
+			const endPts = c.end ? chainScreenPts(c.end.seg) : null;
+			if (!c.end || !endPts) continue;
+			const q = alongPts(endPts, c.end.frac);
+			if (Math.hypot(q.x - p.x, q.y - p.y) < R * 2) continue;
+			const isActive = c.key === activeCallKey;
+			const drop = 11;
+			ctx.strokeStyle = c.novel === true ? CALL_NOVEL : c.novel === false ? CALL_KNOWN : CALL_UNKNOWN;
+			ctx.globalAlpha = isActive ? 1 : 0.75;
+			ctx.lineWidth = isActive ? 3 : 2;
+			ctx.beginPath();
+			ctx.moveTo(p.x, p.y + R);
+			ctx.lineTo(p.x, p.y + drop);
+			ctx.lineTo(q.x, q.y + drop);
+			ctx.lineTo(q.x, q.y + R);
+			ctx.stroke();
 		}
+		ctx.restore();
 		placed.sort((a, b) => a.x - b.x);
 		ctx.save();
 		ctx.lineWidth = 1.5;
