@@ -374,7 +374,12 @@ synthetic fixtures are also what the Rust unit tests assert on
   haplotype walk of the full graph spells between the same two bases: carried by some
   haplotypes (how many), or by none.
 - **Pileup** (`pileup.ts`, `PileupPanel.svelte`). The MSA view's node columns, with reads
-  as rows packed like a genome browser's.
+  as rows packed like a genome browser's. A read on an allele that is not on the reference
+  lies on that allele's columns, and a base is marked only where it differs from the
+  allele. `findDifferences` lists the places where reads agree on a difference from the
+  node under them (4 reads and a quarter of those there); the panel counts them, says how
+  many are on nodes off the reference, and steps through them. A node with reads on it is
+  always given its columns, also where a site has more alleles than the layout keeps.
 - **`crates/tracks`** holds `gam2gaf`, a native GAM → GAF converter that follows vg's GAF
   conventions (`cs`, `bq`, `fn`/`fp`, soft clips as insertions), for machines without vg.
 

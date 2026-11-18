@@ -9,7 +9,7 @@ import { buildMsaGrid } from '../graph/msa';
 import { parseCs, parseGaf, parseGafLine, type ReadAln } from './gaf';
 import { buildReadTrack, placeRead } from './model';
 import { describeAllele, parseCalls, placeCalls } from './calls';
-import { buildPileup } from './pileup';
+import { buildPileup, findDifferences } from './pileup';
 
 const gaf = (walk: string, start: number, end: number, cs: string, extra = '') =>
 	`r\t10\t0\t10\t+\t${walk}\t100\t${start}\t${end}\t0\t0\t60\tcs:Z:${cs}${extra}`;
@@ -271,6 +271,19 @@ describe('pileup on node columns', () => {
 	it('packs reads into rows without overlap', () => {
 		expect(pile.rows).toBe(3);
 		expect(new Set(pile.reads.map((r) => r.row)).size).toBe(3);
+	});
+
+	it('finds where reads agree on a difference from an alternate node', () => {
+		// Four reads take the insertion (node 4) and carry the same base 5 bp into it;
+		// one more takes it and matches.
+		const onAlt = [0, 1, 2, 3].map(() => placeRead(read(gaf('>1>4>2', 5, 45, ':10*ct:29')), nl)!);
+		const p = buildPileup(grid.blocks, new Set(), [...placed, ...onAlt]);
+		const diffs = findDifferences(p, grid.blocks);
+		expect(diffs).toEqual([
+			{ c0: colOf('4') + 5, c1: colOf('4') + 6, kind: 'sub', base: 'T', count: 4, depth: 5, segId: '4', alt: true }
+		]);
+		// The single C>A on the reference is one read: not a place the reads agree on.
+		expect(findDifferences(pile, grid.blocks)).toEqual([]);
 	});
 });
 

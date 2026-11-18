@@ -9,7 +9,7 @@
 	import { buildMsaGrid } from '../graph/msa';
 	import { baseThemeDark, baseThemeLight, baseFill } from '../graph/colors';
 	import { limits } from '../limits.svelte';
-	import { buildPileup, type PileRead } from './pileup';
+	import { findDifferences, buildPileup, type PileRead } from './pileup';
 	import type { PlacedRead } from './model';
 	import type { SiteCall } from './calls';
 
@@ -20,6 +20,7 @@
 		calls = [],
 		activeCallKey = null,
 		selectedSegId = null,
+		selectedSegIds = null,
 		region = null,
 		regionNote = '',
 		sampleLabel = 'sample',
@@ -41,6 +42,9 @@
 		activeCallKey?: string | null;
 		/** Node (an id in `gfa`) to centre on when there is no `region`. */
 		selectedSegId?: string | null;
+		/** Every node of `gfa` the selection on screen stands for (a merged or
+		 * folded node holds several): all are marked, and the view opens on all. */
+		selectedSegIds?: readonly string[] | null;
 		region?: { start: number; end: number } | null;
 		/** Why `region` is less than the stretch asked for, shown beside it. */
 		regionNote?: string;
@@ -65,9 +69,18 @@
 	const hasTarget = $derived(!!region || !!selectedSegId);
 	const usable = $derived(!!gfa && gfa.reduced === undefined);
 
+	/** Nodes the reads lie on: an allele with reads is shown even where a site
+	 * has more alleles than the layout otherwise keeps. */
+	const readSegs = $derived.by(() => {
+		const set = new Set<string>();
+		for (const r of placed) for (const p of r.pieces) set.add(p.id);
+		for (const id of selectedSegIds ?? []) set.add(id);
+		return set;
+	});
 	const grid = $derived(
 		gfa && usable && hasTarget
 			? buildMsaGrid(gfa, {
+					keepSegs: readSegs,
 					referenceSample,
 					selectedSegId,
 					window: region ?? undefined,
@@ -109,6 +122,39 @@
 	/** The base in every column, the blocks' sequences end to end. */
 	const colSeq = $derived(blockSeqs.map((q, i) => q.padEnd(grid?.blocks[i].bpLen ?? 0, 'N')).join(''));
 	const pile = $derived(grid && ok ? buildPileup(grid.blocks, reversed, placed) : null);
+
+	const selSet = $derived(new Set(selectedSegIds ?? (selectedSegId ? [selectedSegId] : [])));
+	/** Places the reads agree on a difference from the node under them. */
+	const diffs = $derived(grid && ok && pile ? findDifferences(pile, grid.blocks) : []);
+	const altDiffs = $derived(diffs.filter((d) => d.alt).length);
+	let altOnly = $state(false);
+	let diffAt = $state<number | null>(null);
+	const steppable = $derived(altOnly && altDiffs ? diffs.filter((d) => d.alt) : diffs);
+	/** Bring the next (or previous) difference to the middle, at base level. */
+	function stepDiff(dir: 1 | -1) {
+		if (!steppable.length) return;
+		const mid = (matrixW / 2 - panX) / pxPerBp;
+		const at = diffAt != null ? steppable.findIndex((d) => d.c0 === diffAt) : -1;
+		let i: number;
+		if (at >= 0) i = (at + dir + steppable.length) % steppable.length;
+		else if (dir > 0) i = Math.max(0, steppable.findIndex((d) => d.c0 >= mid));
+		else {
+			i = steppable.length - 1;
+			for (let j = steppable.length - 1; j >= 0; j--)
+				if (steppable[j].c0 < mid) {
+					i = j;
+					break;
+				}
+		}
+		const d = steppable[i];
+		diffAt = d.c0;
+		userAdjusted = true;
+		pxPerBp = Math.max(pxPerBp, 10);
+		panX = matrixW / 2 - ((d.c0 + d.c1) / 2) * pxPerBp;
+		clamp();
+	}
+	const diffLabel = (d: (typeof diffs)[number]) =>
+		`${d.count} of ${d.depth} reads ${d.kind === 'sub' ? `have ${d.base}` : d.kind === 'del' ? `delete ${d.c1 - d.c0} bp` : 'insert bases'} here${d.alt ? ', on a node off the reference' : ''}`;
 
 	// The pangenome's haplotypes over this window, most carried first: which of the
 	// blocks each group of haplotypes passes through.
@@ -190,11 +236,15 @@
 		// Open on the selected call with room around it (zooming out shows the rest of
 		// the window), else on the selected node, else on the whole window.
 		const band = callBands.find((b) => b.key === activeCallKey);
-		const sel = grid.blocks.find((b) => b.isSelected);
+		const sel = grid.blocks.filter((b) => b.isSelected || selSet.has(b.segId));
 		let c0 = 0;
 		let c1 = totalBp;
 		if (band) [c0, c1] = [band.c0 - 50, band.c1 + 50];
-		else if (sel && !region) [c0, c1] = [sel.colStart - 40, sel.colStart + sel.bpLen + 40];
+		else if (sel.length && !region)
+			[c0, c1] = [
+				Math.min(...sel.map((b) => b.colStart)) - 40,
+				Math.max(...sel.map((b) => b.colStart + b.bpLen)) + 40
+			];
 		const span = Math.max(40, c1 - c0);
 		pxPerBp = Math.min(26, Math.max(0.02, matrixW / span));
 		panX = matrixW / 2 - ((c0 + c1) / 2) * pxPerBp;
@@ -245,6 +295,9 @@
 		pile;
 		grid;
 		theme;
+		selSet;
+		diffs;
+		diffAt;
 		callBands;
 		activeCallKey;
 		pxPerBp;
@@ -299,7 +352,7 @@
 			if (b.colStart + b.bpLen < c0 || b.colStart > c1) return;
 			const x0 = X(b.colStart);
 			const x1 = X(b.colStart + b.bpLen);
-			ctx.fillStyle = b.isSelected ? theme.selectedBand : i % 2 ? theme.nodeBandOdd : theme.nodeBandEven;
+			ctx.fillStyle = b.isSelected || selSet.has(b.segId) ? theme.selectedBand : i % 2 ? theme.nodeBandOdd : theme.nodeBandEven;
 			ctx.fillRect(x0, RULER_H, x1 - x0, height - RULER_H);
 			if (!b.isBackbone) {
 				ctx.fillStyle = lightMode ? 'rgba(8,145,178,0.07)' : 'rgba(34,211,238,0.07)';
@@ -434,6 +487,21 @@
 			if (pile.inserted[at] >= 2 && pile.inserted[at] / d >= 0.15) {
 				ctx.fillStyle = strand.ins;
 				ctx.fillRect(x - 1, base - h - 3, 2, h + 3);
+			}
+		}
+
+		// Where the reads agree on a difference from the node: a tick over the
+		// coverage, brighter on a node off the reference.
+		for (const d of diffs) {
+			if (d.c1 < c0 || d.c0 > c1) continue;
+			const x0 = X(d.c0);
+			const w = Math.max(3, (d.c1 - d.c0) * k);
+			ctx.fillStyle = d.alt ? '#f43f5e' : lightMode ? '#fb7185' : '#9f1239';
+			ctx.fillRect(x0 + (k * (d.c1 - d.c0)) / 2 - w / 2, yCov - 1, w, d.alt ? 5 : 3);
+			if (d.c0 === diffAt) {
+				ctx.strokeStyle = lightMode ? '#111827' : '#ffffff';
+				ctx.lineWidth = 1;
+				ctx.strokeRect(x0 - 1.5, yCov - 2.5, Math.max(3, (d.c1 - d.c0) * k) + 3, COV_H + 2);
 			}
 		}
 
@@ -612,6 +680,7 @@
 				});
 				if (pile.deleted[col]) parts.push(`${pile.deleted[col]} deleted`);
 				lines.push(parts.join(' · '));
+				for (const d of diffs) if (col >= d.c0 && col < d.c1) lines.push(diffLabel(d));
 			}
 		}
 		hover = lines.length ? { x: px, y: py, lines } : null;
@@ -692,6 +761,22 @@
 				<span class="key"><i style="background:{strand.alt}"></i>on a pangenome allele</span>
 				<span class="key"><i style="background:{theme.T}"></i>differs from the graph</span>
 				<span class="key"><i style="background:{strand.ins}"></i>insertion</span>
+				{#if diffs.length}
+					<span class="diffs" title="Places where at least 4 reads, and a quarter of the reads there, carry the same difference from the node they lie on">
+						<button onclick={() => stepDiff(-1)} title="Previous difference" aria-label="Previous difference">‹</button>
+						<span
+							>{diffs.length.toLocaleString()} difference{diffs.length === 1 ? '' : 's'}{#if altDiffs}, <b
+									>{altDiffs.toLocaleString()}</b
+								> off the reference{/if}</span
+						>
+						<button onclick={() => stepDiff(1)} title="Next difference" aria-label="Next difference">›</button>
+						{#if altDiffs && altDiffs < diffs.length}
+							<label title="Step only through differences on nodes that are not on the reference"
+								><input type="checkbox" bind:checked={altOnly} />off-reference only</label
+							>
+						{/if}
+					</span>
+				{/if}
 				<button onclick={() => zoomBy(1 / 1.6)} title="Zoom out" aria-label="Zoom out">−</button>
 				<button onclick={() => zoomBy(1.6)} title="Zoom in" aria-label="Zoom in">+</button>
 				<button onclick={fit} title="Fit">Fit</button>
@@ -783,6 +868,28 @@
 		font-size: 0.68rem;
 		opacity: 0.8;
 		white-space: nowrap;
+	}
+	.diffs {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.3rem;
+		font-size: 0.7rem;
+		white-space: nowrap;
+		padding: 0 0.3rem;
+		border-left: 1px solid rgba(148, 163, 184, 0.3);
+		border-right: 1px solid rgba(148, 163, 184, 0.3);
+	}
+	.diffs b {
+		color: #fb7185;
+	}
+	.diffs label {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.2rem;
+		opacity: 0.85;
+	}
+	.diffs input {
+		margin: 0;
 	}
 	.key i {
 		width: 9px;

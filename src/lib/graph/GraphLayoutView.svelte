@@ -1693,8 +1693,11 @@
 						`Couldn't zoom to range ${formatRange(v.range)}: ${referenceFree ? 'reference-free layouts have no coordinate axis' : `it isn't on this graph's reference${win ? ` (${formatRange(win)})` : ''}`}.`
 					);
 				if (v.select) {
-					if (gfa.segments.has(v.select)) {
-						selected = v.select;
+					// A node of the graph as queried may be drawn inside a merged or
+					// folded one: select the node that holds it.
+					const shown = gfa.segments.has(v.select) ? v.select : fullToShown.get(v.select);
+					if (shown) {
+						selected = shown;
 						inspectorDismissed = false;
 					} else warn(`select=${v.select}: there's no node with that id in this graph.`);
 				}
@@ -2733,6 +2736,7 @@
 							calls={siteCalls}
 							activeCallKey={selectedCallKey}
 							selectedSegId={msaSelected}
+							selectedSegIds={msaSelected && selected ? (gfa.segments.get(selected)?.members ?? null) : null}
 							region={pileupRegion}
 							regionNote={pileupNote}
 							sampleLabel={sample.label}

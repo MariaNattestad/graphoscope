@@ -43,7 +43,7 @@ The locus browser can lay a sequenced sample over the pangenome: its reads, as a
 
 Every file is read by HTTP range request, a window at a time, from any static host: the server must allow CORS and range requests, and expose `Content-Range` (and `ETag`, which lets the browser keep fetched blocks on disk between visits). No file is downloaded whole except a `.calls.tsv` and the manifest.
 - `depth`: `1` | `0`. Draw read depth on the graph. Default `1`.
-- `pileup`: `1` opens the read pileup under the graph. It follows the graph: zoom to 6 kb or less with `range` and it shows that stretch. With no `range` it starts on the `locus` asked for when that is 6 kb or less (the graph itself may show more: a window is widened to whole variant sites). Where depth is extreme (a mitochondrial genome at 25,000×) it shows only the middle of the stretch, and says so.
+- `pileup`: `1` opens the read pileup under the graph. It follows the graph: zoom to 6 kb or less with `range` and it shows that stretch. With no `range` it starts on the `locus` asked for when that is 6 kb or less (the graph itself may show more: a window is widened to whole variant sites). Where depth is extreme (a mitochondrial genome at 25,000×) it shows only the middle of the stretch, and says so. With `select` and a window wider than 6 kb it opens on that node: use this to land on an allele that is not on the reference (an insertion), where the reads lie on the allele's own columns and each base that differs from the allele is marked. The panel counts the places where reads agree on a difference from the node under them (at least 4 reads and a quarter of those there), says how many are on nodes off the reference, and steps through them.
 
 What is drawn:
 
@@ -70,7 +70,7 @@ Bundled example (no network beyond the site): `/?dataset=/examples/micb-kir3dl1.
 - `labels`: `1` | `100` | `1kb` | `10kb` | `none`. Label nodes at least this long with their length (the sidebar's Length labels slider). Where labels would overlap, the longer node wins; zoom in with `range` to see more. Default `100`.
 - `exits`: `1` | `0`. Locus browser only: cues on haplotypes cut off at the window edge. Default `1`.
 - `range`: `contig:start-end`. Zoom to this stretch of reference after layout.
-- `select`: a node id. Select it and open its inspector.
+- `select`: a node id, as drawn or as in the graph that was queried (a node drawn inside a merged or folded one selects that one). Select it and open its inspector.
 - `pin`: a walk to trace: a sample name (pins all its haplotypes), `sample#haplotype`, a full `sample#haplotype#sequence` key, or `Walk 3` for the locus browser's anonymous walks. Repeat it to trace several.
 - `msa`: `1` opens the alignment panel under the graph.
 - `mark`: `contig:start-end,label`. Draws a labelled amber band over that stretch of reference. Repeat it for several marks. With no `locus`, the first mark's stretch is queried. A mark off screen gets an arrow at the edge; a mark outside the loaded window is reported as a warning.

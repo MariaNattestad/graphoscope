@@ -100,6 +100,8 @@ export interface BuildOptions {
 	maxRows?: number;
 	/** Max alt nodes recorded per inter-anchor gap, to bound pathological loci. */
 	maxAltsPerGap?: number;
+	/** Alt nodes that are shown whatever the cap: the ones reads lie on. */
+	keepSegs?: ReadonlySet<string>;
 }
 
 const COMPLEMENT: Record<string, string> = {
@@ -207,7 +209,8 @@ export function buildMsaGrid(gfa: Gfa, opts: BuildOptions): MsaGrid {
 		window: fixedWindow,
 		maxColumns = 6000,
 		maxRows = 300,
-		maxAltsPerGap = 24
+		maxAltsPerGap = 24,
+		keepSegs
 	} = opts;
 
 	const empty = (note: string): MsaGrid => ({
@@ -359,7 +362,7 @@ export function buildMsaGrid(gfa: Gfa, opts: BuildOptions): MsaGrid {
 		if (windowPos < 0) return;
 		if (backboneIdx.has(segId)) return; // a backbone node is never an alt
 		if (altSeen.has(segId)) return;
-		if (gapAlts[windowPos].length >= maxAltsPerGap) return;
+		if (gapAlts[windowPos].length >= maxAltsPerGap && !keepSegs?.has(segId)) return;
 		if ((gfa.segments.get(segId)?.length ?? 0) <= 0) return;
 		altSeen.add(segId);
 		gapAlts[windowPos].push(segId);

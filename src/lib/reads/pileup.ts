@@ -171,3 +171,58 @@ export function buildPileup(
 		hidden
 	};
 }
+
+/** A place where the reads agree with each other and not with the node they
+ * lie on: what a caller would make a variant of. */
+export interface PileDifference {
+	/** Half-open column run (one column for a substitution or an insertion). */
+	c0: number;
+	c1: number;
+	kind: 'sub' | 'del' | 'ins';
+	/** The base the reads carry instead, for a substitution. */
+	base?: string;
+	/** Reads that differ, of the reads on the column. */
+	count: number;
+	depth: number;
+	/** The node the column belongs to, and whether it is off the reference. */
+	segId: string;
+	alt: boolean;
+}
+
+/**
+ * Columns where at least `minReads` reads, and `minFrac` of those there, carry
+ * the same difference from the node. Runs of deleted columns are one place.
+ */
+export function findDifferences(
+	pile: Pileup,
+	blocks: readonly MsaBlock[],
+	minReads = 4,
+	minFrac = 0.25
+): PileDifference[] {
+	const out: PileDifference[] = [];
+	const bases = ['A', 'C', 'G', 'T'];
+	for (const b of blocks) {
+		let del: PileDifference | null = null;
+		for (let c = b.colStart; c < b.colStart + b.bpLen; c++) {
+			const depth = pile.depth[c] + pile.deleted[c];
+			const enough = (n: number) => n >= minReads && n >= minFrac * depth;
+			if (enough(pile.deleted[c])) {
+				if (del && del.c1 === c) {
+					del.c1 = c + 1;
+					del.count = Math.max(del.count, pile.deleted[c]);
+					del.depth = Math.max(del.depth, depth);
+				} else {
+					del = { c0: c, c1: c + 1, kind: 'del', count: pile.deleted[c], depth, segId: b.segId, alt: !b.isBackbone };
+					out.push(del);
+				}
+			}
+			let best = -1;
+			for (let i = 0; i < 4; i++) if (best < 0 || pile.mismatch[i][c] > pile.mismatch[best][c]) best = i;
+			if (enough(pile.mismatch[best][c]))
+				out.push({ c0: c, c1: c + 1, kind: 'sub', base: bases[best], count: pile.mismatch[best][c], depth, segId: b.segId, alt: !b.isBackbone });
+			if (enough(pile.inserted[c]))
+				out.push({ c0: c, c1: c + 1, kind: 'ins', count: pile.inserted[c], depth, segId: b.segId, alt: !b.isBackbone });
+		}
+	}
+	return out.sort((a, b) => a.c0 - b.c0);
+}
