@@ -27,6 +27,9 @@ export interface ReadAln {
 	len: number;
 	/** The walk the read is aligned to, in read direction. */
 	steps: ReadStep[];
+	/** The walk's length in bases, as the aligner wrote it (GAF column 7): the sum
+	 * of the lengths of its nodes in the graph the read was aligned to. */
+	pathLen: number;
 	/** Where the alignment starts and ends on the walk's concatenated sequence. */
 	pathStart: number;
 	pathEnd: number;
@@ -110,6 +113,7 @@ export function parseGafLine(line: string): ReadAln | null {
 		name: f[0],
 		len: Number(f[1]),
 		steps,
+		pathLen,
 		pathStart,
 		pathEnd,
 		mapq: mapq === 255 ? 0 : mapq,

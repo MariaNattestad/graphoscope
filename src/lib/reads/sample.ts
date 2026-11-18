@@ -25,6 +25,9 @@ export interface SampleData {
 	 * calls track. The view keeps those on the graph it shows. */
 	calls: GraphCall[] | null;
 	callsNote?: string;
+	/** Set when the reads or coverage cannot have been aligned to the graph shown:
+	 * what disagrees, in words (see graphCheck.ts). */
+	graphMismatch?: string | null;
 }
 
 /** Reads are fetched for windows up to this wide, and with base qualities up to

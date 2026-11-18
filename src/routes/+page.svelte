@@ -20,6 +20,7 @@
 	import { READS_MAX_BP, READS_QUALITY_MAX_BP, PILEUP_READS_CONTEXT_BP, type SampleData } from '$lib/reads/sample';
 	import { parseTracks } from '$lib/reads/tracks';
 	import { parseDataset, pickSample, readsUrlFor } from '$lib/reads/dataset';
+	import { checkCoverageAgainstGraph, checkReadsAgainstGraph, mismatchMessage } from '$lib/reads/graphCheck';
 	import {
 		parseParams,
 		applyPatch,
@@ -67,6 +68,9 @@
 	let callsPick = $state<Pick>({ url: '', file: null });
 	let covPick = $state<Pick>({ url: '', file: null });
 	let sampleName = $state('');
+	// The sample block of the query menu stays folded until there is something in it.
+	let sampleToggled = $state<boolean | null>(null);
+	let moreToggled = $state<boolean | null>(null);
 	// A dataset manifest names all of the above in one URL (src/lib/reads/dataset.ts).
 	let datasetUrl = $state('');
 	let datasetNote = $state('');
@@ -95,6 +99,12 @@
 		const url = readsWideUrl && !readsPick.file ? readsUrlFor(readsWideUrl, contig, readsContigs) : null;
 		return url ? { kind: 'url', url: new URL(url, window.location.href).href } : null;
 	};
+	const sampleShown = $derived(
+		sampleToggled ??
+			!!(datasetUrl.trim() || sourceOf(readsPick) || sourceOf(covPick) || sourceOf(callsPick) || sourceOf(dbPick))
+	);
+	/** The graph and name rows: only when a graph was given by hand. */
+	const moreShown = $derived(moreToggled ?? (!datasetUrl.trim() && !!sourceOf(dbPick)));
 	/** A node-keyed track database (`graphoscope-index`), as opposed to a whole table. */
 	const isTrackDb = (p: Pick) => /\.db$/i.test(p.file?.name ?? p.url.trim().split(/[?#]/)[0]);
 
@@ -151,6 +161,16 @@
 	let callsKey = '';
 	const baseName = (s: string) =>
 		(s.split(/[\\/]/).pop() ?? s).replace(/\.(gaf\.db|cov\.db|calls\.db|db|calls\.tsv|tsv)$/i, '');
+	// Reads and coverage name nodes by id, which mean nothing in another graph:
+	// say so when what loaded cannot have been aligned to the graph shown.
+	const graphMismatch = $derived.by(() =>
+		mismatchMessage([
+			readsData
+				? checkReadsAgainstGraph(readsData.reads, (id) => readsData!.nodeLengths.get(id))
+				: null,
+			coverageData ? checkCoverageAgainstGraph(coverageData.coverage, coverageData.nodeLengths) : null
+		])
+	);
 	const sample = $derived.by((): SampleData | null => {
 		if (!sourceOf(readsPick) && !sourceOf(callsPick) && !sourceOf(covPick)) return null;
 		const from =
@@ -169,7 +189,8 @@
 			coverageStatus,
 			coverageNote,
 			calls: callsData,
-			callsNote
+			callsNote,
+			graphMismatch
 		};
 	});
 
@@ -181,6 +202,17 @@
 		sampleName = 'HG003';
 		graphId = 'grch38';
 		locusText = 'chr6:31500000-31506000';
+		run('example');
+	}
+
+	// HG002 40x Illumina over the HPRC v2.1 graph (a benchmark build, whose graph
+	// database is hosted beside the reads): the whole-genome example of reads and calls.
+	function loadHg002Example() {
+		datasetUrl = 'https://graphoscope-data.s3.us-west-2.amazonaws.com/hprc-v2.1/dataset.json';
+		datasetKey = '';
+		sampleName = 'HG002';
+		graphId = 'grch38';
+		locusText = 'chr20:1559000-1562000';
 		run('example');
 	}
 
@@ -247,8 +279,7 @@
 				readsNote = `Couldn't read the alignments: ${(result.stderr || result.error || '').trim()}`;
 				return;
 			}
-			readsData = parseGaf(result.gfa ?? '');
-			readsStatus = 'ready';
+			readsData = parseGaf(result.gfa ?? '');			readsStatus = 'ready';
 		} catch (e) {
 			if (id !== readsRequest) return;
 			readsStatus = 'error';
@@ -472,7 +503,8 @@
 	let urlWarnings = $state<string[]>([]);
 	let viewWarnings = $state<string[]>([]);
 	const warnings = $derived([...urlWarnings, ...viewWarnings]);
-	$effect(() => setAgentWarnings(warnings));
+	// An agent reads the graph-mismatch warning too (the page shows it in the Sample box).
+	$effect(() => setAgentWarnings(graphMismatch ? [...warnings, graphMismatch] : warnings));
 	// simplify=off: show the unsimplified graph once the first query lands.
 	let simplifyOffPending = $state(false);
 	// Nothing is written back to the URL until it has been read.
@@ -1099,64 +1131,61 @@
 					</div>
 
 					<div class="qp-block">
-						<span class="qp-head">Sample <span class="qp-unit">optional: reads and variant calls over the graph</span></span>
-						<div class="qp-sample-row">
-							<span class="qp-sample-label">Dataset</span>
-							<input
-								type="text"
-								placeholder="dataset.json URL: names the files below"
-								bind:value={datasetUrl}
-								onkeydown={(e) => e.key === 'Enter' && run()}
-								autocomplete="off"
-								spellcheck="false"
-							/>
-						</div>
-						{#if datasetNote}<span class="qp-ctx-help">{datasetNote}</span>{/if}
-						{#each [{ pick: dbPick, set: (p: Pick) => setPick('db', p), label: 'Graph', hint: 'hosted graph, or a .gbz.db URL', accept: '.db' }, { pick: covPick, set: (p: Pick) => setPick('cov', p), label: 'Coverage', hint: 'coverage track (.cov.db) URL', accept: '.db' }, { pick: readsPick, set: (p: Pick) => setPick('reads', p), label: 'Reads', hint: 'GAF-base (.gaf.db) URL', accept: '.db' }, { pick: callsPick, set: (p: Pick) => setPick('calls', p), label: 'Calls', hint: 'calls track (.calls.db) or pgcall .calls.tsv URL', accept: '.db,.tsv,.txt' }] as row (row.label)}
-							<div class="qp-sample-row">
-								<span class="qp-sample-label">{row.label}</span>
-								{#if row.pick.file}
-									<span class="qp-sample-file" title={row.pick.file.name}>{row.pick.file.name}</span>
-									<button class="chip" onclick={() => row.set({ url: '', file: null })}>clear</button>
-								{:else}
-									<input
-										type="text"
-										placeholder={row.hint}
-										value={row.pick.url}
-										oninput={(e) => row.set({ url: e.currentTarget.value, file: null })}
-										onkeydown={(e) => e.key === 'Enter' && run()}
-										autocomplete="off"
-										spellcheck="false"
-									/>
-									<label class="chip qp-file">
-										file…
-										<input
-											type="file"
-											accept={row.accept}
-											onchange={(e) => {
-												const f = e.currentTarget.files?.[0];
-												if (f) row.set({ url: '', file: f });
-											}}
-										/>
-									</label>
-								{/if}
-							</div>
-						{/each}
-						<div class="qp-sample-row">
-							<span class="qp-sample-label">Name</span>
-							<input type="text" placeholder="e.g. HG002" bind:value={sampleName} autocomplete="off" />
+						<div class="qp-sample-head">
+							<button
+								class="qp-disclose"
+								aria-expanded={sampleShown}
+								onclick={() => (sampleToggled = !sampleShown)}
+							>
+								<span class="qp-caret">{sampleShown ? '▾' : '▸'}</span>
+								<span class="qp-head">Reads and variant calls <span class="qp-unit">optional</span></span>
+							</button>
+							{#if sampleShown}
+								<a class="qp-doc" href="{base}/data" target="_blank" rel="noopener">What to bring →</a>
+							{/if}
 						</div>
 						<div class="qp-examples">
 							<span class="ex-lbl">e.g.</span>
+							<button class="chip" onclick={loadHg002Example} disabled={running}
+								>HG002 40× Illumina, whole genome (hosted)</button
+							>
 							<button class="chip" onclick={loadSampleExample} disabled={running}
-								>HG003 short reads at MICB (bundled, 600 kB)</button
+								>HG003 at MICB (bundled, 600 kB)</button
 							>
 						</div>
-						<span class="qp-ctx-help"
-							>Coverage and calls tracks are built by <code>graphoscope-index</code>; reads are a GBZ-base
-							GAF-base of alignments to this graph (or to a graph it contains). Each is read by range request,
-							a window at a time. Local files are read in place and never uploaded. Applied on Query.</span
-						>
+						{#if sampleShown}
+							<div class="qp-sample-row">
+								<span class="qp-sample-label">Dataset</span>
+								<input
+									type="text"
+									placeholder="dataset.json URL: names every file at once"
+									bind:value={datasetUrl}
+									onkeydown={(e) => e.key === 'Enter' && run()}
+									autocomplete="off"
+									spellcheck="false"
+								/>
+							</div>
+							{#if datasetNote}<span class="qp-ctx-help">{datasetNote}</span>{/if}
+							<span class="qp-or">or one file at a time, whichever you have:</span>
+							{#each [{ pick: readsPick, set: (p: Pick) => setPick('reads', p), label: 'Reads', hint: 'GAF-base .gaf.db: the pileup', accept: '.db' }, { pick: covPick, set: (p: Pick) => setPick('cov', p), label: 'Coverage', hint: '.cov.db: depth at any zoom', accept: '.db' }, { pick: callsPick, set: (p: Pick) => setPick('calls', p), label: 'Calls', hint: '.calls.db or pgcall .calls.tsv: variant dots', accept: '.db,.tsv,.txt' }] as row (row.label)}
+								{@render fileRow(row)}
+							{/each}
+							{#if moreShown}
+								{@render fileRow({ pick: dbPick, set: (p: Pick) => setPick('db', p), label: 'Graph', hint: 'only if the reads were aligned to another graph than the one above: its .gbz.db', accept: '.db' })}
+								<div class="qp-sample-row">
+									<span class="qp-sample-label">Name</span>
+									<input type="text" placeholder="e.g. HG002" bind:value={sampleName} autocomplete="off" />
+								</div>
+							{:else}
+								<button class="qp-more" onclick={() => (moreToggled = true)}
+									>Aligned to a different graph? Set it →</button
+								>
+							{/if}
+							<span class="qp-ctx-help"
+								>Reads must be aligned to the graph you query; Graphoscope warns when they are not. Files are read
+								a window at a time, local ones in place and never uploaded. Applied on Query.</span
+							>
+						{/if}
 					</div>
 
 					<div class="qp-foot">
@@ -1169,6 +1198,37 @@
 		{/snippet}
 	</AppBar>
 	{/if}
+
+{#snippet fileRow(row: { pick: Pick; set: (p: Pick) => void; label: string; hint: string; accept: string })}
+	<div class="qp-sample-row">
+		<span class="qp-sample-label">{row.label}</span>
+		{#if row.pick.file}
+			<span class="qp-sample-file" title={row.pick.file.name}>{row.pick.file.name}</span>
+			<button class="chip" onclick={() => row.set({ url: '', file: null })}>clear</button>
+		{:else}
+			<input
+				type="text"
+				placeholder={row.hint}
+				value={row.pick.url}
+				oninput={(e) => row.set({ url: e.currentTarget.value, file: null })}
+				onkeydown={(e) => e.key === 'Enter' && run()}
+				autocomplete="off"
+				spellcheck="false"
+			/>
+			<label class="chip qp-file">
+				file…
+				<input
+					type="file"
+					accept={row.accept}
+					onchange={(e) => {
+						const f = e.currentTarget.files?.[0];
+						if (f) row.set({ url: '', file: f });
+					}}
+				/>
+			</label>
+		{/if}
+	</div>
+{/snippet}
 
 	{#if queryOpen}
 		<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
@@ -1221,6 +1281,10 @@
 							bare={!pageParams.chrome}
 							initialView={graphView}
 							{sample}
+							onAddSample={() => {
+								sampleToggled = true;
+								queryOpen = true;
+							}}
 							onPileupReads={loadPileupReads}
 							askedRange={askedRange}
 							onParams={onGraphParams}
@@ -1368,6 +1432,39 @@
 		opacity: 0.8;
 	}
 
+	.qp-sample-head {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 0.5rem;
+	}
+	.qp-disclose {
+		all: unset;
+		cursor: pointer;
+		display: inline-flex;
+		align-items: baseline;
+		gap: 0.35rem;
+	}
+	.qp-doc,
+	.qp-more {
+		font: inherit;
+		font-size: 0.74rem;
+		color: #6d28d9;
+		text-decoration: none;
+	}
+	.qp-more {
+		all: unset;
+		cursor: pointer;
+		font-size: 0.74rem;
+		color: #6d28d9;
+		margin-top: 0.35rem;
+	}
+	.qp-or {
+		display: block;
+		margin-top: 0.4rem;
+		font-size: 0.74rem;
+		color: #6b7280;
+	}
 	.qp-sample-row {
 		display: flex;
 		align-items: center;

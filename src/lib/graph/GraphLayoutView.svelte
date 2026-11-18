@@ -26,6 +26,7 @@
 	import MsaPanel from './MsaPanel.svelte';
 	import PileupPanel from '../reads/PileupPanel.svelte';
 	import SampleBox from '../reads/SampleBox.svelte';
+	import { base } from '$app/paths';
 	import CallCard from '../reads/CallCard.svelte';
 	import { buildReadTrack, LOW_MAPQ, type PlacedRead } from '../reads/model';
 	import { placeCalls } from '../reads/calls';
@@ -88,6 +89,7 @@
 		windowedSubgraph = false,
 		initialView = { marks: [] },
 		sample = null,
+		onAddSample,
 		onPileupReads,
 		askedRange = null,
 		onParams,
@@ -182,6 +184,9 @@
 		/** A sequenced sample to lay over the graph: its reads on this window and
 		 * its variant calls. Null on a graph with no sample. */
 		sample?: SampleData | null;
+		/** Where a sample is loaded (the locus browser's query menu): shows the
+		 * Sample tab even before there is one, with a button that opens the menu. */
+		onAddSample?: () => void;
 		/** With a coverage track, reads are fetched only for the stretch the pileup
 		 * shows: called with that stretch when it opens or moves, null when it closes. */
 		onPileupReads?: (region: { start: number; end: number } | null) => void;
@@ -362,7 +367,14 @@
 	// The sidebar's two top-level tabs: Inspect (Simplify, the node inspector,
 	// haplotypes) and Settings (layout and view options). Settings sits beside the
 	// graph rather than over it, so a change can be watched as it lands.
-	let sideTab = $state<'inspect' | 'settings'>('inspect');
+	let sideTab = $state<'inspect' | 'sample' | 'settings'>('inspect');
+	// A sample that arrives (a dataset loaded, an example picked) brings its tab forward.
+	let hadSample = false;
+	$effect(() => {
+		const has = !!sample;
+		if (has && !hadSample) sideTab = 'sample';
+		hadSample = has;
+	});
 
 	// Label nodes on screen with their length (e.g. "6 kb"): those at least the
 	// slider's length, from 1 bp (everything) through 10 kb, or none.
@@ -1975,6 +1987,14 @@
 					class:active={sideTab === 'inspect'}
 					onclick={() => (sideTab = 'inspect')}>Inspect</button
 				>
+				{#if sample || onAddSample}
+					<button
+						role="tab"
+						aria-selected={sideTab === 'sample'}
+						class:active={sideTab === 'sample'}
+						onclick={() => (sideTab = 'sample')}>Sample</button
+					>
+				{/if}
 				<button
 					role="tab"
 					aria-selected={sideTab === 'settings'}
@@ -2007,7 +2027,7 @@
 					</div>
 				</div>
 			{/if}
-			{#if sideTab === 'inspect'}
+			{#if sideTab === 'sample'}
 			{#if sample}
 				<SampleBox
 					{sample}
@@ -2020,7 +2040,26 @@
 					onPileup={() => (pileupOpen ? (pileupOpen = false) : openPileup())}
 					onCall={(key) => focusCall(key, true)}
 				/>
+			{:else}
+				<section class="group sample-empty">
+					<span class="group-title">No sample loaded</span>
+					<p>
+						Lay a sequenced sample over this graph: a ribbon of read depth along every node, a pileup of
+						its reads base by base, and its variant calls as dots.
+					</p>
+					<p>
+						Load them in the query menu at the top, under <b>Reads and variant calls</b>: a
+						<code>dataset.json</code> link, or any of the reads, coverage and calls files you have. Each is
+						optional. The reads must be aligned to this graph.
+					</p>
+					{#if onAddSample}
+						<button class="sample-add" onclick={onAddSample}>Open the query menu</button>
+					{/if}
+					<a href="{base}/data" target="_blank" rel="noopener">What to bring, and how to build it →</a>
+				</section>
 			{/if}
+			{/if}
+			{#if sideTab === 'inspect'}
 			<!-- Hover mode: what pointing at a node does, over and above the tooltip.
 			     Info (default) keeps hover cheap; Bubbles and Walks each build an index
 			     over the graph, so they read as opt-in and warn on a large locus. -->
@@ -2272,7 +2311,7 @@
 				</section>
 			{/if}
 
-			{:else}
+			{:else if sideTab === 'settings'}
 			<!-- Pinned primary controls: Simplify and the Load MSA button, the two
 			     most-reached-for actions, share one box. Simplify offers On / Off on the
 			     hosted locus browser (they swap the parent's reduced and full graphs); a
@@ -3396,6 +3435,31 @@
 	}
 	.ctl-panel {
 		gap: 0.6rem;
+	}
+	.sample-empty p {
+		margin: 0;
+		font-size: 0.74rem;
+		line-height: 1.45;
+		color: #4b5563;
+	}
+	.sample-empty code {
+		font-size: 0.7rem;
+	}
+	.sample-empty a {
+		font-size: 0.74rem;
+		color: #6d28d9;
+		text-decoration: none;
+	}
+	.sample-add {
+		font: inherit;
+		font-size: 0.78rem;
+		font-weight: 600;
+		cursor: pointer;
+		border: 1px solid #0e7490;
+		background: #0e7490;
+		color: #fff;
+		padding: 0.35rem 0.5rem;
+		border-radius: 7px;
 	}
 
 	/* Compact checkbox rows (node-info field picker). */

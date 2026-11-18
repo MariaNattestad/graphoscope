@@ -85,6 +85,10 @@ pgcall's variant calls.*
 | ![Reads on a 3.8 kb deletion arc and a 290 bp insertion, pileup below](docs/images/reads-het-deletion.png) | ![A heterozygous CA>TG call: 8 of 458 haplotypes carry it; reads carrying it are gold](docs/images/reads-call-pileup.png) |
 | *26 reads take the 3.8 kb deletion while the reference under it keeps about half its depth; 21 enter a 290 bp insertion. In the pileup, reads on the insertion's own columns are gold.* | *A heterozygous CA>TG: 8 of the 458 haplotypes in the graph spell it. The reads that carry it show it in gold, and carry the next variant too, so the two are on the same chromosome.* |
 
+**New to this? The [reads and calls guide](https://graphoscope.omgenomics.com/data)
+(`src/routes/data/+page.svelte`) draws what you need, which files are optional, and how to
+build and host them.** Every file is optional: bring what you have.
+
 Inputs, as one dataset manifest (`dataset=`), as separate URLs (`db=`, `coverage=`,
 `calls=`, `reads=`, `sample=`), or as local files picked in the query menu (read in place,
 never uploaded):
@@ -95,6 +99,15 @@ never uploaded):
 | Coverage | Graphoscope coverage track `.cov.db`: reads on every node and across every edge, split by mapping quality | `graphoscope-index coverage -o sample.cov.db sorted.gaf.gz ...` |
 | Calls | Graphoscope calls track `.calls.db` (or a whole pgcall `.calls.tsv`) | `graphoscope-index calls -o sample.calls.db *.calls.tsv` |
 | Reads | GBZ-base **GAF-base** `.gaf.db`, one file or one per contig (`{contig}` in the URL), plus a small companion of wide-spanning reads | `gafsort reads.gaf.gz \| bgzip > sorted.gaf.gz`, `graphoscope-index split -o wide.gaf sorted.gaf.gz > main.gaf`, `gaf2db --ref-free graph.gbz` each, then `graphoscope-index compact *.gaf.db`. From GAM: `vg convert --gam-to-gaf`, or this repo's `crates/tracks` `gam2gaf --gbz graph.gbz reads.gam` where vg isn't installed |
+
+**The reads must be aligned to the graph you view.** Node ids mean nothing in another
+build, so Graphoscope checks (`src/lib/reads/graphCheck.ts`): a GAF record's walk length
+must equal the sum of its nodes' lengths in the graph shown, and a coverage track cannot
+leave more of a node uncovered than the node has. A mismatch shows a red warning in the
+Sample tab of the sidebar (and in `window.graphoscope.warnings`) instead of a convincing wrong picture.
+HG002's example reads are on the `hprc-v2.1-mc-grch38-eval` benchmark build, not the
+stock graph: on the stock one, 48 of 162 nodes of a 3 kb window fail the coverage check
+and every read fails the length check.
 
 A GAF-base straight from `gaf2db` works too, but slowly from a remote host, for three
 reasons these steps remove:

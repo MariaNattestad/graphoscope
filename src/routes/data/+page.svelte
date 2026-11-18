@@ -1,0 +1,556 @@
+<script lang="ts">
+	// How to bring a sample's reads and variant calls: what to make, in which
+	// order, and the one rule that matters (the graph the reads were aligned to
+	// is the graph you view). Linked from the query menu and from the warning
+	// shown when reads do not fit the graph.
+	import { base } from '$app/paths';
+	import { pageTitle } from '$lib/pageTitle';
+
+	const HOSTED = 'https://graphoscope-data.s3.us-west-2.amazonaws.com/hprc-v2.1/dataset.json';
+	const example = `${base}/?dataset=${HOSTED}&sample=HG002&locus=chr20:1559000-1562000&pileup=1`;
+</script>
+
+<svelte:head>
+	<title>{pageTitle('Reads and variant calls over a pangenome graph: what to bring · Graphoscope')}</title>
+	<meta
+		name="description"
+		content="What Graphoscope needs to lay a sample's sequencing reads and variant calls over an HPRC pangenome graph: which files, how to build them, and why the reads must be aligned to the graph you view."
+	/>
+</svelte:head>
+
+<main>
+	<p class="back"><a href="{base}/">← Back to Graphoscope</a></p>
+	<h1>Reads and variant calls over the graph</h1>
+	<p class="lead">
+		Graphoscope draws a sample's reads and calls on the pangenome itself: a ribbon of read depth along every
+		node, every link as thick as the reads that cross it, a pileup of reads base by base, and the sample's
+		variant calls as dots. None of it is needed to view the graph. <b>Bring only what you have</b>; each
+		file adds one thing, and the rest simply isn't drawn.
+	</p>
+
+	<h2>What you need</h2>
+	<div class="diagram-wrap">
+		<svg viewBox="0 0 760 452" role="img" aria-labelledby="dg-title dg-desc" class="diagram">
+			<title id="dg-title">What Graphoscope needs, from sequencing reads to a link</title>
+			<desc id="dg-desc"
+				>Reads are aligned to a graph. The same alignments become up to three optional files: reads,
+				coverage and calls. They sit on a static host, a dataset manifest names them, and a Graphoscope
+				link opens them. The graph the reads were aligned to must be the graph you view.</desc
+			>
+			<defs>
+				<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+					<path d="M0 1 L9 5 L0 9 z" class="arrowhead" />
+				</marker>
+			</defs>
+
+			<!-- Row 1: graph, aligner, reads -->
+			<rect x="20" y="20" width="220" height="74" rx="10" class="box graph" />
+			<text x="130" y="44" class="t b">Graph</text>
+			<text x="130" y="62" class="t s">HPRC GRCh38 or CHM13: built in</text>
+			<text x="130" y="78" class="t s">or your own .gbz → .gbz.db</text>
+
+			<rect x="270" y="20" width="220" height="74" rx="10" class="box" />
+			<text x="380" y="44" class="t b">Align the reads</text>
+			<text x="380" y="62" class="t s">vg giraffe -Z graph.gbz</text>
+			<text x="380" y="78" class="t s">→ alignments (GAF or GAM)</text>
+
+			<rect x="520" y="20" width="220" height="74" rx="10" class="box" />
+			<text x="630" y="44" class="t b">Sequencing reads</text>
+			<text x="630" y="62" class="t s">FASTQ, short or long</text>
+			<text x="630" y="78" class="t s">of one sample</text>
+
+			<path d="M240 57 H268" class="line same" marker-end="url(#ar)" />
+			<path d="M520 57 H492" class="line" marker-end="url(#ar)" />
+			<rect x="196" y="100" width="170" height="24" rx="12" class="pill-warn" />
+			<text x="281" y="116" class="t s w">same graph, same node IDs</text>
+			<path d="M130 94 V112 H196" class="line same" fill="none" />
+			<path d="M366 112 H380 V94" class="line same" fill="none" />
+
+			<!-- Row 2: the three outputs -->
+			<path d="M380 94 V134" class="line hid" />
+			<path d="M130 146 H630" class="line" fill="none" />
+			<path d="M380 126 V146" class="line" />
+			<path d="M130 146 V160" class="line" marker-end="url(#ar)" />
+			<path d="M380 146 V160" class="line" marker-end="url(#ar)" />
+			<path d="M630 146 V160" class="line" marker-end="url(#ar)" />
+
+			<rect x="20" y="162" width="220" height="92" rx="10" class="box opt" />
+			<text x="130" y="186" class="t b">reads.gaf.db</text>
+			<text x="130" y="204" class="t s">gafsort · gaf2db --ref-free</text>
+			<text x="130" y="224" class="t get">Pileup: every read,</text>
+			<text x="130" y="240" class="t get">base by base</text>
+
+			<rect x="270" y="162" width="220" height="92" rx="10" class="box opt" />
+			<text x="380" y="186" class="t b">sample.cov.db</text>
+			<text x="380" y="204" class="t s">graphoscope-index coverage</text>
+			<text x="380" y="224" class="t get">Depth ribbons and read counts</text>
+			<text x="380" y="240" class="t get">on links, at any zoom</text>
+
+			<rect x="520" y="162" width="220" height="92" rx="10" class="box opt" />
+			<text x="630" y="186" class="t b">sample.calls.db</text>
+			<text x="630" y="204" class="t s">pgcall → graphoscope-index calls</text>
+			<text x="630" y="224" class="t get">Variant dots and the call list,</text>
+			<text x="630" y="240" class="t get">new to the pangenome or not</text>
+
+			<text x="20" y="152" class="t tag" text-anchor="start">each one optional</text>
+
+			<!-- Row 3: host -->
+			<path d="M130 254 V286" class="line" marker-end="url(#ar)" />
+			<path d="M380 254 V286" class="line" marker-end="url(#ar)" />
+			<path d="M630 254 V286" class="line" marker-end="url(#ar)" />
+			<rect x="20" y="288" width="720" height="50" rx="10" class="box host" />
+			<text x="380" y="311" class="t b">A static file host</text>
+			<text x="380" y="328" class="t s">S3, GitHub Pages, any server that allows CORS and Range requests: no backend, nothing uploaded to us</text>
+
+			<!-- Row 4: manifest and link -->
+			<path d="M200 338 V368" class="line" marker-end="url(#ar)" />
+			<rect x="20" y="370" width="360" height="64" rx="10" class="box" />
+			<text x="200" y="394" class="t b">dataset.json</text>
+			<text x="200" y="412" class="t s">one small file that names all of the above</text>
+			<path d="M380 402 H408" class="line" marker-end="url(#ar)" />
+			<rect x="410" y="370" width="330" height="64" rx="10" class="box link" />
+			<text x="575" y="394" class="t b link-t">Graphoscope link</text>
+			<text x="575" y="412" class="t s link-t">/?dataset=…/dataset.json&amp;locus=…</text>
+		</svg>
+	</div>
+
+	<table>
+		<thead>
+			<tr><th>File</th><th>Needed?</th><th>What you get</th></tr>
+		</thead>
+		<tbody>
+			<tr>
+				<td><b>Graph</b></td>
+				<td>Always, but the two HPRC graphs are built in</td>
+				<td>The picture the rest is drawn on. It must be the graph the reads were aligned to
+					(<a href="#match">more below</a>).</td>
+			</tr>
+			<tr>
+				<td><b>Reads</b> <code>.gaf.db</code></td>
+				<td>Optional</td>
+				<td>The pileup. Alone, it also gives depth for windows up to 500 kb.</td>
+			</tr>
+			<tr>
+				<td><b>Coverage</b> <code>.cov.db</code></td>
+				<td>Optional, recommended</td>
+				<td>Depth ribbons at any width, in a few requests. Reads are then fetched only when the pileup opens.</td>
+			</tr>
+			<tr>
+				<td><b>Calls</b> <code>.calls.db</code></td>
+				<td>Optional</td>
+				<td>Variant dots on the graph and a list of them, each marked as already in the pangenome or new to it.</td>
+			</tr>
+		</tbody>
+	</table>
+
+	<div class="pair">
+		<figure>
+			<img
+				src="{base}/data/reads-sirpb1.png"
+				alt="HG002 reads over the HPRC graph at SIRPB1: depth ribbons, a deletion arc taken by 14 reads, and call dots"
+			/>
+			<figcaption>
+				<b>Coverage and calls.</b> A 33 kb stretch with no reads under it, and 14 reads on the deletion
+				arc: both copies carry the deletion. Dots are calls.
+			</figcaption>
+		</figure>
+		<figure>
+			<img
+				src="{base}/data/reads-call-pileup.png"
+				alt="A heterozygous call and the pileup of reads under it, the reads that carry it in gold"
+			/>
+			<figcaption>
+				<b>Reads.</b> The pileup under a heterozygous call: reads lying on an allele off the reference are
+				gold, and carry the next variant too.
+			</figcaption>
+		</figure>
+	</div>
+
+	<p>
+		Try one that is built: <a href={example}>HG002, 40× Illumina, on a 3 kb stretch of chr20</a> (reads, coverage
+		and calls, streamed by range request: a few hundred kB for the window, out of 40 GB of files).
+	</p>
+
+	<h2 id="match">Use the graph the reads were aligned to</h2>
+	<p>
+		Reads, coverage and calls say <i>where</i> by node number, and a node number means nothing in another
+		graph: the same number is a different stretch of sequence in another build, another release, or the
+		same release rebuilt without a sample. So whatever you view them on has to be the graph the aligner
+		used, down to the node IDs.
+	</p>
+
+	<div class="diagram-wrap">
+		<svg viewBox="0 0 760 150" role="img" aria-label="The same reads over two graphs: node 7 is 104 bp in one and 112 bp in the other" class="diagram">
+			<rect x="20" y="14" width="350" height="122" rx="10" class="box ok" />
+			<text x="195" y="36" class="t b">Aligned to this graph: it fits</text>
+			<rect x="40" y="52" width="60" height="22" rx="4" class="seg" />
+			<rect x="104" y="52" width="104" height="22" rx="4" class="seg hot" />
+			<rect x="212" y="52" width="60" height="22" rx="4" class="seg" />
+			<text x="70" y="68" class="t s">6</text>
+			<text x="156" y="68" class="t s">7 · 104 bp</text>
+			<text x="242" y="68" class="t s">8</text>
+			<rect x="104" y="84" width="104" height="8" rx="3" class="read" />
+			<text x="195" y="116" class="t s">the read says its walk is 104 bp;</text>
+			<text x="195" y="130" class="t s">node 7 is 104 bp. Drawn.</text>
+
+			<rect x="390" y="14" width="350" height="122" rx="10" class="box bad" />
+			<text x="565" y="36" class="t b w">Another graph: flagged</text>
+			<rect x="410" y="52" width="60" height="22" rx="4" class="seg" />
+			<rect x="474" y="52" width="112" height="22" rx="4" class="seg hot" />
+			<rect x="590" y="52" width="60" height="22" rx="4" class="seg" />
+			<text x="440" y="68" class="t s">6</text>
+			<text x="530" y="68" class="t s">7 · 112 bp</text>
+			<text x="620" y="68" class="t s">8</text>
+			<rect x="474" y="84" width="104" height="8" rx="3" class="read" />
+			<text x="565" y="116" class="t s w">the read says 104 bp; node 7 here is 112 bp.</text>
+			<text x="565" y="130" class="t s w">The read cannot have come from this node.</text>
+		</svg>
+	</div>
+
+	<p>
+		Graphoscope checks this itself. Every alignment records the length of the walk it was aligned to, and in
+		the right graph that is exactly the sum of the nodes' lengths. If the reads on a window disagree with the
+		graph shown, the Sample tab says so in red, with one read as the example, instead of drawing a picture
+		that looks right and is not. Coverage is checked the same way, against the bases its reads left
+		uncovered on each node.
+	</p>
+
+	<table>
+		<thead>
+			<tr><th>Graph</th><th>Reads aligned to it fit</th></tr>
+		</thead>
+		<tbody>
+			<tr>
+				<td><b>GRCh38-based</b> (built in)<br /><code>hprc-v2.1-mc-grch38.gbz</code></td>
+				<td>Align to this file (<a href="https://human-pangenomics.s3.amazonaws.com/pangenomes/freeze/release2/minigraph-cactus/v2.1/hprc-v2.1-mc-grch38/hprc-v2.1-mc-grch38.gbz">in the HPRC bucket</a>).
+					The release also publishes a <code>.d46</code> build with ready-made giraffe indexes: reads aligned to
+					that one fit only if its node IDs are this graph's. Graphoscope will tell you; if not, make its
+					database too (<code>gbz2db</code>) and give it as the Graph.</td>
+			</tr>
+			<tr>
+				<td><b>CHM13-based</b> (built in)<br /><code>hprc-v2.1-mc-chm13.gbz</code></td>
+				<td>Likewise, from <code>hprc-v2.1-mc-chm13/</code>. Choose <i>CHM13-based</i> in the query menu.</td>
+			</tr>
+			<tr>
+				<td><b>Any other GBZ</b>: a benchmark build, a haplotype-sampled graph, your own</td>
+				<td>Make its database with <code>gbz2db graph.gbz</code>, host it, and give its URL as the
+					<b>Graph</b> (or in the manifest). Alignments to the same GBZ fit; the stock HPRC graph does not.</td>
+			</tr>
+		</tbody>
+	</table>
+	<p class="note">
+		The HG002 example above was aligned to a benchmark build of the release (<code>hprc-v2.1-mc-grch38-eval</code>),
+		not to the stock <code>hprc-v2.1-mc-grch38</code>, so its manifest carries that graph's database. Put the same
+		reads on the stock graph and Graphoscope flags every one.
+	</p>
+
+	<h2>Make the files</h2>
+	<p>
+		The tools are GBZ-base's <code>gafsort</code>, <code>gaf2db</code> and <code>gbz2db</code>
+		(<code>cargo install gbz-base</code>), and <code>graphoscope-index</code> from this project's
+		<code>crates/tracks</code> (<code>cargo build --release</code>). One script runs the whole chain for a
+		sample and writes the manifest.
+	</p>
+	<ol class="steps">
+		<li>
+			<b>Align</b> to the GBZ you will view. Skip this if you already have alignments (GAF or GAM).
+			<pre>vg giraffe -Z graph.gbz -m graph.min -d graph.dist -f r1.fq.gz -f r2.fq.gz -o gaf | gzip &gt; HG002.gaf.gz</pre>
+		</li>
+		<li>
+			<b>Call variants on the same alignments</b>, if you want calls. Graphoscope reads the graph-coordinate
+			table <code>pgcall</code> writes, because a VCF can only place a call on a linear reference, and a
+			call can carry a base the graph has no walk for.
+		</li>
+		<li>
+			<b>Build the tracks.</b> <code>--gbz</code> stores node sequences inside the reads database, which
+			makes the pileup fast from a remote host. Leave out what you do not have:
+			<pre>scripts/index-sample.sh --sample HG002 --out out/ \
+    --graph https://example.org/graph.gbz.db --reference grch38 \
+    --gbz graph.gbz \
+    --reads all=HG002.gaf.gz \
+    --calls HG002.calls.tsv</pre>
+			One file per chromosome works too: <code>--reads chr20=…gaf.gz --reads chr21=…</code>.
+		</li>
+		<li>
+			<b>Host them.</b> Any static host works if it allows CORS, answers Range requests and does not
+			compress <code>.db</code> files. For S3, <code>scripts/publish-dataset.sh BUCKET out/ PREFIX --public</code> sets
+			that up and prints the manifest's URL. Check a file by hand:
+			<pre>curl -sI -H 'Range: bytes=0-99' -H 'Origin: https://graphoscope.omgenomics.com' URL \
+  | grep -iE '^HTTP|content-range|access-control-allow-origin'</pre>
+			Expect <code>206</code>, a <code>content-range</code> and an <code>access-control-allow-origin</code>.
+		</li>
+		<li>
+			<b>Open it.</b> In the query menu, paste the manifest's URL under <i>Reads and variant calls</i>, or link to it:
+			<pre>{base}/?dataset=https://example.org/dataset.json&amp;locus=chr20:1559000-1562000</pre>
+		</li>
+	</ol>
+
+	<h2>Files you already have, not a manifest</h2>
+	<p>
+		The query menu also takes each file by itself, as a URL or a file picked from your computer (read in place,
+		never uploaded). A <code>.calls.tsv</code> straight from pgcall works without any indexing. The same files
+		can be linked with <code>reads=</code>, <code>coverage=</code>, <code>calls=</code>, <code>db=</code>
+		and <code>sample=</code>; <a href="{base}/llms.txt">llms.txt</a> lists every parameter.
+	</p>
+</main>
+
+<style>
+	main {
+		max-width: 800px;
+		margin: 0 auto;
+		padding: 1.5rem 16px 4rem;
+		font-family: system-ui, sans-serif;
+		color: #444;
+		line-height: 1.6;
+	}
+	h1 {
+		font-size: 1.5rem;
+		color: #1f2430;
+		margin: 0.2rem 0 0.8rem;
+	}
+	h2 {
+		margin: 2rem 0 0.6rem;
+		font-size: 1.15rem;
+		color: #1f2430;
+	}
+	.back {
+		margin: 0 0 1rem;
+		font-size: 0.9rem;
+	}
+	.lead {
+		font-size: 1rem;
+		color: #1f2430;
+		margin: 0;
+	}
+	p,
+	td,
+	li {
+		font-size: 0.93rem;
+	}
+	.note {
+		color: #5b6270;
+		background: #f6f4fb;
+		border-left: 3px solid #a78bfa;
+		padding: 0.5rem 0.75rem;
+		border-radius: 0 6px 6px 0;
+	}
+	code {
+		font-size: 0.85em;
+		background: #f1f2f5;
+		padding: 0.05em 0.3em;
+		border-radius: 4px;
+	}
+	pre {
+		margin: 0.5rem 0;
+		padding: 0.6rem 0.75rem;
+		background: #14171f;
+		color: #e5e7eb;
+		border-radius: 8px;
+		overflow-x: auto;
+		font-size: 0.8rem;
+		line-height: 1.5;
+	}
+	table {
+		width: 100%;
+		border-collapse: collapse;
+		margin: 1rem 0;
+	}
+	th {
+		text-align: left;
+		font-size: 0.78rem;
+		text-transform: uppercase;
+		letter-spacing: 0.04em;
+		color: #6b7280;
+	}
+	th,
+	td {
+		padding: 0.5rem 0.6rem;
+		border-bottom: 1px solid #e5e7eb;
+		vertical-align: top;
+	}
+	.steps li {
+		margin-bottom: 0.9rem;
+	}
+	.pair {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 1rem;
+	}
+	@media (max-width: 640px) {
+		.pair {
+			grid-template-columns: 1fr;
+		}
+	}
+	figure {
+		margin: 0.6rem 0;
+	}
+	figure img {
+		width: 100%;
+		border: 1px solid #e5e7eb;
+		border-radius: 8px;
+	}
+	figcaption {
+		font-size: 0.8rem;
+		color: #6b7280;
+		margin-top: 0.3rem;
+		line-height: 1.45;
+	}
+
+	/* the diagrams */
+	.diagram-wrap {
+		margin: 1rem 0;
+		overflow-x: auto;
+	}
+	.diagram {
+		width: 100%;
+		min-width: 560px;
+		height: auto;
+		font-family: system-ui, sans-serif;
+	}
+	.box {
+		fill: #fff;
+		stroke: #c4b5fd;
+		stroke-width: 1.5;
+	}
+	.box.graph {
+		fill: #f5f3ff;
+		stroke: #7c3aed;
+		stroke-width: 2;
+	}
+	.box.opt {
+		fill: #f0fbfd;
+		stroke: #0e7490;
+		stroke-dasharray: 5 3;
+	}
+	.box.host {
+		fill: #f8fafc;
+		stroke: #94a3b8;
+	}
+	.box.link {
+		fill: #6d28d9;
+		stroke: #4c1d95;
+	}
+	.box.ok {
+		fill: #f7fee7;
+		stroke: #84cc16;
+	}
+	.box.bad {
+		fill: #fef2f2;
+		stroke: #ef4444;
+	}
+	.seg {
+		fill: #cbd5e1;
+	}
+	.seg.hot {
+		fill: #a5b4fc;
+	}
+	.read {
+		fill: #22d3ee;
+	}
+	.line {
+		stroke: #6b7280;
+		stroke-width: 1.5;
+		fill: none;
+	}
+	.line.same {
+		stroke: #dc2626;
+		stroke-width: 2;
+	}
+	.line.hid {
+		stroke: none;
+	}
+	.arrowhead {
+		fill: #6b7280;
+	}
+	.pill-warn {
+		fill: #fef2f2;
+		stroke: #dc2626;
+	}
+	.t {
+		text-anchor: middle;
+		fill: #374151;
+		font-size: 13px;
+	}
+	.t.b {
+		font-weight: 700;
+		font-size: 14px;
+		fill: #1f2430;
+	}
+	.t.s {
+		font-size: 12px;
+		fill: #4b5563;
+	}
+	.t.get {
+		font-size: 12px;
+		fill: #0e7490;
+		font-weight: 600;
+	}
+	.t.w {
+		fill: #991b1b;
+	}
+	.t.tag {
+		text-anchor: start;
+		font-size: 11px;
+		fill: #0e7490;
+		font-style: italic;
+	}
+	.t.link-t {
+		fill: #fff;
+	}
+
+	@media (prefers-color-scheme: dark) {
+		main {
+			color: #cbd5e1;
+		}
+		h1,
+		h2,
+		.lead {
+			color: #f1f5f9;
+		}
+		code {
+			background: #1e2430;
+		}
+		.note {
+			background: #1b1730;
+			color: #cbd5e1;
+		}
+		th,
+		td {
+			border-color: #2a3140;
+		}
+		.box {
+			fill: #1a1f2b;
+		}
+		.box.graph {
+			fill: #231a3d;
+		}
+		.box.opt {
+			fill: #10252b;
+		}
+		.box.host {
+			fill: #1a1f2b;
+		}
+		.box.ok {
+			fill: #1c2a10;
+		}
+		.box.bad {
+			fill: #331616;
+		}
+		.t,
+		.t.s {
+			fill: #cbd5e1;
+		}
+		.t.b {
+			fill: #f1f5f9;
+		}
+		.t.get {
+			fill: #67e8f9;
+		}
+		.t.w {
+			fill: #fca5a5;
+		}
+		.pill-warn {
+			fill: #331616;
+		}
+	}
+</style>

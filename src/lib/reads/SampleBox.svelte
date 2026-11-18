@@ -1,6 +1,7 @@
 <script lang="ts">
 	// Sidebar box for a sample laid over the graph: what was loaded, the switch for
 	// the depth ribbons, the door to the pileup, and the list of calls.
+	import { base } from '$app/paths';
 	import type { SampleData } from './sample';
 	import { LOW_MAPQ, type ReadTrack } from './model';
 	import { callPosition, type SiteCall } from './calls';
@@ -41,6 +42,14 @@
 		<span class="title">Sample</span>
 		<span class="name" title={sample.label}>{sample.label}</span>
 	</div>
+
+	{#if sample.graphMismatch}
+		<div class="line warn mismatch" role="alert">
+			<b>Not the graph these were aligned to.</b>
+			{sample.graphMismatch}
+			<a href="{base}/data#match" target="_blank" rel="noopener">Which graph to use →</a>
+		</div>
+	{/if}
 
 	{#if sample.coverageStatus === 'loading' || (sample.readsStatus === 'loading' && !track)}
 		<div class="line"><span class="spin"></span> fetching {sample.coverageStatus === 'loading' ? 'coverage' : 'reads'} on this window…</div>
@@ -186,6 +195,15 @@
 		border: 1px solid #fde68a;
 		border-radius: 6px;
 		padding: 0.3rem 0.4rem;
+	}
+	.line.mismatch {
+		color: #7f1d1d;
+		background: #fef2f2;
+		border-color: #fca5a5;
+	}
+	.line.mismatch a {
+		color: inherit;
+		font-weight: 600;
 	}
 	.check {
 		display: flex;
