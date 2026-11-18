@@ -126,7 +126,10 @@
 								class:novel={c.novel === true}
 								class:het={!c.hom}
 							></i>
-							<span class="pos">{callPosition(c)?.toLocaleString() ?? c.call.startNode}</span>
+							<!-- 0-based, like every coordinate in the graph view; a VCF's POS is one more. -->
+							<span class="pos" title={c.refStart != null ? `VCF POS ${callPosition(c)?.toLocaleString()} (1-based)` : undefined}
+								>{c.refStart != null ? ((callPosition(c) ?? 1) - 1).toLocaleString() : c.call.startNode}</span
+							>
 							<span class="what"
 								>{[...new Set(c.alleles.filter((a) => a.change.kind !== 'ref').map((a) => a.change.label))].join(
 									' / '

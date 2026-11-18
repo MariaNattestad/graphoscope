@@ -2,7 +2,7 @@
 	// The inspector's readout for one variant call: the sample's two alleles over
 	// the site, what each does to the reference, and how many of the pangenome's
 	// haplotypes carry each one.
-	import type { SiteCall } from './calls';
+	import { callPosition, type SiteCall } from './calls';
 
 	let {
 		site,
@@ -31,7 +31,9 @@
 	<span class="zyg">{zygosity} in {sampleLabel}</span>
 	{#if site.refStart != null && contig}
 		<span class="f"><span class="k">site</span>
-			<span class="mono">{contig}:{(site.refStart + 1).toLocaleString()}{site.refEnd != null && site.refEnd - site.refStart > 1 ? `–${site.refEnd.toLocaleString()}` : ''}</span></span>
+			<span class="mono">{contig}:{site.refStart.toLocaleString()}{site.refEnd != null ? `–${site.refEnd.toLocaleString()}` : ''}</span></span>
+		<span class="f"><span class="k">VCF POS</span>
+			<span class="mono">{callPosition(site)?.toLocaleString()}</span></span>
 	{/if}
 	<span class="f"><span class="k">node</span>
 		<span class="mono">{site.call.startNode}{site.call.startOrient} : {site.call.startOffset}</span>

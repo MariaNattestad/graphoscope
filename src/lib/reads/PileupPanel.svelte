@@ -421,7 +421,7 @@
 			ctx.fillStyle = b.isBackbone ? theme.rulerText : lightMode ? '#0e7490' : '#67e8f9';
 			ctx.textAlign = 'left';
 			if (x0 + 3 > lastRight) {
-				const coord = b.isBackbone && b.refStart != null && x1 - x0 > 110 ? `  ${(b.refStart + 1).toLocaleString()}` : '';
+				const coord = b.isBackbone && b.refStart != null && x1 - x0 > 110 ? `  ${b.refStart.toLocaleString()}` : '';
 				const text = `${b.simpleName}${coord}`;
 				ctx.fillText(text, x0 + 3, 11);
 				lastRight = x0 + 3 + ctx.measureText(text).width + 6;
@@ -696,7 +696,7 @@
 			const j = col - b.colStart;
 			const where =
 				b.isBackbone && b.refStart != null && grid?.contig
-					? ` · ${grid.contig}:${(b.refStart + j + 1).toLocaleString()}`
+					? ` · ${grid.contig}:${(b.refStart + j).toLocaleString()}`
 					: b.isBackbone
 						? ''
 						: ' · not on the reference';
