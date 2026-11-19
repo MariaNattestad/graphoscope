@@ -19,6 +19,8 @@ export interface VcfWindow {
 	samples: string[];
 	/** The contig name the VCF uses, null when it has none for this one. */
 	contig: string | null;
+	/** Every contig the VCF has records on (from its index, or read whole). */
+	contigs: string[];
 	/** Read by range requests through an index, or whole. */
 	indexed: boolean;
 }
@@ -195,6 +197,7 @@ export async function readVcfWindow(
 		sample: sampleIdx >= 0 ? src.samples[sampleIdx] : null,
 		samples: src.samples,
 		contig: name,
+		contigs: src.names,
 		indexed: src.indexed
 	};
 }

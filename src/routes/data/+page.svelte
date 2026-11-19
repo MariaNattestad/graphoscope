@@ -8,6 +8,7 @@
 
 	const HOSTED = 'https://graphoscope-data.s3.us-west-2.amazonaws.com/hprc-v2.1/dataset.json';
 	const example = `${base}/?dataset=${HOSTED}&sample=HG002&locus=chr20:1559000-1562000&pileup=1`;
+	const exampleVcf = `${base}/?dataset=${HOSTED.replace('dataset.json', 'dataset-deepvariant.json')}&sample=HG002&locus=chr20:1559000-1562000&pileup=1`;
 </script>
 
 <svelte:head>
@@ -171,7 +172,9 @@
 
 	<p>
 		Try one that is built: <a href={example}>HG002, 40× Illumina, on a 3 kb stretch of chr20</a> (reads, coverage
-		and calls, streamed by range request: a few hundred kB for the window, out of 40 GB of files).
+		and calls, streamed by range request: a few hundred kB for the window, out of 40 GB of files). Or the same reads
+		with <a href={exampleVcf}>calls from an ordinary VCF</a>: pangenome-aware DeepVariant 1.10 run on these
+		alignments (chr20), drawn in a band along the reference.
 	</p>
 
 	<h2 id="match">Use the graph the reads were aligned to</h2>

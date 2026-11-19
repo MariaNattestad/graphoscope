@@ -62,6 +62,13 @@
 	// where the pangenome is actually interesting. MLPH is the same locus the /gfa
 	// page ships as a bundled example, so the two entry points share a gene.
 	const EXAMPLE_GENES = ['HLA-A', 'AMY1A', 'SMN1', 'CYP2D6', 'LPA', 'MUC5B', 'C4A', 'MLPH'];
+	// The DeepVariant example's VCF covers chr20 only, so with it loaded the chips
+	// are chr20 genes instead. Picked on that dataset for the most graph left after
+	// simplification and many calls in the window: CHRNA4 89 nodes, 138 calls (with
+	// five indels of 20 bp or more); NTSR1 38, 149; SIRPB1 the locus the example
+	// opens on, 264 calls; PLCG1 12, 60; BCL2L1 9, 73; GNAS 4, 61; PRNP, 28.
+	const DV_EXAMPLE_DATASET = 'dataset-deepvariant.json';
+	const EXAMPLE_GENES_CHR20 = ['CHRNA4', 'NTSR1', 'SIRPB1', 'PLCG1', 'BCL2L1', 'GNAS', 'PRNP'];
 
 	let graphId = $state<GraphId>('grch38');
 	const graph = $derived(GRAPHS.find((g) => g.id === graphId)!);
@@ -83,6 +90,7 @@
 	let moreToggled = $state<boolean | null>(null);
 	// A dataset manifest names all of the above in one URL (src/lib/reads/dataset.ts).
 	let datasetUrl = $state('');
+	const chr20Examples = $derived(datasetUrl.split(/[?#]/)[0].endsWith(DV_EXAMPLE_DATASET));
 	let datasetNote = $state('');
 	let datasetKey = '';
 	let readsContigs: string[] | undefined;
@@ -216,8 +224,11 @@
 
 	// HG002 40x Illumina over the HPRC v2.1 graph (a benchmark build, whose graph
 	// database is hosted beside the reads): the whole-genome example of reads and calls.
-	function loadHg002Example() {
-		datasetUrl = 'https://graphoscope-data.s3.us-west-2.amazonaws.com/hprc-v2.1/dataset.json';
+	function loadHg002Example(calls: 'graph' | 'vcf' = 'graph') {
+		// The same reads and coverage either way; the second takes its calls from a
+		// VCF: pangenome-aware DeepVariant 1.10 on these alignments (surjected to
+		// GRCh38), chr20 only.
+		datasetUrl = `https://graphoscope-data.s3.us-west-2.amazonaws.com/hprc-v2.1/${calls === 'vcf' ? DV_EXAMPLE_DATASET : 'dataset.json'}`;
 		datasetKey = '';
 		sampleName = 'HG002';
 		graphId = 'grch38';
@@ -370,7 +381,11 @@
 			);
 			if (id !== vcfRequest) return;
 			const note = !w.contig
-				? `The VCF has no ${locus.contig}, with or without "chr".`
+				? w.contigs.length === 0
+					? 'The VCF has no records.'
+					: `The VCF has no variants on ${locus.contig}: it covers ${
+							w.contigs.length <= 4 ? w.contigs.join(', ') : `${w.contigs.slice(0, 3).join(', ')} and ${w.contigs.length - 3} more`
+						} only.`
 				: !w.indexed
 					? 'Read whole: no .tbi or .csi index was found beside it.'
 					: '';
@@ -1174,8 +1189,10 @@
 							</button>
 						</div>
 						<div class="qp-examples">
-							<span class="ex-lbl">e.g.</span>
-							{#each EXAMPLE_GENES as gene (gene)}
+							<span class="ex-lbl" title={chr20Examples ? 'The DeepVariant VCF has calls on chr20 only' : undefined}
+								>{chr20Examples ? 'e.g. on chr20, where the VCF has calls:' : 'e.g.'}</span
+							>
+							{#each chr20Examples ? EXAMPLE_GENES_CHR20 : EXAMPLE_GENES as gene (gene)}
 								<button class="chip" onclick={() => runExampleGene(gene)} disabled={running}>
 									{gene}
 								</button>
@@ -1216,8 +1233,15 @@
 						</div>
 						<div class="qp-examples">
 							<span class="ex-lbl">e.g.</span>
-							<button class="chip" onclick={loadHg002Example} disabled={running}
+							<button class="chip" onclick={() => loadHg002Example('graph')} disabled={running}
 								>HG002 40× Illumina, whole genome (hosted)</button
+							>
+							<button
+								class="chip"
+								onclick={() => loadHg002Example('vcf')}
+								disabled={running}
+								title="The same reads, with variant calls from a VCF: pangenome-aware DeepVariant 1.10 on these alignments, chr20"
+								>HG002 reads + DeepVariant VCF (chr20)</button
 							>
 						</div>
 						{#if sampleShown}

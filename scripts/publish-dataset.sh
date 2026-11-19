@@ -64,6 +64,11 @@ fi
 # stored bytes.
 aws s3 sync "$DIR" "s3://$BUCKET/${PREFIX:+$PREFIX/}" --exclude '*' \
 	--include '*.db' --content-type application/octet-stream --no-progress
+# A VCF stays bgzipped as it is (the browser reads its blocks by range), next to
+# its tabix or CSI index.
+aws s3 sync "$DIR" "s3://$BUCKET/${PREFIX:+$PREFIX/}" --exclude '*' \
+	--include '*.vcf.gz' --include '*.vcf.bgz' --include '*.tbi' --include '*.csi' \
+	--content-type application/octet-stream --no-progress
 aws s3 sync "$DIR" "s3://$BUCKET/${PREFIX:+$PREFIX/}" --exclude '*' \
 	--include '*.json' --content-type application/json --cache-control 'max-age=300' --no-progress
 
