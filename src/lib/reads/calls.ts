@@ -31,6 +31,22 @@ export interface GraphCall {
 	gq: number;
 	qual: number;
 	depth: number;
+	/** Set for a call read from a vg VCF record (placed by its graph coordinates):
+	 * the record's own CHROM:POS, its ID, and gRef nesting. */
+	vcf?: {
+		contig: string;
+		pos: number;
+		id: string;
+		/** The record's REF, spelled with the site's two flanking bases like the alleles. */
+		ref: string;
+		/** One copy has no allele at the site (GT `.|1`): inside an insertion,
+		 * the haplotype that doesn't carry the insertion. Both alleles are then
+		 * the one copy's. */
+		oneCopy: boolean;
+		/** Insertions deep (gRef CH), and the top-level site it hangs off. */
+		ch: number | null;
+		anchor: { contig: string; start: number; end: number } | null;
+	};
 }
 
 export function parseCalls(text: string): GraphCall[] {
@@ -55,6 +71,99 @@ export function parseCalls(text: string): GraphCall[] {
 		});
 	}
 	return calls;
+}
+
+/**
+ * A vg VCF record as a call on the graph, placed by its boundary nodes rather than
+ * its CHROM:POS. The site runs from the last base of the start node to the first
+ * base of the end node, so every allele is spelled with those two flanking bases
+ * (vg leaves them out, but pads with the first when an allele would be empty).
+ * `base` reads one base of an original node on the given strand; null when the
+ * record has no graph coordinates, the sample carries no allele, or the boundary
+ * nodes aren't in the graph.
+ */
+export function vcfGraphCall(
+	v: {
+		key: string;
+		contig: string;
+		pos: number;
+		id: string;
+		ref: string;
+		alts: string[];
+		gt: number[] | null;
+		qual: number | null;
+		gq: number | null;
+		dp: number | null;
+		graph: {
+			start: { id: string; orient: Orient };
+			end: { id: string; orient: Orient };
+			walks: ({ id: string; orient: Orient }[] | null)[] | null;
+			nest: { ch: number; rc: string | null; rs: number | null; rd: number | null } | null;
+		} | null;
+	},
+	base: (node: string, orient: Orient, offset: number) => string | null,
+	nodeLen: (node: string) => number | undefined
+): GraphCall | null {
+	const g = v.graph;
+	if (!g || !v.gt) return null;
+	const aLen = nodeLen(g.start.id);
+	if (aLen == null || nodeLen(g.end.id) == null) return null;
+	const lastA = base(g.start.id, g.start.orient, aLen - 1);
+	const firstB = base(g.end.id, g.end.orient, 0);
+	if (!lastA || !firstB) return null;
+	const seqs = [v.ref, ...v.alts.map((a) => a.toUpperCase())];
+	if (seqs.some((a) => /[<\[\]*.]/.test(a))) return null;
+	// Padded: REF is one base longer than the interior of its node walk, or
+	// (without AT) every allele starts with the start node's last base and
+	// they differ in length.
+	let padded: boolean;
+	const refWalk = g.walks?.[0];
+	let inner: number | null = null;
+	if (refWalk && refWalk.length >= 2) {
+		inner = 0;
+		for (let i = 1; i < refWalk.length - 1; i++) {
+			const l = nodeLen(refWalk[i].id);
+			if (l == null) {
+				inner = null;
+				break;
+			}
+			inner += l;
+		}
+	}
+	if (inner != null) padded = v.ref.length === inner + 1;
+	else padded = new Set(seqs.map((a) => a.length)).size > 1 && seqs.every((a) => a[0] === lastA);
+	const spellAllele = (a: string) => (padded ? a : lastA + a) + firstB;
+	const present = v.gt.filter((i) => i >= 0);
+	if (present.length === 0) return null;
+	const oneCopy = present.length === 1;
+	const pick = oneCopy ? [present[0], present[0]] : [present[0], present[1]];
+	if (pick.every((i) => i === 0)) return null;
+	const nest = g.nest;
+	return {
+		key: `vcf:${v.key}`,
+		startNode: g.start.id,
+		startOrient: g.start.orient,
+		startOffset: aLen - 1,
+		endNode: g.end.id,
+		endOrient: g.end.orient,
+		endOffset: 0,
+		alleles: [spellAllele(seqs[pick[0]] ?? v.ref), spellAllele(seqs[pick[1]] ?? v.ref)],
+		gq: v.gq ?? 0,
+		qual: v.qual ?? 0,
+		depth: v.dp ?? 0,
+		vcf: {
+			contig: v.contig,
+			pos: v.pos,
+			id: v.id,
+			ref: spellAllele(v.ref),
+			oneCopy,
+			ch: nest ? nest.ch : null,
+			anchor:
+				nest && nest.rc && nest.rs != null && nest.rd != null
+					? { contig: nest.rc, start: nest.rs, end: nest.rd }
+					: null
+		}
+	};
 }
 
 /** What one allele does to the reference sequence of its site, with the bases
@@ -271,6 +380,9 @@ export function placeCalls(
 			carriers[0] = null;
 			carriers[1] = null;
 		}
+		// A vg record names its own reference allele (on a gRef contig, the
+		// insertion's), which no reference walk crosses.
+		if (!refSeq && call.vcf) refSeq = call.vcf.ref;
 		if (!refSeq && refWalk) {
 			// Without the full graph: the site lies on the reference walk of the graph
 			// on screen, whose merged segments still hold the reference sequence.
@@ -291,10 +403,10 @@ export function placeCalls(
 			carriers: carriers[k]
 		})) as [CalledAllele, CalledAllele];
 		const nonRef = alleles.filter((a) => a.change.kind !== 'ref');
-		const hom = nonRef.length === 2;
+		const hom = nonRef.length === 2 && !call.vcf?.oneCopy;
 		const novel = haplotypes == null ? null : nonRef.some((a) => a.carriers === 0);
 		const names = [...new Set(nonRef.map((a) => a.change.label))];
-		const zyg = !hom ? 'het' : alleles[0].seq === alleles[1].seq ? 'hom' : 'two alt alleles';
+		const zyg = call.vcf?.oneCopy ? 'one copy' : !hom ? 'het' : alleles[0].seq === alleles[1].seq ? 'hom' : 'two alt alleles';
 		const where =
 			novel == null ? '' : novel ? ' · not in the pangenome' : ' · in the pangenome';
 		out.push({

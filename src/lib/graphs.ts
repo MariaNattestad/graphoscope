@@ -25,6 +25,10 @@ export interface GraphDef {
 	dbUrl: string;
 	/** Original public source we indexed. */
 	s3Source: string;
+	/** HPRC's gRef segments table for this graph (same node ids): where each
+	 * `_alt` contig of the gRef cover hangs off the reference. Read when a nested
+	 * gRef VCF is loaded, to find the insertions' contigs in a window. */
+	grefSegsUrl: string;
 }
 
 export const GRAPHS: GraphDef[] = [
@@ -35,7 +39,8 @@ export const GRAPHS: GraphDef[] = [
 		refKey: 'grch38',
 		dbUrl: `${DB_BASE}/hprc-v2.1-mc-grch38/hprc-v2.1-mc-grch38.gbz.db`,
 		s3Source:
-			's3://human-pangenomics/pangenomes/freeze/release2/minigraph-cactus/v2.1/hprc-v2.1-mc-grch38/hprc-v2.1-mc-grch38.gbz'
+			's3://human-pangenomics/pangenomes/freeze/release2/minigraph-cactus/v2.1/hprc-v2.1-mc-grch38/hprc-v2.1-mc-grch38.gbz',
+		grefSegsUrl: `${DB_BASE}/hprc-v2.1-mc-grch38/gref/hprc-v2.1-mc-grch38.gref-segs.tsv.gz`
 	},
 	{
 		id: 'chm13',
@@ -44,7 +49,8 @@ export const GRAPHS: GraphDef[] = [
 		refKey: 'chm13',
 		dbUrl: `${DB_BASE}/hprc-v2.1-mc-chm13/hprc-v2.1-mc-chm13.gbz.db`,
 		s3Source:
-			's3://human-pangenomics/pangenomes/freeze/release2/minigraph-cactus/v2.1/hprc-v2.1-mc-chm13/hprc-v2.1-mc-chm13.gbz'
+			's3://human-pangenomics/pangenomes/freeze/release2/minigraph-cactus/v2.1/hprc-v2.1-mc-chm13/hprc-v2.1-mc-chm13.gbz',
+		grefSegsUrl: `${DB_BASE}/hprc-v2.1-mc-chm13/gref/hprc-v2.1-mc-chm13.gref-segs.tsv.gz`
 	}
 ];
 

@@ -25,7 +25,8 @@
 	import { parseGaf, type ParsedGaf } from '$lib/reads/gaf';
 	import { parseCalls, type GraphCall } from '$lib/reads/calls';
 	import { isVcfName } from '$lib/reads/vcf';
-	import { readVcfWindow, type VcfInput } from '$lib/reads/vcfReader';
+	import { loadGrefSegs, readVcfContigs, readVcfWindow, type VcfInput } from '$lib/reads/vcfReader';
+	import { isAltContig, segsInWindow } from '$lib/gref';
 	import { READS_MAX_BP, READS_QUALITY_MAX_BP, PILEUP_READS_CONTEXT_BP, type SampleData } from '$lib/reads/sample';
 	import { parseTracks } from '$lib/reads/tracks';
 	import { parseDataset, pickSample, readsUrlFor } from '$lib/reads/dataset';
@@ -371,6 +372,8 @@
 
 	// A VCF: the window's variants, by range requests when it is indexed.
 	let vcfRequest = 0;
+	/** Sequence of gRef insertion contigs read per window, at most. */
+	const GREF_MAX_BP = 4_000_000;
 	async function loadVcf(locus: ReturnType<typeof parseLocus>) {
 		const id = ++vcfRequest;
 		const input = isVcf(callsPick) ? vcfInputOf(callsPick) : null;
@@ -389,7 +392,7 @@
 				sampleName.trim() || undefined
 			);
 			if (id !== vcfRequest) return;
-			const note = !w.contig
+			let note = !w.contig
 				? w.contigs.length === 0
 					? 'The VCF has no records.'
 					: `The VCF has no variants on ${locus.contig}: it covers ${
@@ -398,7 +401,32 @@
 				: !w.indexed
 					? 'Read whole: no .tbi or .csi index was found beside it.'
 					: '';
-			vcfData = { variants: w.variants, status: 'ready', sample: w.sample, note };
+			let variants = w.variants;
+			let gref: NonNullable<SampleData['vcf']>['gref'] = null;
+			if (w.hasAltContigs && w.contig) {
+				// A nested gRef VCF (vg deconstruct -a / vg call -A): variants inside
+				// insertions sit on `_alt` contigs, in the insertion's own coordinates.
+				// The graph's segments table says which hang off this window.
+				vcfData = { variants: w.variants, status: 'loading', sample: w.sample, note: 'reading variants inside insertions…' };
+				try {
+					const segs = await loadGrefSegs(graph.grefSegsUrl);
+					const near = segsInWindow(segs, w.contig, Math.max(0, locus.start - contextBp), locus.end + contextBp, GREF_MAX_BP);
+					const r = await readVcfContigs(
+						input,
+						near.segs.map((s) => ({ contig: s.contig, length: s.sourceEnd - s.sourceStart })),
+						sampleName.trim() || undefined
+					);
+					if (id !== vcfRequest) return;
+					variants = [...w.variants, ...r.variants];
+					gref = { segs: near.segs, anchors: r.anchors, skipped: near.dropped };
+					if (near.dropped > 0)
+						note = `${note ? note + ' ' : ''}${near.dropped} more insertion contig${near.dropped === 1 ? '' : 's'} here not read (over ${(GREF_MAX_BP / 1e6).toFixed(0)} Mb).`;
+				} catch (e) {
+					if (id !== vcfRequest) return;
+					note = `${note ? note + ' ' : ''}Variants inside insertions not read: ${e instanceof Error ? e.message : String(e)}`;
+				}
+			}
+			vcfData = { variants, status: 'ready', sample: w.sample, note, gref };
 		} catch (e) {
 			if (id !== vcfRequest) return;
 			vcfData = {
@@ -589,7 +617,12 @@
 									variants: sample.vcf.variants?.length ?? null,
 									sample: sample.vcf.sample,
 									status: sample.vcf.status,
-									note: sample.vcf.note ?? ''
+									note: sample.vcf.note ?? '',
+									// A nested gRef VCF: variants inside insertions, on `_alt` contigs.
+									insideInsertions: sample.vcf.gref
+										? (sample.vcf.variants ?? []).filter((v) => isAltContig(v.contig)).length
+										: null,
+									grefContigs: sample.vcf.gref ? sample.vcf.gref.segs.map((s) => s.contig) : null
 								}
 							: null,
 						graphMismatch: sample.graphMismatch ?? null,

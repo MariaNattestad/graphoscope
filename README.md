@@ -90,6 +90,35 @@ pgcall's variant calls.*
 | ![Reads on a 3.8 kb deletion arc and a 290 bp insertion, pileup below](docs/images/reads-het-deletion.png) | ![A heterozygous CA>TG call: 8 of 458 haplotypes carry it; reads carrying it are gold](docs/images/reads-call-pileup.png) |
 | *26 reads take the 3.8 kb deletion while the reference under it keeps about half its depth; 21 enter a 290 bp insertion. In the pileup, reads on the insertion's own columns are gold.* | *A heterozygous CA>TG: 8 of the 458 haplotypes in the graph spell it. The reads that carry it show it in gold, and carry the next variant too, so the two are on the same chromosome.* |
 
+#### Coordinates off the reference: gRef
+
+A base inside an insertion has no reference coordinate. vg's [Graph Reference (gRef)
+coordinates](https://github.com/vgteam/vg/wiki/Graph-Coordinates-(gRef)) give it one: the
+graph is covered by the reference plus one `_alt` contig per stretch of inserted sequence
+(`chr20_278_alt`), so a base inside an insertion is `chr20_278_alt:26`, the coordinate vg's
+nested VCFs and surjected BAMs use. Graphoscope reports it wherever it knows it:
+
+- **Nodes.** The node inspector gives a node off the reference its gRef span and where its
+  contig branches off the reference, next to the graph coordinate (its node id, or the
+  original nodes a merged one stands for). It comes from the graph's own `gref_` paths
+  (any GFA exported from a gRef graph; try [`/gfa?example=gref&select=11`](https://graphoscope.omgenomics.com/gfa?example=gref&select=11)),
+  or from a nested gRef VCF on the hosted graphs.
+- **Variants inside insertions.** A nested gRef VCF (`vg deconstruct -a`, `vg call -A`,
+  or HPRC's own `*.gref.vcf.gz` beside each hosted graph) puts them on `_alt` contigs, in
+  the insertion's coordinates. Given one as `calls=` on `/experimental`, Graphoscope reads HPRC's gRef
+  segments table to find the `_alt` contigs hanging off the window, reads each, and places
+  every record on the graph's nodes by its `AT` node walks, as a call compared with the
+  pangenome. Its card gives the gRef coordinate, the graph coordinate (`>start>end`, the
+  record's ID) and the reference site the insertion sits in.
+
+```
+/experimental?ref=chm13&locus=chr20:45868700-45869320&simplify=off&sample=HG00621&calls=https://s3-us-west-2.amazonaws.com/human-pangenomics/pangenomes/freeze/release2/minigraph-cactus/v2.1/hprc-v2.1-mc-chm13/gref/hprc-v2.1-mc-chm13.gref.vcf.gz
+```
+
+An 18 kb insertion at chr20:45,869,088 (`chr20_278_alt`): HG00621's 16 variants inside it
+land on the insertion's nodes, and the G>A at `chr20_278_alt:26` is spelled by 69 of the
+70 haplotypes that cross it, as the VCF's AC=69/AN=70 says.
+
 **New to this? The [reads and calls guide](https://graphoscope.omgenomics.com/experimental/guide)
 (`src/routes/experimental/guide/+page.svelte`) draws what you need, which files are optional,
 how to build and host them, and the software we use.** Every file is optional: bring what you have.
@@ -194,7 +223,8 @@ Reads are standard [GAF](https://github.com/vgteam/vg/blob/master/doc/static/GAF
 GAF-base is GBZ-base's own index for them, so the query stays what it was: a few range
 requests into a file on a static host. For calls there is no standard to use. VCF places a
 call on a linear reference path (vg's `AT` tag adds a graph walk only for alleles the graph
-already has), and the edge-based variant catalogues published for pangenomes describe
+already has, and gRef contigs extend the reference into insertions, which Graphoscope
+reads; see [gRef](#coordinates-off-the-reference-gref)), and the edge-based variant catalogues published for pangenomes describe
 variation in the graph, not a new base inside a node. pgcall's table (`start_node
 start_strand start_offset end_node end_strand end_offset allele1 allele2 GQ QUAL DP`) says
 exactly that, so it is read as it is.
@@ -205,6 +235,7 @@ Drop any GFA file on [`/gfa`](https://graphoscope.omgenomics.com/gfa). It
 is parsed in your browser and never uploaded.
 
 - Any format: GFA 1.1 walks, GFA 1.0 paths (vg, odgi), minigraph rGFA, or a bare assembly graph
+- A gRef graph's `gref_` paths give nodes inside insertions their gRef coordinates
 - Pick the reference: any walk or path can be the straight axis
 - Every layout, including a force-directed assembly graph view
 - Click a walk to trace it, or straighten it under the reference
@@ -390,7 +421,17 @@ synthetic fixtures are also what the Rust unit tests assert on
 - **Calls** (`calls.ts`). A site runs from a base on one node to a base on another, with
   the sample's two alleles spelled out over it. Each allele is compared with what every
   haplotype walk of the full graph spells between the same two bases: carried by some
-  haplotypes (how many), or by none.
+  haplotypes (how many), or by none. A vg VCF record (`vcfGraphCall`) becomes such a site
+  from its boundary nodes (ID or `AT`): from the start node's last base to the end node's
+  first, each allele spelled with those two bases (vg pads with the first only when an
+  allele would be empty; a REF one base longer than its `AT` walk's interior is padded).
+- **gRef** (`../gref.ts`). A node → (contig, offset, strand) index, filled from a graph's
+  `gref_` paths, or from a nested VCF's records: the REF `AT` walk lies on CHROM starting
+  at POS (POS+1 when padded). vg writes only sites with variation, so `fillGrefGaps` places
+  the invariant nodes between two records by the one walk whose length is exactly the gap
+  (left alone when two fit, as an SNP's two alleles do). The segments table
+  (`*.gref-segs.tsv.gz`, a few MB per HPRC graph, fetched once) says which `_alt` contigs
+  hang off a window.
 - **Pileup** (`pileup.ts`, `PileupPanel.svelte`). The MSA view's node columns, with reads
   as rows packed like a genome browser's. A read on an allele that is not on the reference
   lies on that allele's columns, and a base is marked only where it differs from the

@@ -5,6 +5,7 @@
 	import type { SampleData } from './sample';
 	import { LOW_MAPQ, type ReadTrack } from './model';
 	import { callPosition, type SiteCall } from './calls';
+	import { fmtGref, isAltContig } from '../gref';
 
 	let {
 		sample,
@@ -17,7 +18,8 @@
 		selectedVariantKey = null,
 		onPileup,
 		onCall,
-		onVariant = () => {}
+		onVariant = () => {},
+		simplified = false
 	}: {
 		sample: SampleData;
 		track: ReadTrack | null;
@@ -32,6 +34,8 @@
 		/** A VCF variant, by its key. */
 		selectedVariantKey?: string | null;
 		onVariant?: (key: string) => void;
+		/** The graph shown is simplified, so small variants' nodes may be folded away. */
+		simplified?: boolean;
 	} = $props();
 
 	const novel = $derived(calls.filter((c) => c.novel === true).length);
@@ -166,9 +170,12 @@
 		{:else if vcf.status === 'error'}
 			<div class="line warn">{vcf.note}</div>
 		{:else if vcf.variants}
+			{@const onRef = vcf.variants.filter((v) => !isAltContig(v.contig))}
+			{@const nested = vcf.variants.length - onRef.length}
+			{@const placed = calls.filter((c) => c.call.vcf)}
 			<div class="calls-head">
 				<span
-					><b>{vcf.variants.length.toLocaleString()}</b> variant{vcf.variants.length === 1 ? '' : 's'} from the VCF
+					><b>{onRef.length.toLocaleString()}</b> variant{onRef.length === 1 ? '' : 's'} from the VCF
 					here</span
 				>
 			</div>
@@ -176,9 +183,9 @@
 				Drawn in the band along the reference, above the genes{vcf.sample ? `, for ${vcf.sample}` : ''}: in reference
 				coordinates only, not placed on the graph's alleles.{#if vcf.note}{' '}{vcf.note}{/if}
 			</p>
-			{#if vcf.variants.length > 0}
+			{#if onRef.length > 0}
 				<ul class="calls">
-					{#each vcf.variants.slice(0, SHOWN) as v (v.key)}
+					{#each onRef.slice(0, SHOWN) as v (v.key)}
 						<li>
 							<button class:active={v.key === selectedVariantKey} onclick={() => onVariant(v.key)}>
 								<i class="dot vcf" class:het={v.zygosity === 'het'}></i>
@@ -190,8 +197,47 @@
 						</li>
 					{/each}
 				</ul>
-				{#if vcf.variants.length > SHOWN}
-					<p class="hint">{(vcf.variants.length - SHOWN).toLocaleString()} more: zoom the query in to list them.</p>
+				{#if onRef.length > SHOWN}
+					<p class="hint">{(onRef.length - SHOWN).toLocaleString()} more: zoom the query in to list them.</p>
+				{/if}
+			{/if}
+			{#if vcf.gref && (nested > 0 || vcf.gref.segs.length > 0)}
+				<div class="calls-head">
+					<span
+						><b>{nested.toLocaleString()}</b> inside insertion{vcf.gref.segs.length === 1 ? '' : 's'}</span
+					>
+				</div>
+				<p class="hint">
+					On the {vcf.gref.segs.length.toLocaleString()} gRef contig{vcf.gref.segs.length === 1 ? '' : 's'} covering
+					inserted sequence here, in each insertion's own coordinates. Placed on the graph's nodes by their
+					node walks{nested > placed.length
+						? `; ${(nested - placed.length).toLocaleString()} on nodes not drawn${simplified ? ' (Simplify folded them: turn it off to see every one)' : ''}`
+						: ''}.
+				</p>
+				{#if placed.length > 0}
+					<ul class="calls">
+						{#each placed.slice(0, SHOWN) as c (c.call.key)}
+							<li>
+								<button class:active={c.call.key === selectedCallKey} onclick={() => onCall(c.call.key)}>
+									<i
+										class="dot"
+										class:known={c.novel === false}
+										class:novel={c.novel === true}
+										class:het={!c.hom}
+									></i>
+									<span class="pos" title="gRef coordinate (VCF CHROM:POS)">{fmtGref(c.call.vcf!.contig, c.call.vcf!.pos)}</span>
+									<span class="what"
+										>{[...new Set(c.alleles.filter((a) => a.change.kind !== 'ref').map((a) => a.change.label))].join(
+											' / '
+										)}</span
+									>
+								</button>
+							</li>
+						{/each}
+					</ul>
+					{#if placed.length > SHOWN}
+						<p class="hint">{(placed.length - SHOWN).toLocaleString()} more: zoom the query in to list them.</p>
+					{/if}
 				{/if}
 			{/if}
 		{/if}

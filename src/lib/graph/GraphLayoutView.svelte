@@ -29,8 +29,22 @@
 	import { base } from '$app/paths';
 	import CallCard from '../reads/CallCard.svelte';
 	import VcfVariantCard from '../reads/VcfVariantCard.svelte';
-	import { buildReadTrack, LOW_MAPQ, type PlacedRead } from '../reads/model';
-	import { placeCalls } from '../reads/calls';
+	import { buildNodePlaces, buildReadTrack, complement, LOW_MAPQ, type PlacedRead } from '../reads/model';
+	import { placeCalls, vcfGraphCall, type GraphCall } from '../reads/calls';
+	import {
+		addGrefWalks,
+		addVcfRecord,
+		emptyGref,
+		fillGrefGaps,
+		fmtGref,
+		grefPosition,
+		grefSpan,
+		isAltContig,
+		isGrefSample,
+		linkSuccessors,
+		type GrefIndex
+	} from '../gref';
+	import type { Walk } from '../gfa';
 	import type { SampleData } from '../reads/sample';
 	import { buildCoverageTrack } from '../reads/tracks';
 	import type { CanvasCall } from './GraphCanvas.svelte';
@@ -90,6 +104,7 @@
 		windowedSubgraph = false,
 		initialView = { marks: [] },
 		sample = null,
+		grefWalks = [],
 		onAddSample,
 		samplePageHref,
 		onPileupReads,
@@ -186,6 +201,9 @@
 		/** A sequenced sample to lay over the graph: its reads on this window and
 		 * its variant calls. Null on a graph with no sample. */
 		sample?: SampleData | null;
+		/** The graph's gRef paths (`gref_` sample), kept out of `gfa`'s walks: they
+		 * give a node inside an insertion its gRef coordinate (gref.ts). */
+		grefWalks?: Walk[];
 		/** Where a sample is loaded (the locus browser's query menu): shows the
 		 * Sample tab even before there is one, with a button that opens the menu. */
 		onAddSample?: () => void;
@@ -499,7 +517,72 @@
 		const region = pileupOpen ? pileupReadsRegion : null;
 		untrack(() => onPileupReads?.(region));
 	});
-	const siteCalls = $derived(sample?.calls ? placeCalls(sample.calls, gfa, msaGfa, referenceSample) : []);
+	// Original node → its length and bases, from the full graph when loaded, else
+	// from the drawn one (a merged segment holds its members' sequence in order).
+	const shownPlaces = $derived(buildNodePlaces(gfa));
+	function origLen(id: string): number | undefined {
+		const full = msaGfa?.segments.get(id);
+		if (full) return full.length;
+		const p = shownPlaces.get(id);
+		if (!p) return undefined;
+		const seg = gfa.segments.get(p.seg);
+		return seg?.memberLengths?.[p.index] ?? seg?.length;
+	}
+	function origBase(id: string, orient: '+' | '-', offset: number): string | null {
+		const len = origLen(id);
+		if (len == null) return null;
+		const fwd = orient === '+' ? offset : len - 1 - offset;
+		const full = msaGfa?.segments.get(id);
+		let b: string | undefined;
+		if (full?.seq) b = full.seq[fwd];
+		else {
+			const p = shownPlaces.get(id);
+			b = p ? gfa.segments.get(p.seg)?.seq?.[p.offset + fwd] : undefined;
+		}
+		if (!b) return null;
+		b = b.toUpperCase();
+		return orient === '+' ? b : complement(b);
+	}
+
+	// gRef coordinates: from the graph's own gRef paths, and from where a nested
+	// vg VCF's records put their nodes on the insertions' contigs.
+	const grefIndex = $derived.by((): GrefIndex | null => {
+		const walks = [...grefWalks, ...(msaGfa?.walks.filter((w) => isGrefSample(w.sample)) ?? [])];
+		const anchors = sample?.vcf?.gref?.anchors ?? [];
+		if (walks.length === 0 && anchors.length === 0) return null;
+		const index = emptyGref();
+		addGrefWalks(index, walks, origLen);
+		for (const a of anchors) addVcfRecord(index, a, origLen);
+		// Records cover only the sites with variation; the invariant nodes between
+		// them are found by walking the (full) graph.
+		if (anchors.length > 0) fillGrefGaps(index, linkSuccessors((msaGfa ?? gfa).links), origLen);
+		for (const s of sample?.vcf?.gref?.segs ?? []) index.segs.set(s.contig, s);
+		return index.byNode.size > 0 ? index : null;
+	});
+	/** gRef span of a drawn segment, shown where it is off the reference. */
+	function segGref(segId: string) {
+		if (!grefIndex) return null;
+		const seg = gfa.segments.get(segId);
+		const span = grefSpan(grefIndex, seg?.members ?? [segId]);
+		return span && isAltContig(span.contig) ? span : null;
+	}
+
+	// A nested vg VCF's variants inside insertions are on gRef contigs, so they are
+	// placed on the graph by their node walks, like graph-coordinate calls.
+	const vcfGraphCalls = $derived.by((): GraphCall[] => {
+		const out: GraphCall[] = [];
+		for (const v of sample?.vcf?.variants ?? []) {
+			if (!isAltContig(v.contig)) continue;
+			const c = vcfGraphCall(v, origBase, origLen);
+			if (c) out.push(c);
+		}
+		return out;
+	});
+	const siteCalls = $derived(
+		sample?.calls || vcfGraphCalls.length > 0
+			? placeCalls([...(sample?.calls ?? []), ...vcfGraphCalls], gfa, msaGfa, referenceSample)
+			: []
+	);
 	const canvasCalls = $derived.by((): CanvasCall[] =>
 		siteCalls.map((c) => ({
 			key: c.call.key,
@@ -517,7 +600,9 @@
 	);
 	// Calls from an ordinary VCF: in reference coordinates, drawn in a band along the
 	// reference rather than on the graph's nodes.
-	const refVariants = $derived(sample?.vcf ? (sample.vcf.variants ?? []) : null);
+	const refVariants = $derived(
+		sample?.vcf ? (sample.vcf.variants ?? []).filter((v) => !isAltContig(v.contig)) : null
+	);
 	let selectedVariantKey = $state<string | null>(null);
 	const selectedVariant = $derived(
 		selectedVariantKey ? (refVariants?.find((v) => v.key === selectedVariantKey) ?? null) : null
@@ -636,6 +721,11 @@
 		if (zoom && c?.refStart != null && locusWindow) {
 			const pad = 400;
 			canvasApi?.zoomToRange({ contig: locusWindow.contig, start: c.refStart - pad, end: (c.refEnd ?? c.refStart) + pad });
+		} else if (zoom && c?.call.vcf?.anchor && locusWindow) {
+			// Inside an insertion: bring the place it opens off the reference into view
+			// (VCF RS/RD are 1-based).
+			const { start, end } = c.call.vcf.anchor;
+			canvasApi?.zoomToRange({ contig: locusWindow.contig, start: start - 1 - 400, end: end + 400 });
 		}
 	}
 	// A read clicked in the pileup, traced on the graph through the nodes it follows.
@@ -1949,6 +2039,37 @@
 
 	const selectedLen = $derived(selected ? (gfa.segments.get(selected)?.length ?? null) : null);
 	const selectedCoord = $derived(selected ? (refCoords.get(selected) ?? null) : null);
+	const selectedGref = $derived(selected ? segGref(selected) : null);
+	const selectedGrefSeg = $derived(selectedGref ? (grefIndex?.segs.get(selectedGref.contig) ?? null) : null);
+	/** vg's graph coordinate for the selected node: its id, or the run of original
+	 * nodes a merged segment stands for. */
+	const selectedGraphCoord = $derived.by(() => {
+		if (!selected) return null;
+		const m = gfa.segments.get(selected)?.members;
+		if (!m || m.length < 2) return null;
+		return `${m[0]} … ${m[m.length - 1]} (${m.length} nodes)`;
+	});
+	/** gRef coordinate of the first changed base of a call off the reference. */
+	function callGref(site: { call: GraphCall; alleles: { change: { kind: string; offset: number } }[] }) {
+		if (!grefIndex) return null;
+		const c = site.call;
+		const len = origLen(c.startNode) ?? 0;
+		const fwdOffset = c.startOrient === '+' ? c.startOffset : len - 1 - c.startOffset;
+		const p = grefPosition(grefIndex, c.startNode, fwdOffset);
+		if (!p || !isAltContig(p.contig)) return null;
+		const changes = site.alleles.map((a) => a.change).filter((x) => x.kind !== 'ref');
+		const first = changes.length ? changes.reduce((a, b) => (b.offset < a.offset ? b : a)) : null;
+		// Along the contig's strand, like a VCF POS: the first changed base, or the
+		// base before an insertion or deletion.
+		const sameStrand = p.forward === (c.startOrient === '+');
+		if (!first || !sameStrand) return { contig: p.contig, pos: p.pos, seg: grefIndex.segs.get(p.contig) ?? null };
+		const indel = first.kind === 'ins' || first.kind === 'del';
+		return {
+			contig: p.contig,
+			pos: p.pos + first.offset + (indel && first.offset > 0 ? -1 : 0),
+			seg: grefIndex.segs.get(p.contig) ?? null
+		};
+	}
 	function fmtCoord(c: RefCoord): string {
 		return `${c.contig}:${c.start.toLocaleString()}–${c.end.toLocaleString()}`;
 	}
@@ -1987,6 +2108,10 @@
 		if (showCoords && !referenceFree) {
 			const c = refCoords.get(segId);
 			if (c) parts.push(fmtCoord(c));
+			else {
+				const g = segGref(segId);
+				if (g) parts.push(`gRef ${fmtGref(g.contig, g.start, g.end)}`);
+			}
 		}
 		if (showSequence && seg?.seq) {
 			parts.push(seg.seq.length > 40 ? `${seg.seq.slice(0, 40)}…` : seg.seq);
@@ -2067,6 +2192,7 @@
 			{#if sample}
 				<SampleBox
 					{sample}
+					simplified={simplifyMode === 'sites'}
 					track={readTrack}
 					calls={siteCalls}
 					walksLoaded={!!msaGfa}
@@ -2874,6 +3000,8 @@
 						</div>
 						<CallCard
 							site={selectedCall}
+							gref={callGref(selectedCall)}
+							hasReads={!!sample && sample.readsStatus !== 'none'}
 							contig={locusWindow?.contig ?? null}
 							sampleLabel={sample?.label ?? 'sample'}
 							walksLoading={discoLoading && !msaGfa}
@@ -2973,9 +3101,30 @@
 								{#if showCoords && !referenceFree}
 									<span class="ni-field"
 										><span class="ni-key">coords</span>
-										{#if selectedCoord}<span class="coord">{fmtCoord(selectedCoord)}</span>{:else}<span
-												class="muted">—</span
-											>{/if}</span
+										{#if selectedCoord}<span class="coord">{fmtCoord(selectedCoord)}</span>{:else if selectedGref}<span
+												class="muted">off the reference</span
+											>{:else}<span class="muted">—</span>{/if}</span
+									>
+									{#if selectedGref}
+										<span
+											class="ni-field"
+											title="Graph Reference (gRef) coordinate: the position on the gRef contig covering this inserted sequence, as vg's nested VCFs and surjected BAMs name it"
+											><span class="ni-key">gRef</span>
+											<span class="coord">{fmtGref(selectedGref.contig, selectedGref.start, selectedGref.end)}</span></span
+										>
+										{#if selectedGrefSeg}
+											<span class="ni-field ni-sub"
+												>{selectedGrefSeg.level === 1 ? 'an insertion' : `nested ${selectedGrefSeg.level} deep`} at
+												<span class="coord"
+													>{fmtGref(selectedGrefSeg.refContig, selectedGrefSeg.refStart + 1, selectedGrefSeg.refEnd)}</span
+												>, from {selectedGrefSeg.sourcePath}</span
+											>
+										{/if}
+									{/if}
+								{/if}
+								{#if showNodeId && selectedGraphCoord}
+									<span class="ni-field" title="The original pangenome nodes this drawn segment stands for"
+										><span class="ni-key">nodes</span> <code>{selectedGraphCoord}</code></span
 									>
 								{/if}
 							</div>
@@ -4629,6 +4778,11 @@
 	}
 	/* Node ID sits at the top of the field list, so it gets the code chip the
 	   header used to carry. */
+	.ni-sub {
+		color: #6b7280;
+		font-size: 0.7rem;
+		padding-left: 0.6rem;
+	}
 	.ni-field code {
 		background: #eef1f5;
 		padding: 0 3px;
