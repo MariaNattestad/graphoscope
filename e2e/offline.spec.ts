@@ -54,7 +54,7 @@ const NO_PATHS = [
 ].join('\n');
 
 test.describe('every page loads', () => {
-	for (const path of ['/gfa', '/playground', '/msa-dev']) {
+	for (const path of ['/gfa', '/playground', '/msa-dev', '/experimental/guide']) {
 		test(path, async ({ page }) => {
 			await page.goto(path);
 			await expect(page.locator('body')).not.toBeEmpty();
@@ -161,7 +161,7 @@ test.describe('links for agents', () => {
 // HG003 short reads, both read by range request from this server.
 test.describe('reads over the graph', () => {
 	const link =
-		'/?ref=grch38&db=/examples/micb-kir3dl1.gbz.db&reads=/examples/micb-kir3dl1_HG003.gaf.db&sample=HG003&locus=chr6:31500000-31506000';
+		'/experimental?ref=grch38&db=/examples/micb-kir3dl1.gbz.db&reads=/examples/micb-kir3dl1_HG003.gaf.db&sample=HG003&locus=chr6:31500000-31506000';
 
 	test('reads load, and the page is done only once they are in', async ({ page }) => {
 		await page.goto(link);
@@ -189,10 +189,17 @@ test.describe('reads over the graph', () => {
 // and reads fetched only when the pileup opens. Everything is a static file read
 // by range request from the production build, which is what GitHub Pages serves.
 test.describe('a dataset from static files', () => {
-	const link = '/?dataset=/examples/micb-kir3dl1.json&locus=chr6:31500000-31506000';
+	const link = '/experimental?dataset=/examples/micb-kir3dl1.json&locus=chr6:31500000-31506000';
 	type Cost = { requests: number; bytes: number; diskBlocks: number };
 	const fetchCost = (page: import('@playwright/test').Page) =>
 		page.evaluate(() => (window.graphoscope as unknown as { fetch: Record<string, Cost> }).fetch);
+
+	test('a sample link to / opens on /experimental', async ({ page }) => {
+		await page.goto(link.replace('/experimental', '/'));
+		await waitForDone(page);
+		expect(new URL(page.url()).pathname).toBe('/experimental');
+		expect(new URL(page.url()).searchParams.get('dataset')).toBe('/examples/micb-kir3dl1.json');
+	});
 
 	test('depth comes from the coverage track, with no reads loaded', async ({ page }) => {
 		await page.goto(link);
@@ -229,7 +236,7 @@ test.describe('a dataset from static files', () => {
 	test('with no range, the pileup starts on the locus asked for', async ({ page }) => {
 		// The graph shows more than the 2 kb asked for (its context), too much for
 		// the pileup: it shows the 2 kb.
-		await page.goto('/?dataset=/examples/micb-kir3dl1.json&locus=chr6:31502000-31504000&context=10000&pileup=1');
+		await page.goto('/experimental?dataset=/examples/micb-kir3dl1.json&locus=chr6:31502000-31504000&context=10000&pileup=1');
 		await waitForDone(page);
 		await expect(page.locator('.pile header')).toContainText(/chr6:31,50[12],\d+–31,50[34],\d+ · [\d,]+ reads/);
 	});
@@ -238,7 +245,7 @@ test.describe('a dataset from static files', () => {
 		// The window is too wide for the pileup, so it lays out the stretch around
 		// the selected node: the reads for that stretch are fetched too.
 		await page.goto(
-			'/?dataset=/examples/micb-kir3dl1.json&locus=chr6:31502000-31504000&context=10000&pileup=1&select=u59'
+			'/experimental?dataset=/examples/micb-kir3dl1.json&locus=chr6:31502000-31504000&context=10000&pileup=1&select=u59'
 		);
 		await waitForDone(page);
 		const header = await page.locator('.pile header').innerText();

@@ -91,6 +91,7 @@
 		initialView = { marks: [] },
 		sample = null,
 		onAddSample,
+		samplePageHref,
 		onPileupReads,
 		askedRange = null,
 		onParams,
@@ -188,6 +189,10 @@
 		/** Where a sample is loaded (the locus browser's query menu): shows the
 		 * Sample tab even before there is one, with a button that opens the menu. */
 		onAddSample?: () => void;
+		/** Where samples are loaded when it is another page (`/` points to
+		 * /experimental): the Sample tab then only links there. Called on click, for
+		 * the address bar's current view settings. */
+		samplePageHref?: () => string;
 		/** With a coverage track, reads are fetched only for the stretch the pileup
 		 * shows: called with that stretch when it opens or moves, null when it closes. */
 		onPileupReads?: (region: { start: number; end: number } | null) => void;
@@ -2018,7 +2023,7 @@
 					class:active={sideTab === 'inspect'}
 					onclick={() => (sideTab = 'inspect')}>Inspect</button
 				>
-				{#if sample || onAddSample}
+				{#if sample || onAddSample || samplePageHref}
 					<button
 						role="tab"
 						aria-selected={sideTab === 'sample'}
@@ -2073,6 +2078,23 @@
 					{selectedVariantKey}
 					onVariant={(key) => focusVariant(key, true)}
 				/>
+			{:else if samplePageHref}
+				<section class="group sample-empty">
+					<span class="group-title">Reads and variant calls</span>
+					<p>
+						A sequenced sample can be laid over this graph: a ribbon of read depth along every node, a pileup
+						of its reads base by base, and its variant calls. That lives on a separate page while it is in
+						beta.
+					</p>
+					<a
+						class="sample-add"
+						href="{base}/experimental"
+						data-sveltekit-reload
+						onclick={(e) => (e.currentTarget.href = samplePageHref())}
+						onauxclick={(e) => (e.currentTarget.href = samplePageHref())}>Open this locus in Graphoscope experimental</a
+					>
+					<a href="{base}/experimental/guide" target="_blank" rel="noopener">Supported formats →</a>
+				</section>
 			{:else}
 				<section class="group sample-empty">
 					<span class="group-title">No sample loaded</span>
@@ -2088,7 +2110,7 @@
 					{#if onAddSample}
 						<button class="sample-add" onclick={onAddSample}>Open the query menu</button>
 					{/if}
-					<a href="{base}/data" target="_blank" rel="noopener">What to bring, and how to build it →</a>
+					<a href="{base}/experimental/guide" target="_blank" rel="noopener">Supported formats, and how to build them →</a>
 				</section>
 			{/if}
 			{/if}
@@ -3507,6 +3529,10 @@
 		font-size: 0.74rem;
 		color: #6d28d9;
 		text-decoration: none;
+	}
+	a.sample-add {
+		color: #fff;
+		text-align: center;
 	}
 	.sample-add {
 		font: inherit;

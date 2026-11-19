@@ -3,6 +3,7 @@
 	<url><loc>https://graphoscope.omgenomics.com/</loc></url>
 	<url><loc>https://graphoscope.omgenomics.com/gfa</loc></url>
 	<url><loc>https://graphoscope.omgenomics.com/about</loc></url>
-	<url><loc>https://graphoscope.omgenomics.com/data</loc></url>
+	<url><loc>https://graphoscope.omgenomics.com/experimental</loc></url>
+	<url><loc>https://graphoscope.omgenomics.com/experimental/guide</loc></url>
 	<url><loc>https://graphoscope.omgenomics.com/llms.txt</loc></url>
 </urlset>

@@ -1,14 +1,15 @@
 <script lang="ts">
-	// How to bring a sample's reads and variant calls: what to make, in which
-	// order, and the one rule that matters (the graph the reads were aligned to
-	// is the graph you view). Linked from the query menu and from the warning
-	// shown when reads do not fit the graph.
+	// How to bring a sample's reads and variant calls to /experimental: the
+	// supported formats, how to make them and the software we use, and the one rule
+	// that matters (the graph the reads were aligned to is the graph you view).
+	// Linked from /experimental's beta strip and query menu, from the Sample tab,
+	// and from the warning shown when reads do not fit the graph.
 	import { base } from '$app/paths';
 	import { pageTitle } from '$lib/pageTitle';
 
 	const HOSTED = 'https://graphoscope-data.s3.us-west-2.amazonaws.com/hprc-v2.1/dataset.json';
-	const example = `${base}/?dataset=${HOSTED}&sample=HG002&locus=chr20:1559000-1562000&pileup=1`;
-	const exampleVcf = `${base}/?dataset=${HOSTED.replace('dataset.json', 'dataset-deepvariant.json')}&sample=HG002&locus=chr20:1559000-1562000&pileup=1`;
+	const example = `${base}/experimental?dataset=${HOSTED}&sample=HG002&locus=chr20:1559000-1562000&pileup=1`;
+	const exampleVcf = `${base}/experimental?dataset=${HOSTED.replace('dataset.json', 'dataset-deepvariant.json')}&sample=HG002&locus=chr20:1559000-1562000&pileup=1`;
 </script>
 
 <svelte:head>
@@ -20,8 +21,13 @@
 </svelte:head>
 
 <main>
-	<p class="back"><a href="{base}/">← Back to Graphoscope</a></p>
-	<h1>Reads and variant calls over the graph</h1>
+	<p class="back"><a href="{base}/experimental">← Back to Graphoscope experimental</a></p>
+	<h1>Reads and variant calls over the graph <span class="beta">Beta</span></h1>
+	<p class="beta-note">
+		<b>This is in beta.</b> Variant calling within a pangenome graph is still being actively developed, and so
+		are the formats for it: there is no settled standard yet for a call in graph coordinates, so what is
+		supported here may change. Below is what works today and the software we have been using to make it.
+	</p>
 	<p class="lead">
 		Graphoscope draws a sample's reads and calls on the pangenome itself: a ribbon of read depth along every
 		node, every link as thick as the reads that cross it, a pileup of reads base by base, and the sample's
@@ -111,7 +117,7 @@
 			<path d="M380 402 H408" class="line" marker-end="url(#ar)" />
 			<rect x="410" y="370" width="330" height="64" rx="10" class="box link" />
 			<text x="575" y="394" class="t b link-t">Graphoscope link</text>
-			<text x="575" y="412" class="t s link-t">/?dataset=…/dataset.json&amp;locus=…</text>
+			<text x="575" y="412" class="t s link-t">/experimental?dataset=…/dataset.json&amp;locus=…</text>
 		</svg>
 	</div>
 
@@ -250,6 +256,51 @@
 		reads on the stock graph and Graphoscope flags every one.
 	</p>
 
+	<h2 id="software">The software we use</h2>
+	<p>
+		The hosted examples were made with these. Other tools that write the same formats should work, but these
+		are the ones we have tested.
+	</p>
+	<table>
+		<thead>
+			<tr><th>Step</th><th>Software</th><th>Makes</th></tr>
+		</thead>
+		<tbody>
+			<tr>
+				<td>Align reads to the graph</td>
+				<td><a href="https://github.com/vgteam/vg">vg giraffe</a></td>
+				<td><a href="https://github.com/vgteam/vg/blob/master/doc/static/GAF.md">GAF</a> (or GAM; convert with
+					<code>vg convert --gam-to-gaf</code>, or <code>gam2gaf</code> from this project's
+					<code>crates/tracks</code>)</td>
+			</tr>
+			<tr>
+				<td>Index the graph and the reads</td>
+				<td><a href="https://github.com/jltsiren/gbz-base">GBZ-base</a>: <code>gbz2db</code>, <code>gafsort</code>,
+					<code>gaf2db</code></td>
+				<td><code>.gbz.db</code> and the reads' <code>.gaf.db</code>, read by range request</td>
+			</tr>
+			<tr>
+				<td>Coverage and calls tracks</td>
+				<td><code>graphoscope-index</code> (<a href="https://github.com/MariaNattestad/graphoscope/tree/main/crates/tracks"
+						>this project's <code>crates/tracks</code></a>)</td>
+				<td><code>.cov.db</code>, <code>.calls.db</code>; <code>split</code> and <code>compact</code> prepare a
+					<code>.gaf.db</code> for remote use</td>
+			</tr>
+			<tr>
+				<td>Variant calls on the reference</td>
+				<td><a href="https://github.com/google/deepvariant">DeepVariant</a> 1.10, pangenome-aware, on the same
+					alignments surjected to GRCh38; any caller's VCF works</td>
+				<td><code>.vcf.gz</code> with its <code>.tbi</code> (<code>bgzip</code>, <code>tabix</code>)</td>
+			</tr>
+			<tr>
+				<td>Variant calls in graph coordinates</td>
+				<td><code>pgcall</code> (experimental)</td>
+				<td><code>.calls.tsv</code>: <code>start_node start_strand start_offset end_node end_strand end_offset
+					allele1 allele2 GQ QUAL DP</code>. This is the format most likely to change.</td>
+			</tr>
+		</tbody>
+	</table>
+
 	<h2>Make the files</h2>
 	<p>
 		The tools are GBZ-base's <code>gafsort</code>, <code>gaf2db</code> and <code>gbz2db</code>
@@ -288,8 +339,8 @@
 			Expect <code>206</code>, a <code>content-range</code> and an <code>access-control-allow-origin</code>.
 		</li>
 		<li>
-			<b>Open it.</b> In the query menu, paste the manifest's URL under <i>Reads and variant calls</i>, or link to it:
-			<pre>{base}/?dataset=https://example.org/dataset.json&amp;locus=chr20:1559000-1562000</pre>
+			<b>Open it.</b> In Graphoscope experimental's query menu, paste the manifest's URL under <i>Reads and variant calls</i>, or link to it:
+			<pre>{base}/experimental?dataset=https://example.org/dataset.json&amp;locus=chr20:1559000-1562000</pre>
 		</li>
 	</ol>
 
@@ -316,6 +367,24 @@
 		font-size: 1.5rem;
 		color: #1f2430;
 		margin: 0.2rem 0 0.8rem;
+	}
+	.beta {
+		vertical-align: middle;
+		font-size: 0.7rem;
+		font-weight: 700;
+		letter-spacing: 0.06em;
+		text-transform: uppercase;
+		color: #4c1d95;
+		background: #fde68a;
+		border-radius: 999px;
+		padding: 0.15rem 0.55rem;
+	}
+	.beta-note {
+		color: #78350f;
+		background: #fffbeb;
+		border: 1px solid #fde68a;
+		border-radius: 8px;
+		padding: 0.6rem 0.8rem;
 	}
 	h2 {
 		margin: 2rem 0 0.6rem;

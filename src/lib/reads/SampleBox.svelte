@@ -52,7 +52,7 @@
 		<div class="line warn mismatch" role="alert">
 			<b>Not the graph these were aligned to.</b>
 			{sample.graphMismatch}
-			<a href="{base}/data#match" target="_blank" rel="noopener">Which graph to use →</a>
+			<a href="{base}/experimental/guide#match" target="_blank" rel="noopener">Which graph to use →</a>
 		</div>
 	{/if}
 

@@ -16,7 +16,7 @@ import {
 import { LAYOUT_MODES } from './graph/layoutModes';
 import { COLOR_MODES } from './graph/colors';
 
-const parse = (qs: string, page: 'locus' | 'gfa' = 'locus') => parseParams(new URLSearchParams(qs), page);
+const parse = (qs: string, page: 'locus' | 'gfa' | 'experimental' = 'locus') => parseParams(new URLSearchParams(qs), page);
 
 describe('parseMark', () => {
 	it('reads coordinates with commas and a label', () => {
@@ -140,6 +140,12 @@ describe('parseParams', () => {
 		expect(parse('example=mlph').warnings[0]).toMatch(/only applies to the \/gfa viewer/);
 		expect(parse('simplify=100', 'gfa').warnings[0]).toMatch(/only applies to the locus browser/);
 		expect(parse('simplify=100', 'gfa').page.simplify).toBeUndefined();
+	});
+
+	it('takes sample parameters on /experimental only', () => {
+		expect(parse('dataset=https://h/d.json&pileup=1', 'experimental').warnings).toEqual([]);
+		expect(parse('layout=strands&gene=SMN1', 'experimental').warnings).toEqual([]);
+		expect(parse('dataset=https://h/d.json').warnings[0]).toMatch(/only applies to the \/experimental page/);
 	});
 
 	it('accepts the gene alias on the locus page', () => {

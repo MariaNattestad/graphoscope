@@ -55,9 +55,14 @@ span, giving an overview of how much variation each locus has.
 The MSA view shows individual bases, lined up with the graph above, for detailed
 comparison of haplotypes.
 
-### Lay a sample's reads and variant calls over the graph
+### Lay a sample's reads and variant calls over the graph (beta)
 
-Give the locus browser a database of reads aligned to the graph and a table of variant
+**This lives on its own page, [Graphoscope experimental](https://graphoscope.omgenomics.com/experimental)
+(`/experimental`), while it is in beta.** Variant calling within a pangenome graph is still
+being developed, and so are its formats, so what follows may change. The main locus
+browser at `/` stays the graph alone; its query menu and Sample tab link here.
+
+Give `/experimental` a database of reads aligned to the graph and a table of variant
 calls in graph coordinates, and it draws them on the graph itself. Nothing is surjected
 onto the linear reference first, so what the graph knows is kept:
 
@@ -85,9 +90,9 @@ pgcall's variant calls.*
 | ![Reads on a 3.8 kb deletion arc and a 290 bp insertion, pileup below](docs/images/reads-het-deletion.png) | ![A heterozygous CA>TG call: 8 of 458 haplotypes carry it; reads carrying it are gold](docs/images/reads-call-pileup.png) |
 | *26 reads take the 3.8 kb deletion while the reference under it keeps about half its depth; 21 enter a 290 bp insertion. In the pileup, reads on the insertion's own columns are gold.* | *A heterozygous CA>TG: 8 of the 458 haplotypes in the graph spell it. The reads that carry it show it in gold, and carry the next variant too, so the two are on the same chromosome.* |
 
-**New to this? The [reads and calls guide](https://graphoscope.omgenomics.com/data)
-(`src/routes/data/+page.svelte`) draws what you need, which files are optional, and how to
-build and host them.** Every file is optional: bring what you have.
+**New to this? The [reads and calls guide](https://graphoscope.omgenomics.com/experimental/guide)
+(`src/routes/experimental/guide/+page.svelte`) draws what you need, which files are optional,
+how to build and host them, and the software we use.** Every file is optional: bring what you have.
 
 Inputs, as one dataset manifest (`dataset=`), as separate URLs (`db=`, `coverage=`,
 `calls=`, `reads=`, `sample=`), or as local files picked in the query menu (read in place,
@@ -418,7 +423,8 @@ A query is a shareable link. These params drive the app:
   system (`contig:start-end`, e.g. `chr5:70925029-70953942`)
 - `context` — optional subgraph context margin in bp (see [How it works](#how-it-works));
   default `1000`, omitted from the URL when it's the default
-- `dataset` — optional: a dataset manifest naming a graph and its samples' files
+- `dataset` — optional, `/experimental` only (a link to `/` with any of these is forwarded
+  there): a dataset manifest naming a graph and its samples' files
 - `db`, `coverage`, `calls`, `reads`, `sample` — optional, the same files one by one: a
   graph database of your own, a coverage track, a calls track or pgcall table, a GAF-base
   of reads, and a name for the sample (see
@@ -440,8 +446,8 @@ back into the address bar, so whatever you're looking at is always a link you ca
 copy.
 
 The view is in the link too: `layout`, `theme`, `color`, `genes`, `labels`, `exits`,
-`simplify`, `view`, `range` (zoom), `select`, `pin`, `msa`, `depth`, `pileup`, `mark`,
-`chrome` and `size`. The address bar is rewritten as you change the view, the **Copy link**
+`simplify`, `view`, `range` (zoom), `select`, `pin`, `msa`, `mark`, `chrome` and
+`size`, and on `/experimental` also `depth` and `pileup`. The address bar is rewritten as you change the view, the **Copy link**
 button copies it, and exported PNGs embed it as a `Source` text chunk. The full
 reference, written for AI agents, is [`static/llms.txt`](static/llms.txt) (served at
 `/llms.txt`); the parameters themselves are defined in `src/lib/urlState.ts`.
@@ -475,7 +481,7 @@ CORS and range requests, including this machine while you work on it:
 
 ```bash
 node scripts/db-server.mjs path/to/dataset-folder 8787
-# then open /?dataset=http://localhost:8787/dataset.json&locus=chr20:1559000-1562000
+# then open /experimental?dataset=http://localhost:8787/dataset.json&locus=chr20:1559000-1562000
 ``` Layouts are deterministic, so the same link at
 the same `size` gives the same pixels.
 
@@ -547,10 +553,10 @@ these places:
 | A layout or colour mode added, renamed or removed | `src/lib/graph/layoutModes.ts` / `colors.ts`, plus any alias in `parseLayoutMode` (`urlState.ts`) |
 | A `/gfa` example | give it an `id` in `EXAMPLES` (`src/routes/gfa/+page.svelte`) |
 | Any of the above | `static/llms.txt` (the parameter reference and its examples) and the [Query by URL](#query-by-url-and-for-ai-agents) section above |
-| A new async step before the picture is final (a fetch, a second layout pass, an animation) | keep `done` after it: `onRenderState` in `GraphLayoutView.svelte`, `isSettled()` in `GraphCanvas.svelte`, and the `setAgentStatus` calls in `src/routes/+page.svelte` and `src/routes/gfa/+page.svelte` (`src/lib/agentStatus.ts` defines the states) |
+| A new async step before the picture is final (a fetch, a second layout pass, an animation) | keep `done` after it: `onRenderState` in `GraphLayoutView.svelte`, `isSettled()` in `GraphCanvas.svelte`, and the `setAgentStatus` calls in `src/lib/LocusBrowser.svelte` (the page behind `/` and `/experimental`) and `src/routes/gfa/+page.svelte` (`src/lib/agentStatus.ts` defines the states) |
 | `/api` params or response shape | `API_PARAMS` and `help()` in `src/routes/api/+page.svelte`, `src/lib/apiReport.ts`, and the JSON example above |
 | A new page | `initAgentStatus` in its `onMount`, a `pages` entry for its params in `urlState.ts`, a line in `llms.txt`'s page list, and a `<url>` in `static/sitemap.xml` |
-| A new kind of sample data (a file format, a track) | its loading status in `onRenderState`'s wait list, its counts in `setAgentSample` (`src/routes/+page.svelte`), and `llms.txt`'s sample section (the parameter, the manifest key, what is drawn) |
+| A new kind of sample data (a file format, a track) | its loading status in `onRenderState`'s wait list, its counts in `setAgentSample` (`src/lib/LocusBrowser.svelte`), and `llms.txt`'s sample section (the parameter, the manifest key, what is drawn) |
 
 `src/lib/urlState.test.ts` fails when `llms.txt` is missing a parameter, layout id,
 colour mode or `/gfa` example id, and the "links for agents" tests in
