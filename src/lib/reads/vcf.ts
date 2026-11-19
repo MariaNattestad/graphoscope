@@ -12,6 +12,8 @@
 // Pure (no Svelte, no DOM) so it is unit-tested directly.
 
 import { describeAllele } from './calls';
+import type { Step } from '../gfa';
+import { parseNodeWalk } from '../gref';
 
 export type VcfZygosity = 'het' | 'hom' | 'hemi' | 'site';
 
@@ -53,6 +55,83 @@ export interface VcfVariant {
 	dp: number | null;
 	/** One line for a tooltip. */
 	label: string;
+	/** Graph coordinates vg writes (`vg deconstruct`, `vg call`): the site's
+	 * boundary nodes from ID, each allele's node walk from AT, and gRef nesting
+	 * from LV/CH/PS/RC/RS/RD. Null for a VCF from a linear-reference caller. */
+	graph: VcfGraphInfo | null;
+}
+
+/** What a vg VCF record says about the graph. */
+export interface VcfGraphInfo {
+	/** The site's boundary nodes, `>start>end` in ID (or the ends of an AT walk). */
+	start: Step;
+	end: Step;
+	/** Each allele's node walk, REF first (boundary nodes included); null without AT. */
+	walks: (Step[] | null)[] | null;
+	/** gRef nesting: how many insertions deep (CH), the level on its own contig
+	 * (LV), the parent site (PS), and the top-level site it hangs off (RC:RS-RD,
+	 * RS 1-based like POS). Null without those tags. */
+	nest: { ch: number; lv: number; ps: string | null; rc: string | null; rs: number | null; rd: number | null } | null;
+}
+
+/** Graph information from a vg record's ID and INFO, or null when it has none. */
+export function vcfGraphInfo(id: string, info: string): VcfGraphInfo | null {
+	const at = infoField(info, 'AT');
+	const walks = at ? at.split(',').map((w) => parseNodeWalk(w)) : null;
+	let ends = parseNodeWalk(id);
+	if (!ends || ends.length !== 2) {
+		const w = walks?.find((x) => x && x.length >= 2);
+		ends = w ? [w[0], w[w.length - 1]] : null;
+	}
+	if (!ends) return null;
+	const num = (k: string) => {
+		const v = infoField(info, k);
+		const n = Number(v);
+		return v != null && v !== '' && Number.isFinite(n) ? n : null;
+	};
+	const ch = num('CH');
+	const lv = num('LV');
+	return {
+		start: ends[0],
+		end: ends[1],
+		walks,
+		nest:
+			ch == null && lv == null
+				? null
+				: { ch: ch ?? 0, lv: lv ?? 0, ps: infoField(info, 'PS'), rc: infoField(info, 'RC'), rs: num('RS'), rd: num('RD') }
+	};
+}
+
+/** Where a record places the reference allele's nodes, read for every record on a
+ * gRef contig, carried by the sample or not: it is how a node inside an insertion
+ * gets its gRef coordinate (see gref.ts `addVcfRecord`). */
+export interface VcfAnchor {
+	contig: string;
+	pos: number;
+	ref: string;
+	at: Step[] | null;
+}
+
+export function parseVcfAnchor(line: string): VcfAnchor | null {
+	if (!line || line[0] === '#') return null;
+	// Only the first eight columns: a cohort VCF's sample columns are most of the line.
+	let i = 0;
+	const f: string[] = [];
+	while (f.length < 8) {
+		const j = line.indexOf('\t', i);
+		f.push(j < 0 ? line.slice(i) : line.slice(i, j));
+		if (j < 0) break;
+		i = j + 1;
+	}
+	if (f.length < 8) return null;
+	const at = infoField(f[7], 'AT');
+	const comma = at ? at.indexOf(',') : -1;
+	return {
+		contig: f[0],
+		pos: Number(f[1]),
+		ref: f[3].toUpperCase(),
+		at: at ? parseNodeWalk(comma < 0 ? at : at.slice(0, comma)) : null
+	};
 }
 
 /** Sample names from the `#CHROM` line, among the header lines. */
@@ -196,7 +275,8 @@ export function parseVcfLine(line: string, sample: number): VcfVariant | null {
 		zygosity,
 		gq,
 		dp,
-		label: `${alleles.map((a) => a.label).join(' / ')}${zyg}${extra.length ? ' · ' + extra.join(' · ') : ''}`
+		label: `${alleles.map((a) => a.label).join(' / ')}${zyg}${extra.length ? ' · ' + extra.join(' · ') : ''}`,
+		graph: vcfGraphInfo(f[2], info)
 	};
 }
 

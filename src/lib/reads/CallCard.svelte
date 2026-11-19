@@ -3,43 +3,87 @@
 	// the site, what each does to the reference, and how many of the pangenome's
 	// haplotypes carry each one.
 	import { callPosition, type SiteCall } from './calls';
+	import { fmtGref, fmtStep, type GrefSeg } from '../gref';
 
 	let {
 		site,
+		gref = null,
 		contig,
 		sampleLabel,
 		walksLoading,
 		walksUnavailable,
+		hasReads = true,
 		onShowReads
 	}: {
 		site: SiteCall;
+		/** gRef coordinate of a call off the reference (VCF-style POS on the
+		 * insertion's contig), and where that contig hangs off the reference. */
+		gref?: { contig: string; pos: number; seg: GrefSeg | null } | null;
 		contig: string | null;
 		sampleLabel: string;
 		walksLoading: boolean;
 		walksUnavailable: boolean;
+		/** There are reads to show (a pileup can open). */
+		hasReads?: boolean;
 		onShowReads: () => void;
 	} = $props();
 
 	const distinct = $derived(site.alleles[0].seq === site.alleles[1].seq ? [site.alleles[0]] : site.alleles);
 	const zygosity = $derived(
-		!site.hom ? 'heterozygous' : distinct.length === 1 ? 'homozygous' : 'two different non-reference alleles'
+		site.call.vcf?.oneCopy
+			? 'on one copy'
+			: !site.hom ? 'heterozygous' : distinct.length === 1 ? 'homozygous' : 'two different non-reference alleles'
 	);
+	const vcf = $derived(site.call.vcf ?? null);
+	/** The site in vg's graph coordinates: its boundary nodes. */
+	const graphSite = $derived(
+		fmtStep({ id: site.call.startNode, orient: site.call.startOrient }) +
+			fmtStep({ id: site.call.endNode, orient: site.call.endOrient })
+	);
+	// A call from a VCF has its own CHROM:POS; otherwise, off the reference, the
+	// one its nodes have on a gRef contig.
+	const grefPos = $derived(
+		vcf && vcf.contig !== contig ? { contig: vcf.contig, pos: vcf.pos } : site.refStart == null ? gref : null
+	);
+	const anchor = $derived(
+		vcf?.anchor ??
+			(gref?.seg ? { contig: gref.seg.refContig, start: gref.seg.refStart + 1, end: gref.seg.refEnd } : null)
+	);
+	const depth = $derived(vcf?.ch ?? gref?.seg?.level ?? null);
 	const short = (s: string) => (s.length > 34 ? `${s.slice(0, 16)}…${s.slice(-14)} (${s.length} bp)` : s || '(empty)');
 </script>
 
 <div class="fields">
 	<span class="zyg">{zygosity} in {sampleLabel}</span>
+	{#if site.call.vcf?.oneCopy}<span class="f sub">the other copy doesn't pass through this site{vcf?.ch ? ': it lacks the insertion' : ''}</span>{/if}
 	{#if site.refStart != null && contig}
 		<span class="f"><span class="k">site</span>
 			<span class="mono">{contig}:{site.refStart.toLocaleString()}{site.refEnd != null ? `–${site.refEnd.toLocaleString()}` : ''}</span></span>
 		<span class="f"><span class="k">VCF POS</span>
 			<span class="mono">{callPosition(site)?.toLocaleString()}</span></span>
 	{/if}
+	{#if grefPos}
+		<span class="f" title="Graph Reference (gRef) coordinate: the position on the gRef contig covering this inserted sequence, as vg's nested VCFs and surjected BAMs name it">
+			<span class="k">gRef</span> <span class="mono">{fmtGref(grefPos.contig, grefPos.pos)}</span></span>
+		{#if anchor}
+			<span class="f sub">{depth != null && depth > 1 ? `nested ${depth} insertions deep` : 'inside an insertion'}{vcf?.anchor
+					? ', in the reference site'
+					: ' off the reference at'} <span class="mono">{fmtGref(anchor.contig, anchor.start, anchor.end)}</span></span>
+		{/if}
+	{:else if site.refStart == null}
+		<span class="f"><span class="k">site</span> <span class="dim">off the reference</span></span>
+	{/if}
+	<span class="f" title="The site in graph coordinates: its first and last node, as vg names a site (VCF ID)"
+		><span class="k">graph</span> <span class="mono">{vcf?.id && vcf.id !== '.' ? vcf.id : graphSite}</span></span>
 	<span class="f"><span class="k">node</span>
 		<span class="mono">{site.call.startNode}{site.call.startOrient} : {site.call.startOffset}</span>
 		{#if site.call.endNode !== site.call.startNode}<span class="dim">to</span> <span class="mono">{site.call.endNode}{site.call.endOrient} : {site.call.endOffset}</span>{/if}
 	</span>
-	<span class="f"><span class="k">quality</span> GQ {site.call.gq} · QUAL {site.call.qual} · {site.call.depth} fragments</span>
+	{#if vcf}
+		<span class="f"><span class="k">quality</span> {[site.call.gq ? `GQ ${site.call.gq}` : '', site.call.qual ? `QUAL ${site.call.qual}` : '', site.call.depth ? `DP ${site.call.depth}` : ''].filter(Boolean).join(' · ') || '—'}</span>
+	{:else}
+		<span class="f"><span class="k">quality</span> GQ {site.call.gq} · QUAL {site.call.qual} · {site.call.depth} fragments</span>
+	{/if}
 </div>
 
 {#if site.refSeq}
@@ -51,7 +95,7 @@
 {#each distinct as a, i (i)}
 	<div class="allele" class:novel={a.carriers === 0 && a.change.kind !== 'ref'} class:known={(a.carriers ?? 0) > 0 && a.change.kind !== 'ref'}>
 		<div class="a-head">
-			<span class="tag">{distinct.length === 1 ? 'both copies' : `copy ${i + 1}`}</span>
+			<span class="tag">{site.call.vcf?.oneCopy ? 'the copy' : distinct.length === 1 ? 'both copies' : `copy ${i + 1}`}</span>
 			<b>{a.change.label}</b>
 		</div>
 		<div class="seq">{short(a.seq)}</div>
@@ -82,7 +126,7 @@
 			pangenome's haplotypes needs the full graph.{/if}
 	</p>
 {/if}
-<button class="go" onclick={onShowReads}>Show the reads here</button>
+{#if hasReads}<button class="go" onclick={onShowReads}>Show the reads here</button>{/if}
 
 <style>
 	.fields {
@@ -106,6 +150,11 @@
 	}
 	.dim {
 		color: #9aa0aa;
+	}
+	.sub {
+		color: #6b7280;
+		font-size: 0.7rem;
+		padding-left: 0.6rem;
 	}
 	.allele {
 		border: 1px solid #e3e7ee;

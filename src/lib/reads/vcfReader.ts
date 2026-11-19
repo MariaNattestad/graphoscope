@@ -8,7 +8,8 @@
 import { TabixIndexedFile } from '@gmod/tabix';
 import { BlobFile, RemoteFile } from 'generic-filehandle2';
 import { unzip } from '@gmod/bgzf-filehandle';
-import { parseVcfLine, pickVcfSample, vcfContig, vcfSamples, type VcfVariant } from './vcf';
+import { parseVcfAnchor, parseVcfLine, pickVcfSample, vcfContig, vcfSamples, type VcfAnchor, type VcfVariant } from './vcf';
+import { isAltContig, parseGrefSegs, type GrefSeg } from '../gref';
 
 export type VcfInput = { kind: 'url'; url: string } | { kind: 'file'; file: File; index?: File | null };
 
@@ -23,6 +24,9 @@ export interface VcfWindow {
 	contigs: string[];
 	/** Read by range requests through an index, or whole. */
 	indexed: boolean;
+	/** The VCF has gRef `_alt` contigs (a nested vg VCF): variants inside
+	 * insertions, read with {@link readVcfContigs}. */
+	hasAltContigs: boolean;
 }
 
 /** Past this a VCF without an index is not downloaded whole. */
@@ -198,6 +202,62 @@ export async function readVcfWindow(
 		samples: src.samples,
 		contig: name,
 		contigs: src.names,
-		indexed: src.indexed
+		indexed: src.indexed,
+		hasAltContigs: src.names.some(isAltContig)
 	};
+}
+
+/** Contigs read whole at most: a cohort VCF's lines are long. */
+const CONTIG_CONCURRENCY = 6;
+
+/**
+ * Every record on the named gRef contigs (those the VCF has): the variants the
+ * sample carries, and for every record where it puts the reference allele's
+ * nodes, which gives the nodes inside an insertion their gRef coordinates.
+ */
+export async function readVcfContigs(
+	v: VcfInput,
+	contigs: readonly { contig: string; length: number }[],
+	wantedSample?: string
+): Promise<{ variants: VcfVariant[]; anchors: VcfAnchor[]; read: number }> {
+	const src = await open(v);
+	const sampleIdx = pickVcfSample(src.samples, wantedSample);
+	const names = new Set(src.names);
+	const todo = contigs.filter((c) => names.has(c.contig));
+	const variants: VcfVariant[] = [];
+	const anchors: VcfAnchor[] = [];
+	let next = 0;
+	const worker = async () => {
+		while (next < todo.length) {
+			const c = todo[next++];
+			for (const line of await src.lines(c.contig, 0, c.length + 1)) {
+				const a = parseVcfAnchor(line);
+				if (a) anchors.push(a);
+				const rec = parseVcfLine(line, sampleIdx);
+				if (rec) variants.push(rec);
+			}
+		}
+	};
+	await Promise.all(Array.from({ length: Math.min(CONTIG_CONCURRENCY, todo.length) }, worker));
+	return { variants, anchors, read: todo.length };
+}
+
+const segsCache = new Map<string, Promise<GrefSeg[]>>();
+
+/** A gRef segments table (`*.gref-segs.tsv.gz`, a few MB for a whole HPRC graph),
+ * fetched once per URL. */
+export function loadGrefSegs(url: string): Promise<GrefSeg[]> {
+	let p = segsCache.get(url);
+	if (!p) {
+		p = (async () => {
+			const res = await fetch(url);
+			if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+			const bytes = new Uint8Array(await res.arrayBuffer());
+			const gz = bytes[0] === 0x1f && bytes[1] === 0x8b;
+			return parseGrefSegs(new TextDecoder().decode(gz ? await gunzip(bytes) : bytes));
+		})();
+		segsCache.set(url, p);
+		p.catch(() => segsCache.delete(url));
+	}
+	return p;
 }

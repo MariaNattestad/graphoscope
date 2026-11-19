@@ -2,6 +2,8 @@
 // pangenome: its reads on the current window (from a GAF-base) and its variant
 // calls (pgcall's graph-coordinate table).
 
+import type { GrefSeg } from '../gref';
+import type { VcfAnchor } from './vcf';
 import type { ParsedGaf } from './gaf';
 import type { GraphCall } from './calls';
 import type { Coverage } from './tracks';
@@ -34,6 +36,10 @@ export interface SampleData {
 		/** The VCF sample read, when it has samples. */
 		sample: string | null;
 		note?: string;
+		/** A nested gRef VCF: the `_alt` contigs hanging off this window that were
+		 * read (their variants are among `variants`, placed on the graph by their
+		 * node walks), and where each record puts its nodes on its contig. */
+		gref?: { segs: GrefSeg[]; anchors: VcfAnchor[]; skipped: number } | null;
 	} | null;
 	/** Set when the reads or coverage cannot have been aligned to the graph shown:
 	 * what disagrees, in words (see graphCheck.ts). */

@@ -30,8 +30,17 @@ export interface AgentSample {
 	coverage: 'none' | 'loading' | 'ready' | 'error';
 	/** Graph-coordinate calls loaded (pgcall table or calls track); null for none. */
 	graphCalls: number | null;
-	/** Variants from a VCF on this window; null when the calls are not a VCF. */
-	vcf: { variants: number | null; sample: string | null; status: string; note: string } | null;
+	/** Variants from a VCF on this window; null when the calls are not a VCF.
+	 * For a nested gRef VCF, `insideInsertions` of them are on the `_alt` contigs
+	 * named in `grefContigs` (placed on the graph's nodes); both null otherwise. */
+	vcf: {
+		variants: number | null;
+		sample: string | null;
+		status: string;
+		note: string;
+		insideInsertions?: number | null;
+		grefContigs?: string[] | null;
+	} | null;
 	/** Set when the reads or coverage were aligned to another graph: what disagrees. */
 	graphMismatch: string | null;
 	/** Problems loading any of it, in words. */

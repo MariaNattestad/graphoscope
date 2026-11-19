@@ -84,6 +84,16 @@ test.describe('/gfa viewer', () => {
 		});
 	}
 
+	test('a node inside an insertion gets its gRef coordinate', async ({ page }) => {
+		await page.goto('/gfa?example=gref&select=11');
+		await waitForDone(page);
+		const inspector = page.locator('.inspector');
+		await expect(inspector).toContainText('chr1_1_alt:112–171');
+		await expect(inspector).toContainText('off the reference');
+		// The gRef paths are coordinates, not haplotypes: 6 walks, not 9.
+		expect(await page.evaluate(() => window.graphoscope?.complexity?.walks)).toBe(6);
+	});
+
 	test('rejects a file that is not a GFA', async ({ page }) => {
 		await page.goto('/gfa');
 		await page

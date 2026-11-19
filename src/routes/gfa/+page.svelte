@@ -10,6 +10,7 @@
 	// File, exactly like the query pipeline elsewhere. Deliberately separate from the
 	// front page — nothing here touches the hosted-graph flow.
 	import { parseGfa, gfaStats, type Gfa, type Walk } from '$lib/gfa';
+	import { splitGref } from '$lib/gref';
 	import { pageTitle } from '$lib/pageTitle';
 	import { computeLongestPath } from '$lib/graph/longestPath';
 	import { rgfaBackbone } from '$lib/graph/rgfaBackbone';
@@ -66,6 +67,7 @@
 	// to the header RS: sample, else the first walk/path's name. `gfaToGraph` falls
 	// back to the first walk when the named sample isn't found, so any value is safe.
 	let referenceSample = $state<string>('');
+	let grefWalks = $state.raw<Walk[]>([]);
 
 	// Distinct real sample/path names across the graph's traversals, in first-seen
 	// order — the choices for the backbone picker. Excludes the synthetic backbone
@@ -124,7 +126,11 @@
 		loading = true;
 		setAgentStatus('querying', { query: { file: name }, complexity: null, layoutMs: null });
 		try {
-			const parsed = parseGfa(text);
+			// A gRef graph's `gref_` paths repeat the reference and stretches of
+			// haplotypes: keep them out of the walks, for coordinates only.
+			const split = splitGref(parseGfa(text));
+			const parsed = split.gfa;
+			grefWalks = split.gref;
 			if (parsed.segments.size === 0) {
 				error = 'No segments (S lines) found — is this a GFA file?';
 				setAgentStatus('error', { error });
@@ -226,6 +232,13 @@
 			kind: '16 fly genomes',
 			name: 'fly.cyp6g1.gfa',
 			src: { bundle: 'fly.cyp6g1.gfa' }
+		},
+		{
+			id: 'gref',
+			label: 'Insertion with gRef',
+			kind: 'gRef coordinates',
+			name: 'gref.insertion.gfa',
+			src: { bundle: 'gref.insertion.gfa' }
 		},
 		{
 			id: 'drb1',
@@ -457,6 +470,7 @@
 					<GraphLayoutView
 						{gfa}
 						bind:referenceSample
+						{grefWalks}
 						locusLabel={fileName}
 						showHaplotypes={hasReference}
 						{initialLayoutMode}
