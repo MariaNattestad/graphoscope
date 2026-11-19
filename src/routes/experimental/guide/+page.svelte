@@ -94,8 +94,8 @@
 			<text x="380" y="240" class="t get">on links, at any zoom</text>
 
 			<rect x="520" y="162" width="220" height="92" rx="10" class="box opt" />
-			<text x="630" y="186" class="t b">sample.calls.db</text>
-			<text x="630" y="204" class="t s">pgcall → graphoscope-index calls</text>
+			<text x="630" y="186" class="t b">calls.vcf.gz (gRef)</text>
+			<text x="630" y="204" class="t s">vg call · bgzip · tabix</text>
 			<text x="630" y="224" class="t get">Variant dots and the call list,</text>
 			<text x="630" y="240" class="t get">new to the pangenome or not</text>
 
@@ -143,11 +143,12 @@
 				<td>Depth ribbons at any width, in a few requests. Reads are then fetched only when the pileup opens.</td>
 			</tr>
 			<tr>
-				<td><b>Calls</b> <code>.vcf.gz</code> or <code>.calls.db</code></td>
+				<td><b>Calls</b> <code>.vcf.gz</code></td>
 				<td>Optional</td>
 				<td>
-					A VCF from any caller: its variants in a band along the reference, above the genes. Or pgcall's graph
-					calls: dots on the graph's own alleles, each marked as already in the pangenome or new to it.
+					A <b>gRef VCF</b> from vg: every record names its graph site, so its calls are dots on the graph's own
+					alleles, inside insertions too, each marked as already in the pangenome or new to it. Any other
+					caller's VCF works as well: its variants are drawn in a band along the reference, above the genes.
 				</td>
 			</tr>
 		</tbody>
@@ -294,9 +295,17 @@
 			</tr>
 			<tr>
 				<td>Variant calls in graph coordinates</td>
-				<td><code>pgcall</code> (experimental)</td>
-				<td><code>.calls.tsv</code>: <code>start_node start_strand start_offset end_node end_strand end_offset
-					allele1 allele2 GQ QUAL DP</code>. This is the format most likely to change.</td>
+				<td><a href="https://github.com/vgteam/vg">vg</a> (<code>vg call</code>, <code>vg deconstruct</code>) on a
+					graph with <a href="https://github.com/vgteam/vg/wiki/Graph-Coordinates-(gRef)">gRef</a> paths</td>
+				<td>A gRef VCF: ordinary VCF, with the graph site in <code>ID</code> (<code>&gt;start&gt;end</code>), each
+					allele's node walk in <code>AT</code>, and variants inside insertions on <code>_alt</code> contigs
+					(<code>chr20_278_alt:26</code>)</td>
+			</tr>
+			<tr>
+				<td>Legacy</td>
+				<td><code>pgcall</code>, our own prototype</td>
+				<td>A <code>.calls.tsv</code> of node and offset per site, or a <code>.calls.db</code> built from it. Still
+					read, and the hosted HG002 example still uses it, but it is not a standard: use a gRef VCF instead.</td>
 			</tr>
 		</tbody>
 	</table>
@@ -314,11 +323,14 @@
 			<pre>vg giraffe -Z graph.gbz -m graph.min -d graph.dist -f r1.fq.gz -f r2.fq.gz -o gaf | gzip &gt; HG002.gaf.gz</pre>
 		</li>
 		<li>
-			<b>Bring variant calls</b>, if you want them. An ordinary VCF works as it is: bgzip it and index it
+			<b>Bring variant calls</b>, if you want them, as a VCF: bgzip it and index it
 			(<code>tabix -p vcf calls.vcf.gz</code>), put the <code>.tbi</code> beside it, and give the
-			<code>.vcf.gz</code> as the calls. Its variants are drawn along the reference. Graph-coordinate calls
-			(<code>pgcall</code>'s table) go further: they sit on the graph's own alleles and are compared with the
-			pangenome, since a VCF can only place a call on a linear reference.
+			<code>.vcf.gz</code> as the calls. A gRef VCF from vg goes on the graph itself: each record's
+			<code>ID</code> and <code>AT</code> name its nodes, so the call sits on the graph's own alleles and is
+			compared with the pangenome, and a variant inside an insertion has a coordinate of its own on an
+			<code>_alt</code> contig. A VCF from any other caller is drawn along the reference. Variants on
+			<code>_alt</code> contigs are found with HPRC's gRef segments table, so they are read on the two hosted
+			graphs; on a graph of your own, the records on the reference contigs are drawn.
 		</li>
 		<li>
 			<b>Build the tracks.</b> <code>--gbz</code> stores node sequences inside the reads database, which
@@ -326,8 +338,7 @@
 			<pre>scripts/index-sample.sh --sample HG002 --out out/ \
     --graph https://example.org/graph.gbz.db --reference grch38 \
     --gbz graph.gbz \
-    --reads all=HG002.gaf.gz \
-    --calls HG002.calls.tsv</pre>
+    --reads all=HG002.gaf.gz</pre>
 			One file per chromosome works too: <code>--reads chr20=…gaf.gz --reads chr21=…</code>.
 		</li>
 		<li>
@@ -347,8 +358,7 @@
 	<h2>Files you already have, not a manifest</h2>
 	<p>
 		The query menu also takes each file by itself, as a URL or a file picked from your computer (read in place,
-		never uploaded). For a local VCF, pick the <code>.vcf.gz</code> and its <code>.tbi</code> together. A
-		<code>.calls.tsv</code> straight from pgcall works without any indexing. The same files
+		never uploaded). For a local VCF, pick the <code>.vcf.gz</code> and its <code>.tbi</code> together. The same files
 		can be linked with <code>reads=</code>, <code>coverage=</code>, <code>calls=</code>, <code>db=</code>
 		and <code>sample=</code>; <a href="{base}/llms.txt">llms.txt</a> lists every parameter.
 	</p>

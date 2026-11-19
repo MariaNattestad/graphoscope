@@ -131,7 +131,7 @@ never uploaded):
 | --- | --- | --- |
 | Graph | [GBZ-base](https://github.com/jltsiren/gbz-base) `.gbz.db` of the graph the reads were aligned to, or of a graph that contains it | `gbz2db graph.gbz` |
 | Coverage | Graphoscope coverage track `.cov.db`: reads on every node and across every edge, split by mapping quality | `graphoscope-index coverage -o sample.cov.db sorted.gaf.gz ...` |
-| Calls | An ordinary VCF from any caller (`.vcf.gz` with its `.tbi` beside it, read a window at a time; drawn along the reference), or graph-coordinate calls: a Graphoscope calls track `.calls.db` or a whole pgcall `.calls.tsv` (drawn on the nodes and compared with the pangenome) | `bgzip calls.vcf && tabix -p vcf calls.vcf.gz`; `graphoscope-index calls -o sample.calls.db *.calls.tsv` |
+| Calls | A VCF (`.vcf.gz` with its `.tbi` beside it, read a window at a time). A **gRef VCF** from vg (`vg call`, `vg deconstruct`) names each record's graph site in `ID` and `AT`, so its calls are drawn on the nodes and compared with the pangenome, inside insertions too; any other caller's VCF is drawn along the reference. Legacy, still read: our prototype pgcall's `.calls.tsv`, or a `.calls.db` built from it | `bgzip calls.vcf && tabix -p vcf calls.vcf.gz` |
 | Reads | GBZ-base **GAF-base** `.gaf.db`, one file or one per contig (`{contig}` in the URL), plus a small companion of wide-spanning reads | `gafsort reads.gaf.gz \| bgzip > sorted.gaf.gz`, `graphoscope-index split -o wide.gaf sorted.gaf.gz > main.gaf`, `gaf2db --ref-free graph.gbz` each, then `graphoscope-index compact *.gaf.db`. From GAM: `vg convert --gam-to-gaf`, or this repo's `crates/tracks` `gam2gaf --gbz graph.gbz reads.gam` where vg isn't installed |
 
 **The reads must be aligned to the graph you view.** Node ids mean nothing in another
@@ -221,13 +221,13 @@ A manifest names a dataset in one URL:
 
 Reads are standard [GAF](https://github.com/vgteam/vg/blob/master/doc/static/GAF.md), and
 GAF-base is GBZ-base's own index for them, so the query stays what it was: a few range
-requests into a file on a static host. For calls there is no standard to use. VCF places a
-call on a linear reference path (vg's `AT` tag adds a graph walk only for alleles the graph
-already has, and gRef contigs extend the reference into insertions, which Graphoscope
-reads; see [gRef](#coordinates-off-the-reference-gref)), and the edge-based variant catalogues published for pangenomes describe
-variation in the graph, not a new base inside a node. pgcall's table (`start_node
-start_strand start_offset end_node end_strand end_offset allele1 allele2 GQ QUAL DP`) says
-exactly that, so it is read as it is.
+requests into a file on a static host. Calls are VCF too: vg's gRef VCFs (see
+[gRef](#coordinates-off-the-reference-gref)) name each site by its boundary nodes in `ID`
+(`>start>end`) and each allele's node walk in `AT`, and put variants inside insertions on
+`_alt` contigs with coordinates of their own. That is all Graphoscope needs to put a call on
+the graph, and an allele the graph lacks is still an ALT sequence at its site. An earlier
+prototype read a table of our own making (pgcall's `.calls.tsv`, node and offset per site);
+it is still read, and the hosted HG002 example still uses it, but new data should be gRef VCF.
 
 ### Bring your own graph
 
@@ -467,7 +467,7 @@ A query is a shareable link. These params drive the app:
 - `dataset` — optional, `/experimental` only (a link to `/` with any of these is forwarded
   there): a dataset manifest naming a graph and its samples' files
 - `db`, `coverage`, `calls`, `reads`, `sample` — optional, the same files one by one: a
-  graph database of your own, a coverage track, a calls track or pgcall table, a GAF-base
+  graph database of your own, a coverage track, a VCF of calls (gRef or any caller's), a GAF-base
   of reads, and a name for the sample (see
   [Lay a sample's reads and variant calls over the graph](#lay-a-samples-reads-and-variant-calls-over-the-graph))
 

@@ -170,22 +170,46 @@
 		{:else if vcf.status === 'error'}
 			<div class="line warn">{vcf.note}</div>
 		{:else if vcf.variants}
+			{@const placedKeys = new Set(calls.filter((c) => c.call.vcf).map((c) => c.call.key))}
 			{@const onRef = vcf.variants.filter((v) => !isAltContig(v.contig))}
+			{@const inBand = onRef.filter((v) => !placedKeys.has(`vcf:${v.key}`))}
 			{@const nested = vcf.variants.length - onRef.length}
-			{@const placed = calls.filter((c) => c.call.vcf)}
+			{@const onGraph = calls.filter((c) => c.call.vcf && !isAltContig(c.call.vcf.contig))}
+			{@const placed = calls.filter((c) => c.call.vcf && isAltContig(c.call.vcf.contig))}
+			{#if onGraph.length > 0}
+				<div class="calls-head">
+					<span
+						><b>{onGraph.length.toLocaleString()}</b> variant{onGraph.length === 1 ? '' : 's'} from the gRef VCF
+						here</span
+					>
+				</div>
+				<p class="hint">
+					On the graph's own alleles{vcf.sample ? `, for ${vcf.sample}` : ''}: each record names its nodes (ID and
+					AT), and is compared with the pangenome's haplotypes.{#if vcf.note && inBand.length === 0}{' '}{vcf.note}{/if}
+				</p>
+				<ul class="calls">
+					{#each onGraph.slice(0, SHOWN) as c (c.call.key)}
+						{@render callItem(c, ((c.call.vcf?.pos ?? 1) - 1).toLocaleString(), `VCF POS ${c.call.vcf?.pos.toLocaleString()} (1-based)`)}
+					{/each}
+				</ul>
+				{#if onGraph.length > SHOWN}
+					<p class="hint">{(onGraph.length - SHOWN).toLocaleString()} more: zoom the query in to list them.</p>
+				{/if}
+			{/if}
+			{#if inBand.length > 0 || onGraph.length === 0}
 			<div class="calls-head">
 				<span
-					><b>{onRef.length.toLocaleString()}</b> variant{onRef.length === 1 ? '' : 's'} from the VCF
-					here</span
+					><b>{inBand.length.toLocaleString()}</b> variant{inBand.length === 1 ? '' : 's'} from the VCF
+					here{onGraph.length > 0 ? ' not on the graph' : ''}</span
 				>
 			</div>
 			<p class="hint">
 				Drawn in the band along the reference, above the genes{vcf.sample ? `, for ${vcf.sample}` : ''}: in reference
 				coordinates only, not placed on the graph's alleles.{#if vcf.note}{' '}{vcf.note}{/if}
 			</p>
-			{#if onRef.length > 0}
+			{#if inBand.length > 0}
 				<ul class="calls">
-					{#each onRef.slice(0, SHOWN) as v (v.key)}
+					{#each inBand.slice(0, SHOWN) as v (v.key)}
 						<li>
 							<button class:active={v.key === selectedVariantKey} onclick={() => onVariant(v.key)}>
 								<i class="dot vcf" class:het={v.zygosity === 'het'}></i>
@@ -197,9 +221,10 @@
 						</li>
 					{/each}
 				</ul>
-				{#if onRef.length > SHOWN}
-					<p class="hint">{(onRef.length - SHOWN).toLocaleString()} more: zoom the query in to list them.</p>
+				{#if inBand.length > SHOWN}
+					<p class="hint">{(inBand.length - SHOWN).toLocaleString()} more: zoom the query in to list them.</p>
 				{/if}
+			{/if}
 			{/if}
 			{#if vcf.gref && (nested > 0 || vcf.gref.segs.length > 0)}
 				<div class="calls-head">
@@ -217,22 +242,7 @@
 				{#if placed.length > 0}
 					<ul class="calls">
 						{#each placed.slice(0, SHOWN) as c (c.call.key)}
-							<li>
-								<button class:active={c.call.key === selectedCallKey} onclick={() => onCall(c.call.key)}>
-									<i
-										class="dot"
-										class:known={c.novel === false}
-										class:novel={c.novel === true}
-										class:het={!c.hom}
-									></i>
-									<span class="pos" title="gRef coordinate (VCF CHROM:POS)">{fmtGref(c.call.vcf!.contig, c.call.vcf!.pos)}</span>
-									<span class="what"
-										>{[...new Set(c.alleles.filter((a) => a.change.kind !== 'ref').map((a) => a.change.label))].join(
-											' / '
-										)}</span
-									>
-								</button>
-							</li>
+							{@render callItem(c, fmtGref(c.call.vcf!.contig, c.call.vcf!.pos), 'gRef coordinate (VCF CHROM:POS)')}
 						{/each}
 					</ul>
 					{#if placed.length > SHOWN}
@@ -243,6 +253,18 @@
 		{/if}
 	{/if}
 </section>
+
+{#snippet callItem(c: SiteCall, pos: string, title: string)}
+	<li>
+		<button class:active={c.call.key === selectedCallKey} onclick={() => onCall(c.call.key)}>
+			<i class="dot" class:known={c.novel === false} class:novel={c.novel === true} class:het={!c.hom}></i>
+			<span class="pos" {title}>{pos}</span>
+			<span class="what"
+				>{[...new Set(c.alleles.filter((a) => a.change.kind !== 'ref').map((a) => a.change.label))].join(' / ')}</span
+			>
+		</button>
+	</li>
+{/snippet}
 
 <style>
 	.box {

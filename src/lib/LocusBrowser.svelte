@@ -403,7 +403,10 @@
 					: '';
 			let variants = w.variants;
 			let gref: NonNullable<SampleData['vcf']>['gref'] = null;
-			if (w.hasAltContigs && w.contig) {
+			if (w.hasAltContigs && w.contig && sourceOf(dbPick)) {
+				// The segments table is HPRC's, for the hosted graphs' node ids.
+				note = `${note ? note + ' ' : ''}Variants inside insertions (gRef _alt contigs) are read on the hosted graphs only; the records on ${w.contig} are drawn.`;
+			} else if (w.hasAltContigs && w.contig) {
 				// A nested gRef VCF (vg deconstruct -a / vg call -A): variants inside
 				// insertions sit on `_alt` contigs, in the insertion's own coordinates.
 				// The graph's segments table says which hang off this window.
@@ -1338,7 +1341,7 @@
 							</div>
 							{#if datasetNote}<span class="qp-ctx-help">{datasetNote}</span>{/if}
 							<span class="qp-or">or one file at a time, whichever you have:</span>
-							{#each [{ pick: readsPick, set: (p: Pick) => setPick('reads', p), label: 'Reads', hint: 'GAF-base .gaf.db: the pileup', accept: '.db' }, { pick: covPick, set: (p: Pick) => setPick('cov', p), label: 'Coverage', hint: '.cov.db: depth at any zoom', accept: '.db' }, { pick: callsPick, set: (p: Pick) => setPick('calls', p), label: 'Calls', hint: 'VCF (.vcf.gz with .tbi beside it), or pgcall .calls.db / .calls.tsv', accept: '.vcf,.gz,.bgz,.tbi,.csi,.db,.tsv,.txt', multiple: true }] as row (row.label)}
+							{#each [{ pick: readsPick, set: (p: Pick) => setPick('reads', p), label: 'Reads', hint: 'GAF-base .gaf.db: the pileup', accept: '.db' }, { pick: covPick, set: (p: Pick) => setPick('cov', p), label: 'Coverage', hint: '.cov.db: depth at any zoom', accept: '.db' }, { pick: callsPick, set: (p: Pick) => setPick('calls', p), label: 'Calls', hint: 'VCF (.vcf.gz with .tbi beside it): gRef from vg goes on the graph', accept: '.vcf,.gz,.bgz,.tbi,.csi,.db,.tsv,.txt', multiple: true }] as row (row.label)}
 								{@render fileRow(row)}
 							{/each}
 							{#if moreShown}

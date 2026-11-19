@@ -567,17 +567,24 @@
 		return span && isAltContig(span.contig) ? span : null;
 	}
 
-	// A nested vg VCF's variants inside insertions are on gRef contigs, so they are
-	// placed on the graph by their node walks, like graph-coordinate calls.
-	const vcfGraphCalls = $derived.by((): GraphCall[] => {
-		const out: GraphCall[] = [];
+	// A vg VCF (gRef: `vg call -A`, `vg deconstruct -a`) names each record's graph
+	// site, `>start>end` in ID and node walks in AT, so its records are placed on
+	// the graph by those, like graph-coordinate calls: on the reference contig as
+	// much as on gRef `_alt` contigs inside insertions. Records without graph
+	// coordinates (any other caller's VCF) stay in the band along the reference.
+	const vcfOnGraph = $derived.by(() => {
+		const calls: GraphCall[] = [];
+		const keys = new Set<string>();
 		for (const v of sample?.vcf?.variants ?? []) {
-			if (!isAltContig(v.contig)) continue;
+			if (!v.graph) continue;
 			const c = vcfGraphCall(v, origBase, origLen);
-			if (c) out.push(c);
+			if (!c) continue;
+			calls.push(c);
+			keys.add(v.key);
 		}
-		return out;
+		return { calls, keys };
 	});
+	const vcfGraphCalls = $derived(vcfOnGraph.calls);
 	const siteCalls = $derived(
 		sample?.calls || vcfGraphCalls.length > 0
 			? placeCalls([...(sample?.calls ?? []), ...vcfGraphCalls], gfa, msaGfa, referenceSample)
@@ -600,9 +607,12 @@
 	);
 	// Calls from an ordinary VCF: in reference coordinates, drawn in a band along the
 	// reference rather than on the graph's nodes.
-	const refVariants = $derived(
-		sample?.vcf ? (sample.vcf.variants ?? []).filter((v) => !isAltContig(v.contig)) : null
-	);
+	// A gRef VCF whose records all went on the graph needs no band.
+	const refVariants = $derived.by(() => {
+		if (!sample?.vcf) return null;
+		const rest = (sample.vcf.variants ?? []).filter((v) => !isAltContig(v.contig) && !vcfOnGraph.keys.has(v.key));
+		return rest.length === 0 && vcfOnGraph.keys.size > 0 ? null : rest;
+	});
 	let selectedVariantKey = $state<string | null>(null);
 	const selectedVariant = $derived(
 		selectedVariantKey ? (refVariants?.find((v) => v.key === selectedVariantKey) ?? null) : null
