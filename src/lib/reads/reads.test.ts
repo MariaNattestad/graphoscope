@@ -199,7 +199,7 @@ describe('reads on a simplified graph', () => {
 });
 
 describe('variant calls in graph coordinates', () => {
-	it('parses pgcall rows', () => {
+	it('parses rows of a calls table', () => {
 		const [c] = parseCalls('#h\n1\t+\t8\t2\t+\t1\tAAGC\t*\t30\t40\t20\n');
 		expect(c).toMatchObject({ startNode: '1', startOffset: 8, endNode: '2', endOffset: 1, alleles: ['AAGC', ''], gq: 30 });
 	});

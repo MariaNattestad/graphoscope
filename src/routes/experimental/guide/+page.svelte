@@ -281,11 +281,12 @@
 				<td><code>.gbz.db</code> and the reads' <code>.gaf.db</code>, read by range request</td>
 			</tr>
 			<tr>
-				<td>Coverage and calls tracks</td>
+				<td>Coverage track, and calls by node as a VCF</td>
 				<td><code>graphoscope-index</code> (<a href="https://github.com/MariaNattestad/graphoscope/tree/main/crates/tracks"
 						>this project's <code>crates/tracks</code></a>)</td>
-				<td><code>.cov.db</code>, <code>.calls.db</code>; <code>split</code> and <code>compact</code> prepare a
-					<code>.gaf.db</code> for remote use</td>
+				<td><code>.cov.db</code> (<code>graphoscope-index coverage</code>); <code>split</code> and
+					<code>compact</code> prepare a <code>.gaf.db</code> for remote use; <code>calls2vcf</code> rewrites a
+					table of calls by node and offset as a VCF</td>
 			</tr>
 			<tr>
 				<td>Variant calls on the reference</td>
@@ -302,10 +303,11 @@
 					(<code>chr20_278_alt:26</code>)</td>
 			</tr>
 			<tr>
-				<td>Legacy</td>
-				<td><code>pgcall</code>, our own prototype</td>
-				<td>A <code>.calls.tsv</code> of node and offset per site, or a <code>.calls.db</code> built from it. Still
-					read, and the hosted HG002 example still uses it, but it is not a standard: use a gRef VCF instead.</td>
+				<td>The HG002 demo's calls</td>
+				<td>Our prototype variant caller, which calls the reads against the graph; its sites rewritten as a VCF
+					by <code>calls2vcf</code> (this project's <code>crates/tracks</code>)</td>
+				<td>A VCF in the graph reference's coordinates: sites between two nodes with <code>ID</code> and
+					<code>AT</code> as vg writes them, changes inside a node as ordinary records</td>
 			</tr>
 		</tbody>
 	</table>
@@ -325,10 +327,10 @@
 		<li>
 			<b>Bring variant calls</b>, if you want them, as a VCF: bgzip it and index it
 			(<code>tabix -p vcf calls.vcf.gz</code>), put the <code>.tbi</code> beside it, and give the
-			<code>.vcf.gz</code> as the calls. A gRef VCF from vg goes on the graph itself: each record's
-			<code>ID</code> and <code>AT</code> name its nodes, so the call sits on the graph's own alleles and is
-			compared with the pangenome, and a variant inside an insertion has a coordinate of its own on an
-			<code>_alt</code> contig. A VCF from any other caller is drawn along the reference. Variants on
+			<code>.vcf.gz</code> as the calls. A gRef VCF from vg goes on the graph itself: it declares vg's
+			<code>AT</code> field, and each record is placed on the graph's own alleles (by its <code>ID</code> and
+			<code>AT</code>, or by its position on the reference) and compared with the pangenome; a variant inside
+			an insertion has a coordinate of its own on an <code>_alt</code> contig. A VCF from any other caller is drawn along the reference. Variants on
 			<code>_alt</code> contigs are found with HPRC's gRef segments table, so they are read on the two hosted
 			graphs; on a graph of your own, the records on the reference contigs are drawn.
 		</li>
@@ -338,7 +340,8 @@
 			<pre>scripts/index-sample.sh --sample HG002 --out out/ \
     --graph https://example.org/graph.gbz.db --reference grch38 \
     --gbz graph.gbz \
-    --reads all=HG002.gaf.gz</pre>
+    --reads all=HG002.gaf.gz \
+    --calls HG002.vcf.gz</pre>
 			One file per chromosome works too: <code>--reads chr20=…gaf.gz --reads chr21=…</code>.
 		</li>
 		<li>

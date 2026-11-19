@@ -135,7 +135,7 @@
 	const moreShown = $derived(moreToggled ?? (!datasetUrl.trim() && !!sourceOf(dbPick)));
 	/** A node-keyed track database (`graphoscope-index`), as opposed to a whole table. */
 	const isTrackDb = (p: Pick) => /\.db$/i.test(p.file?.name ?? p.url.trim().split(/[?#]/)[0]);
-	/** An ordinary VCF (reference coordinates), as opposed to pgcall's graph calls. */
+	/** A VCF, as opposed to a table of calls by node and offset. */
 	const isVcf = (p: Pick) => isVcfName(p.file?.name ?? p.url.trim());
 	const vcfInputOf = (p: Pick): VcfInput | null =>
 		p.file
@@ -429,7 +429,7 @@
 					note = `${note ? note + ' ' : ''}Variants inside insertions not read: ${e instanceof Error ? e.message : String(e)}`;
 				}
 			}
-			vcfData = { variants, status: 'ready', sample: w.sample, note, gref };
+			vcfData = { variants, status: 'ready', sample: w.sample, note, gref, onGraph: w.graphVcf };
 		} catch (e) {
 			if (id !== vcfRequest) return;
 			vcfData = {
@@ -460,7 +460,7 @@
 			}
 			if (key !== callsKey) return;
 			const parsed = parseCalls(text);
-			if (parsed.length === 0) callsNote = 'No calls found: expected a pgcall .calls.tsv (graph coordinates).';
+			if (parsed.length === 0) callsNote = 'No calls found: expected a VCF, or a table of calls by node and offset (.calls.tsv).';
 			callsData = parsed;
 		} catch (e) {
 			if (key !== callsKey) return;

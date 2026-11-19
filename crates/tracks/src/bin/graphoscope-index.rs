@@ -8,7 +8,7 @@
 //! `coverage` adds up, for every graph node, how many reads cover it and, for
 //! every edge, how many reads step across it, each split by mapping quality
 //! (below 5, and 5 or more). It needs only the GAF: no graph. `calls` files a
-//! caller's graph-coordinate table (pgcall's `*.calls.tsv`) by the node each
+//! caller's graph-coordinate table (`*.calls.tsv`, node and offset per site) by the node each
 //! call starts on, keeping every line exactly as written.
 //!
 //!   graphoscope-index compact  FILE.gaf.db ...

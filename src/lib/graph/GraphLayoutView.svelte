@@ -30,7 +30,7 @@
 	import CallCard from '../reads/CallCard.svelte';
 	import VcfVariantCard from '../reads/VcfVariantCard.svelte';
 	import { buildNodePlaces, buildReadTrack, complement, LOW_MAPQ, type PlacedRead } from '../reads/model';
-	import { placeCalls, vcfGraphCall, type GraphCall } from '../reads/calls';
+	import { placeCalls, vcfGraphCall, vcfPositionCall, type GraphCall, type RefBase } from '../reads/calls';
 	import {
 		addGrefWalks,
 		addVcfRecord,
@@ -572,12 +572,56 @@
 	// the graph by those, like graph-coordinate calls: on the reference contig as
 	// much as on gRef `_alt` contigs inside insertions. Records without graph
 	// coordinates (any other caller's VCF) stay in the band along the reference.
+	// The reference walk drawn, as runs of reference coordinates, for placing a
+	// graph caller's records that have only a CHROM:POS.
+	const refRuns = $derived.by(() => {
+		const walk = gfa.walks.find((w) => w.sample === referenceSample);
+		const runs: { start: number; seg: string; len: number }[] = [];
+		if (!walk) return runs;
+		let cursor = walk.start;
+		for (const st of walk.steps) {
+			const len = gfa.segments.get(st.id)?.length ?? 0;
+			// The reference runs forward along its own nodes; a reversed step is left out.
+			if (st.orient === '+') runs.push({ start: cursor, seg: st.id, len });
+			cursor += len;
+		}
+		return runs;
+	});
+	function refAt(pos0: number): RefBase | null {
+		const runs = refRuns;
+		let lo = 0;
+		let hi = runs.length - 1;
+		while (lo <= hi) {
+			const mid = (lo + hi) >> 1;
+			const r = runs[mid];
+			if (pos0 < r.start) hi = mid - 1;
+			else if (pos0 >= r.start + r.len) lo = mid + 1;
+			else {
+				const seg = gfa.segments.get(r.seg);
+				let off = pos0 - r.start;
+				const base = seg?.seq?.[off]?.toUpperCase();
+				if (!seg || !base) return null;
+				if (!seg.members || !seg.memberLengths) return { node: seg.id, offset: off, base };
+				for (let i = 0; i < seg.members.length; i++) {
+					const len = seg.memberLengths[i] ?? 0;
+					if (off < len) return { node: seg.members[i], offset: off, base };
+					off -= len;
+				}
+				return null;
+			}
+		}
+		return null;
+	}
 	const vcfOnGraph = $derived.by(() => {
 		const calls: GraphCall[] = [];
 		const keys = new Set<string>();
+		const byPosition = !!sample?.vcf?.onGraph;
 		for (const v of sample?.vcf?.variants ?? []) {
-			if (!v.graph) continue;
-			const c = vcfGraphCall(v, origBase, origLen);
+			const c = v.graph
+				? vcfGraphCall(v, origBase, origLen)
+				: byPosition && !isAltContig(v.contig)
+					? vcfPositionCall(v, refAt)
+					: null;
 			if (!c) continue;
 			calls.push(c);
 			keys.add(v.key);

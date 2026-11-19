@@ -179,13 +179,14 @@
 			{#if onGraph.length > 0}
 				<div class="calls-head">
 					<span
-						><b>{onGraph.length.toLocaleString()}</b> variant{onGraph.length === 1 ? '' : 's'} from the gRef VCF
-						here</span
+						><b>{onGraph.length.toLocaleString()}</b> variant{onGraph.length === 1 ? '' : 's'} from the VCF here, on
+						the graph</span
 					>
 				</div>
 				<p class="hint">
-					On the graph's own alleles{vcf.sample ? `, for ${vcf.sample}` : ''}: each record names its nodes (ID and
-					AT), and is compared with the pangenome's haplotypes.{#if vcf.note && inBand.length === 0}{' '}{vcf.note}{/if}
+					A graph caller's VCF{vcf.sample ? `, for ${vcf.sample}` : ''}: each record is placed on the graph's own
+					alleles (by its ID and AT, or by its position on the reference) and compared with the pangenome's
+					haplotypes.{#if vcf.note && inBand.length === 0}{' '}{vcf.note}{/if}
 				</p>
 				<ul class="calls">
 					{#each onGraph.slice(0, SHOWN) as c (c.call.key)}

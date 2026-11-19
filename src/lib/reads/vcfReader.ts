@@ -27,13 +27,20 @@ export interface VcfWindow {
 	/** The VCF has gRef `_alt` contigs (a nested vg VCF): variants inside
 	 * insertions, read with {@link readVcfContigs}. */
 	hasAltContigs: boolean;
+	/** The header declares vg's AT field: a graph caller's VCF, whose records are
+	 * all placed on the graph (by ID and AT, or else by CHROM:POS on the reference). */
+	graphVcf: boolean;
 }
+
+/** vg's VCFs declare AT (each allele's node walk). */
+export const isGraphVcfHeader = (header: readonly string[]) => header.some((l) => l.startsWith('##INFO=<ID=AT,'));
 
 /** Past this a VCF without an index is not downloaded whole. */
 const MAX_WHOLE_BYTES = 200 * 2 ** 20;
 
 interface Source {
 	samples: string[];
+	graphVcf: boolean;
 	names: string[];
 	indexed: boolean;
 	lines(contig: string, start: number, end: number): Promise<string[]>;
@@ -70,6 +77,7 @@ async function openIndexed(v: VcfInput): Promise<Source | null> {
 			const header = await file.getHeader();
 			return {
 				samples: vcfSamples(header.split('\n')),
+				graphVcf: isGraphVcfHeader(header.split('\n')),
 				names,
 				indexed: true,
 				async lines(contig, start, end) {
@@ -130,6 +138,7 @@ async function readWhole(v: VcfInput): Promise<Source> {
 	for (const arr of byContig.values()) arr.sort((a, b) => a.pos - b.pos);
 	return {
 		samples: vcfSamples(header),
+		graphVcf: isGraphVcfHeader(header),
 		names: [...byContig.keys()],
 		indexed: false,
 		async lines(contig, start, end) {
@@ -203,7 +212,8 @@ export async function readVcfWindow(
 		contig: name,
 		contigs: src.names,
 		indexed: src.indexed,
-		hasAltContigs: src.names.some(isAltContig)
+		hasAltContigs: src.names.some(isAltContig),
+		graphVcf: src.graphVcf
 	};
 }
 

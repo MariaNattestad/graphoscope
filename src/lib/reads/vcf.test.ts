@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { isVcfName, parseVcfLine, pickVcfSample, vcfContig, vcfSamples } from './vcf';
 import { readVcfWindow } from './vcfReader';
+import { vcfPositionCall } from './calls';
 
 const fixture = (name: string) => fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url));
 const asFile = (name: string) => new File([readFileSync(fixture(name))], name);
@@ -92,5 +93,33 @@ describe('readVcfWindow', () => {
 		const w = await readVcfWindow({ kind: 'file', file: asFile('tiny.vcf.gz') }, 'chr20', 900, 1001);
 		expect(w.indexed).toBe(false);
 		expect(w.variants.map((v) => v.pos)).toEqual([1000]);
+	});
+});
+
+describe('a graph caller\'s record placed by position', () => {
+	// Reference ACGTACGT on two nodes: n1 = ACGT, n2 = ACGT, starting at 100.
+	const ref = 'ACGTACGT';
+	const refAt = (p: number) => {
+		const i = p - 100;
+		if (i < 0 || i >= ref.length) return null;
+		return { node: i < 4 ? 'n1' : 'n2', offset: i % 4, base: ref[i] };
+	};
+	const rec = (pos: number, r: string, alts: string[], gt: number[]) => ({
+		key: `${pos}`, contig: 'chr1', pos, id: '.', ref: r, alts, gt, qual: 50, gq: 40, dp: 30
+	});
+
+	it('spans REF and the next base, across nodes', () => {
+		// POS 104 (1-based) is index 3: T, the last base of n1.
+		const c = vcfPositionCall(rec(104, 'T', ['TGG'], [1, 1]), refAt)!;
+		expect([c.startNode, c.startOffset, c.endNode, c.endOffset]).toEqual(['n1', 3, 'n2', 0]);
+		expect(c.alleles).toEqual(['TGGA', 'TGGA']);
+		expect(c.vcf?.ref).toBe('TA');
+	});
+
+	it('keeps a heterozygous SNV inside a node, and leaves out reference calls and sites off the walk', () => {
+		const c = vcfPositionCall(rec(102, 'C', ['G'], [0, 1]), refAt)!;
+		expect(c.alleles).toEqual(['CG', 'GG']);
+		expect(vcfPositionCall(rec(102, 'C', ['G'], [0, 0]), refAt)).toBeNull();
+		expect(vcfPositionCall(rec(108, 'T', ['A'], [1, 1]), refAt)).toBeNull();
 	});
 });

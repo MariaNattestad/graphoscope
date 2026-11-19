@@ -195,6 +195,20 @@ test.describe('reads over the graph', () => {
 	});
 });
 
+// A graph caller's VCF (it declares vg's AT), made by calls2vcf from the
+// prototype caller's table: its records go on the graph, not in the band.
+test('a graph caller\'s VCF is drawn on the graph', async ({ page }) => {
+	await page.goto(
+		'/experimental?ref=grch38&db=/examples/micb-kir3dl1.gbz.db&coverage=/examples/micb-kir3dl1_HG003.cov.db&calls=/examples/micb-kir3dl1_HG003.vcf.bgz&sample=HG003&locus=chr6:31500000-31506000'
+	);
+	await waitForDone(page);
+	await page.getByRole('tab', { name: 'Sample' }).click();
+	// Three records; the third's only ALT is `*`, which the VCF reader leaves out.
+	await expect(page.locator('.calls-head', { hasText: /2\s+variants\s+from\s+the\s+VCF\s+here,\s+on\s+the\s+graph/ })).toBeVisible();
+	await expect(page.getByText('VCF · HG003')).toHaveCount(0);
+	expect(await page.evaluate(() => window.graphoscope?.sample?.vcf?.variants)).toBe(2);
+});
+
 // The same sample as a dataset: one manifest, a coverage track for the depth,
 // and reads fetched only when the pileup opens. Everything is a static file read
 // by range request from the production build, which is what GitHub Pages serves.

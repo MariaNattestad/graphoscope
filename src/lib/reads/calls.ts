@@ -1,8 +1,8 @@
-// Variant calls in graph coordinates, as pgcall writes them (`*.calls.tsv`).
-//
-// There is no standard format for a call placed on a graph node that can also
-// carry an allele the graph has no walk for, so pgcall's own table is read as it
-// is: one site per line, from a base on one node to a base on another (both on
+// Variant calls on the graph. A graph caller's VCF is the format to use (vg's
+// ID and AT, or a position on the reference: vcfGraphCall, vcfPositionCall). A
+// table of calls by node and offset (`*.calls.tsv`, written by our prototype
+// variant caller; `calls2vcf` in crates/tracks rewrites one as a VCF) is still
+// read: one site per line, from a base on one node to a base on another (both on
 // the path the caller used as its backbone), with the sample's two alleles
 // spelled out over that whole stretch.
 //
@@ -163,6 +163,68 @@ export function vcfGraphCall(
 					? { contig: nest.rc, start: nest.rs, end: nest.rd }
 					: null
 		}
+	};
+}
+
+/** A reference base's place on the graph: an original node, and the offset of
+ * the base on its forward strand. */
+export interface RefBase {
+	node: string;
+	offset: number;
+	base: string;
+}
+
+/**
+ * A graph caller's VCF record that carries no graph coordinates (no ID or AT: a
+ * change inside a node, or an indel written as an ordinary VCF record), placed
+ * by its CHROM:POS on the reference walk. The site runs over REF and one more
+ * base, so an insertion after the last REF base is still between two bases of
+ * the site, as a graph site spells it. `refAt` gives the reference base at a
+ * 0-based position; null when any base of the site is not on the reference
+ * walk drawn, or the sample carries no allele.
+ */
+export function vcfPositionCall(
+	v: {
+		key: string;
+		contig: string;
+		pos: number;
+		id: string;
+		ref: string;
+		alts: string[];
+		gt: number[] | null;
+		qual: number | null;
+		gq: number | null;
+		dp: number | null;
+	},
+	refAt: (pos0: number) => RefBase | null
+): GraphCall | null {
+	if (!v.gt) return null;
+	const seqs = [v.ref, ...v.alts].map((a) => a.toUpperCase());
+	if (seqs.some((a) => !/^[ACGTN]+$/.test(a))) return null;
+	const start = v.pos - 1;
+	const last = start + v.ref.length;
+	const a = refAt(start);
+	const b = refAt(last);
+	if (!a || !b) return null;
+	const present = v.gt.filter((i) => i >= 0);
+	if (present.length === 0) return null;
+	const oneCopy = present.length === 1;
+	const pick = oneCopy ? [present[0], present[0]] : [present[0], present[1]];
+	if (pick.every((i) => i === 0)) return null;
+	const spell = (s: string) => s + b.base;
+	return {
+		key: `vcf:${v.key}`,
+		startNode: a.node,
+		startOrient: '+',
+		startOffset: a.offset,
+		endNode: b.node,
+		endOrient: '+',
+		endOffset: b.offset,
+		alleles: [spell(seqs[pick[0]] ?? v.ref), spell(seqs[pick[1]] ?? v.ref)],
+		gq: v.gq ?? 0,
+		qual: v.qual ?? 0,
+		depth: v.dp ?? 0,
+		vcf: { contig: v.contig, pos: v.pos, id: v.id, ref: spell(seqs[0]), oneCopy, ch: null, anchor: null }
 	};
 }
 

@@ -28,7 +28,7 @@ export interface AgentSample {
 	reads: number | null;
 	readsStatus: string;
 	coverage: 'none' | 'loading' | 'ready' | 'error';
-	/** Graph-coordinate calls loaded (pgcall table or calls track); null for none. */
+	/** Graph-coordinate calls loaded (a table by node and offset, or a calls track); null for none. */
 	graphCalls: number | null;
 	/** Variants from a VCF on this window; null when the calls are not a VCF.
 	 * For a nested gRef VCF, `insideInsertions` of them are on the `_alt` contigs

@@ -135,7 +135,7 @@ export const PARAMS: ParamDoc[] = [
 		pages: ['experimental'],
 		values: 'https URL',
 		description:
-			'Variant calls, as a VCF (.vcf.gz with its .tbi beside it). A gRef VCF from vg is drawn on the graph nodes its ID and AT name, inside insertions too; any other VCF along the reference. Legacy, still read: pgcall .calls.tsv or a .calls.db built from it.'
+			'Variant calls, as a VCF (.vcf.gz with its .tbi beside it). A graph caller\'s VCF (it declares vg\'s AT) is drawn on the graph, by ID and AT or by position, inside insertions too; any other VCF along the reference. A table of calls by node and offset (.calls.tsv, or .calls.db) is also read.'
 	},
 	{ name: 'sample', pages: ['experimental'], values: 'name', description: 'What to call the sample whose reads and calls are loaded.' },
 	{ name: 'depth', pages: ['experimental'], values: '1 | 0', description: 'Draw read depth on the graph when coverage or reads are loaded. Default 1.' },

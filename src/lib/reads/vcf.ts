@@ -1,10 +1,9 @@
 // Variant calls from an ordinary VCF, drawn along the reference.
 //
-// A VCF names reference positions, not graph nodes, so its variants are placed on
-// the reference axis (a band between the reference line and the gene track)
-// rather than on the graph's alleles. This is the format almost every caller
-// writes (DeepVariant, GATK, bcftools, Sniffles…), next to pgcall's own graph-
-// coordinate table.
+// A VCF from a linear-reference caller (DeepVariant, GATK, bcftools, Sniffles…)
+// names reference positions, not graph nodes, so its variants are placed on the
+// reference axis (a band between the reference line and the gene track). A graph
+// caller's VCF (vg's, which declares AT) goes on the graph's alleles instead.
 //
 // One sample is read: the one named, else the first. A record the sample does not
 // carry (0/0, ./.) is left out. A VCF with no sample columns draws every record.

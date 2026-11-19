@@ -83,7 +83,7 @@ onto the linear reference first, so what the graph knows is kept:
 
 *HG002 (Illumina, 40×) at SIRPB1, on the HPRC v2.1 graph. The ribbon stops for 33 kb of
 reference and 14 reads cross the deletion arc: both copies carry the deletion. Dots are
-pgcall's variant calls.*
+variant calls from our prototype variant caller.*
 
 | A heterozygous deletion and an insertion, with the pileup | A call set against the pangenome |
 |---|---|
@@ -131,7 +131,7 @@ never uploaded):
 | --- | --- | --- |
 | Graph | [GBZ-base](https://github.com/jltsiren/gbz-base) `.gbz.db` of the graph the reads were aligned to, or of a graph that contains it | `gbz2db graph.gbz` |
 | Coverage | Graphoscope coverage track `.cov.db`: reads on every node and across every edge, split by mapping quality | `graphoscope-index coverage -o sample.cov.db sorted.gaf.gz ...` |
-| Calls | A VCF (`.vcf.gz` with its `.tbi` beside it, read a window at a time). A **gRef VCF** from vg (`vg call`, `vg deconstruct`) names each record's graph site in `ID` and `AT`, so its calls are drawn on the nodes and compared with the pangenome, inside insertions too; any other caller's VCF is drawn along the reference. Legacy, still read: our prototype pgcall's `.calls.tsv`, or a `.calls.db` built from it | `bgzip calls.vcf && tabix -p vcf calls.vcf.gz` |
+| Calls | A VCF (`.vcf.gz` with its `.tbi` beside it, read a window at a time). A **gRef VCF** from vg (`vg call`, `vg deconstruct`) names each record's graph site in `ID` and `AT`, so its calls are drawn on the nodes and compared with the pangenome, inside insertions too; any other caller's VCF is drawn along the reference. | `bgzip calls.vcf && tabix -p vcf calls.vcf.gz`; a table of calls by node and offset becomes one with `calls2vcf` (`crates/tracks`) |
 | Reads | GBZ-base **GAF-base** `.gaf.db`, one file or one per contig (`{contig}` in the URL), plus a small companion of wide-spanning reads | `gafsort reads.gaf.gz \| bgzip > sorted.gaf.gz`, `graphoscope-index split -o wide.gaf sorted.gaf.gz > main.gaf`, `gaf2db --ref-free graph.gbz` each, then `graphoscope-index compact *.gaf.db`. From GAM: `vg convert --gam-to-gaf`, or this repo's `crates/tracks` `gam2gaf --gbz graph.gbz reads.gam` where vg isn't installed |
 
 **The reads must be aligned to the graph you view.** Node ids mean nothing in another
@@ -179,12 +179,11 @@ node, and the browser fetches only the 64 KiB blocks a window's nodes fall in:
 
 | What the view needs | Read from | When | Cost of a 100 kb window of HG002 (40×) |
 | --- | --- | --- | --- |
-| Depth ribbons, reads on links | coverage track | every query, at any width | 2 to 7 requests, 0.1 to 1 MB, together with the calls |
-| Call dots and the call list | calls track | every query | (same request batch) |
+| Depth ribbons, reads on links | coverage track | every query, at any width | 2 to 7 requests, 0.1 to 1 MB |
+| Call dots and the call list | VCF, through its tabix index | every query | a few requests, tens of kB |
 | The pileup | GAF-base | only when the pileup opens, for the stretch it shows | about 1,100 reads for 1.8 kb |
 
-For scale: HG002's whole-genome calls (4.5 million sites, 250 MB as tables) are a 76 MB
-calls track; coverage of chr20 to chr22 is 25 MB where the reads themselves are 1.6 GB. A
+For scale: HG002's whole-genome calls (4.5 million sites) are an 88 MB bgzipped VCF (written from the graph by `calls2vcf` in about 50 minutes); coverage of chr20 to chr22 is 25 MB where the reads themselves are 1.6 GB. A
 500 kb window draws with about 30 MB of JavaScript heap, because no read is in memory
 until the pileup asks for some.
 
@@ -212,7 +211,7 @@ A manifest names a dataset in one URL:
   "name": "HPRC v2.1 with HG002",
   "graph": { "url": "hprc-v2.1-mc-grch38-eval.gbz.db", "reference": "grch38" },
   "samples": [
-    { "name": "HG002", "coverage": "HG002.cov.db", "calls": "HG002.calls.db",
+    { "name": "HG002", "coverage": "HG002.cov.db", "calls": "HG002.vcf.gz",
       "reads": "HG002.{contig}.gaf.db", "readsWide": "HG002.{contig}.wide.gaf.db",
       "readsContigs": ["chr20", "chr21", "chr22"] }
   ]
@@ -225,9 +224,25 @@ requests into a file on a static host. Calls are VCF too: vg's gRef VCFs (see
 [gRef](#coordinates-off-the-reference-gref)) name each site by its boundary nodes in `ID`
 (`>start>end`) and each allele's node walk in `AT`, and put variants inside insertions on
 `_alt` contigs with coordinates of their own. That is all Graphoscope needs to put a call on
-the graph, and an allele the graph lacks is still an ALT sequence at its site. An earlier
-prototype read a table of our own making (pgcall's `.calls.tsv`, node and offset per site);
-it is still read, and the hosted HG002 example still uses it, but new data should be gRef VCF.
+the graph, and an allele the graph lacks is still an ALT sequence at its site.
+
+The HG002 demo's calls come from our prototype variant caller, which calls a sample's reads
+against the graph and writes each site by node and offset. `calls2vcf` (`crates/tracks`)
+rewrites such a table as a VCF in the graph reference's coordinates: it walks the graph's
+reference paths in the `.gbz.db`, and writes a site between two nodes as vg does (`ID`
+`>start>end`, `AT` the reference walk) and a change inside a node as an ordinary record. A
+graph caller's VCF declares `AT` in its header, and Graphoscope places all its records on
+the graph: by `ID` and `AT` when they have them, by `CHROM:POS` on the reference otherwise.
+A VCF without it (DeepVariant's, say) is drawn along the reference.
+
+```bash
+calls2vcf --db graph.gbz.db --reference GRCh38 --sample HG002 -o HG002.vcf calls.tsv
+```
+
+On HG002 chr20 it wrote all 98,922 of the caller's sites (every one on the reference path), in
+16 s; in GIAB's truth set for a 2 Mb slice, 2,145 of its 2,483 calls there match a truth
+record exactly. Graphoscope still reads the caller's own table (`.calls.tsv`, or a
+`.calls.db` built with `graphoscope-index calls`), but nothing hosted uses it.
 
 ### Bring your own graph
 
@@ -425,6 +440,9 @@ synthetic fixtures are also what the Rust unit tests assert on
   from its boundary nodes (ID or `AT`): from the start node's last base to the end node's
   first, each allele spelled with those two bases (vg pads with the first only when an
   allele would be empty; a REF one base longer than its `AT` walk's interior is padded).
+  A record of a graph caller's VCF (one that declares `AT`) with no `ID` or `AT`
+  (`vcfPositionCall`) becomes a site by its position on the reference walk drawn: REF and
+  the next base, so an insertion after REF's last base is still between two of its bases.
 - **gRef** (`../gref.ts`). A node → (contig, offset, strand) index, filled from a graph's
   `gref_` paths, or from a nested VCF's records: the REF `AT` walk lies on CHROM starting
   at POS (POS+1 when padded). vg writes only sites with variation, so `fillGrefGaps` places

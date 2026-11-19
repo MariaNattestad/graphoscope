@@ -1,6 +1,6 @@
 // What the page hands the graph view about a sequenced sample laid over the
 // pangenome: its reads on the current window (from a GAF-base) and its variant
-// calls (pgcall's graph-coordinate table).
+// calls (a VCF, or a table of calls by node and offset).
 
 import type { GrefSeg } from '../gref';
 import type { VcfAnchor } from './vcf';
@@ -40,6 +40,8 @@ export interface SampleData {
 		 * read (their variants are among `variants`, placed on the graph by their
 		 * node walks), and where each record puts its nodes on its contig. */
 		gref?: { segs: GrefSeg[]; anchors: VcfAnchor[]; skipped: number } | null;
+		/** A graph caller's VCF (it declares vg's AT): every record goes on the graph. */
+		onGraph?: boolean;
 	} | null;
 	/** Set when the reads or coverage cannot have been aligned to the graph shown:
 	 * what disagrees, in words (see graphCheck.ts). */
