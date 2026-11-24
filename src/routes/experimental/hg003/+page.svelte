@@ -1,7 +1,7 @@
 <script lang="ts">
 	// How the HG003 example datasets were made: every read of one sample aligned
 	// to a personal graph sampled from the full HPRC v2.1 pangenome, then called
-	// twice (vg call and pgcall) into gRef VCFs. Linked from the examples gallery.
+	// twice (vg call and our variant caller prototype) into gRef VCFs. Linked from the examples gallery.
 	// Numbers are from the run of 23 November 2026 (pangenome-variant-caller,
 	// cloud/hg003-vgcall).
 	import { base } from '$app/paths';
@@ -16,7 +16,7 @@
 	<title>{pageTitle('HG003 on the whole pangenome: how the example was made · Graphoscope')}</title>
 	<meta
 		name="description"
-		content="How the HG003 example for Graphoscope was made: haplotype sampling from the full HPRC v2.1 pangenome, Giraffe alignment to GAF, vg call and pgcall into gRef VCFs, and what each file and VCF tag means."
+		content="How the HG003 example for Graphoscope was made: haplotype sampling from the full HPRC v2.1 pangenome, Giraffe alignment to GAF, vg call and our variant caller prototype into gRef VCFs, and what each file and VCF tag means."
 	/>
 </svelte:head>
 
@@ -25,20 +25,20 @@
 	<h1>HG003 on the whole pangenome <span class="beta">Beta</span></h1>
 	<p class="lead">
 		One person's short reads, aligned to the HPRC v2.1 pangenome and called twice: once with
-		<a href={exampleHref(base, vg)}>vg call</a> and once with <a href={exampleHref(base, pg)}>pgcall</a>. Both
-		call sets are drawn on the same GRCh38-based graph as Graphoscope's main page. The reads and pgcall's calls
+		<a href={exampleHref(base, vg)}>vg call</a> and once with <a href={exampleHref(base, pg)}>our variant caller prototype</a>. Both
+		call sets are drawn on the same GRCh38-based graph as Graphoscope's main page. The reads and our prototype's calls
 		cover the whole genome; the vg call set covers chr20. This
 		page says how the files were made, what is in them, and whose work they rest on.
 	</p>
 
-	<h2>From reads to two call sets</h2>
+	<h2 id="pipeline">From reads to two call sets</h2>
 	<div class="diagram-wrap">
 		<svg viewBox="0 0 760 470" role="img" aria-labelledby="pl-title pl-desc" class="diagram">
 			<title id="pl-title">The pipeline behind the HG003 example</title>
 			<desc id="pl-desc"
 				>HG003's reads give k-mers. The k-mers pick 32 haplotypes out of the full pangenome, making a personal
 				graph. Giraffe aligns every read to that graph. The sorted alignments go three ways: to Graphoscope's
-				reads and coverage files, to vg call, and to pgcall. Both callers write a VCF on gRef paths.</desc
+				reads and coverage files, to vg call, and to our variant caller prototype. Both callers write a VCF on gRef paths.</desc
 			>
 			<defs>
 				<marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
@@ -96,7 +96,7 @@
 			<text x="380" y="428" class="t get">graph's sites, nested ones too</text>
 
 			<rect x="520" y="348" width="220" height="104" rx="10" class="box opt" />
-			<text x="630" y="372" class="t b">pgcall</text>
+			<text x="630" y="372" class="t b">our caller prototype</text>
 			<text x="630" y="390" class="t s">calls from the reads on the graph</text>
 			<text x="630" y="412" class="t get">gRef VCF: also variants no</text>
 			<text x="630" y="428" class="t get">pangenome haplotype has</text>
@@ -119,7 +119,7 @@
 			not only those a linear-reference pipeline had mapped.
 		</li>
 		<li>
-			<b>Call twice from the same alignments.</b> vg call genotypes the sites of the graph; pgcall calls from the
+			<b>Call twice from the same alignments.</b> vg call genotypes the sites of the graph; our prototype calls from the
 			reads, on the graph and off it.
 		</li>
 	</ol>
@@ -173,10 +173,10 @@
 		<code>_alt</code> contig hangs off the reference in HPRC's gRef segments table.
 	</p>
 
-	<h2>The two call sets</h2>
+	<h2 id="callsets">The two call sets</h2>
 	<div class="pair">
 		<div class="col">
-			<h3>vg call</h3>
+			<h3 id="vgcall">vg call</h3>
 			<p>
 				vg's caller with the read-likelihood genotyper of
 				<a href="https://github.com/vgteam/vg/pull/4990" target="_blank" rel="noopener">vg pull request 4990</a>
@@ -192,9 +192,9 @@
 			</ul>
 		</div>
 		<div class="col">
-			<h3>pgcall</h3>
+			<h3 id="prototype">Our variant caller prototype</h3>
 			<p>
-				Our variant caller (in development). It anchors the reads on the graph and calls what they show, whether
+				Our own variant caller, still a prototype. It anchors the reads on the graph and calls what they show, whether
 				or not the graph already has the allele, then writes each call on the gRef path it lies on.
 			</p>
 			<ul>
@@ -208,7 +208,7 @@
 	<p class="note">
 		<b>Read these as an example, not a benchmark.</b> HG003 is not in the pangenome, but his son HG002 is, so about
 		half of HG003's genome is already a path in the graph. That makes both call sets better than they would be for
-		an unrelated person. Checked against Genome in a Bottle v4.2.1 on chromosomes 1 to 22, 99.2% of pgcall's calls that no pangenome
+		an unrelated person. Checked against Genome in a Bottle v4.2.1 on chromosomes 1 to 22, 99.2% of our prototype's calls that no pangenome
 		haplotype carries match the truth set (29,666 of 29,896 in the confident regions). Outside those regions,
 		near centromeres above all, expect more of them to be wrong.
 	</p>
@@ -243,7 +243,7 @@
 					at a time: about 15 hours for the genome. chr20 took 18 minutes and shows what the caller writes.</td>
 			</tr>
 			<tr>
-				<td><b>pgcall</b></td>
+				<td><b>Our prototype</b></td>
 				<td>Reads GAF; takes HG003's two best haplotypes from a second, diploid sampling</td>
 				<td>Its genotype model was trained with two sampled haplotypes standing for the sample's own genome.</td>
 			</tr>
@@ -278,7 +278,7 @@
 			</tr>
 			<tr>
 				<td><code>HG003.pgcall.gref.vcf.gz</code></td>
-				<td><code>pgcall</code>, <code>bgzip</code>, <code>tabix</code></td>
+				<td>our variant caller prototype, <code>bgzip</code>, <code>tabix</code></td>
 			</tr>
 			<tr>
 				<td>The graph</td>

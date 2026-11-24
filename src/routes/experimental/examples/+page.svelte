@@ -4,7 +4,7 @@
 	// itself is src/lib/examples.ts, shared with the query menu's chips.
 	import { base } from '$app/paths';
 	import { pageTitle } from '$lib/pageTitle';
-	import { EXAMPLES, exampleHref, type ExampleLocus } from '$lib/examples';
+	import { LISTED_EXAMPLES as EXAMPLES, exampleHref, type ExampleLocus } from '$lib/examples';
 
 	const TAGS: Record<NonNullable<ExampleLocus['shows']>, string> = {
 		nested: 'inside an insertion',
@@ -19,7 +19,7 @@
 	<title>{pageTitle('Example datasets: reads and variant calls on the pangenome · Graphoscope')}</title>
 	<meta
 		name="description"
-		content="Whole-genome example datasets for Graphoscope: HG003 and HG002 short reads aligned to HPRC pangenome graphs, with variant calls from vg call, pgcall and DeepVariant, and loci that show calls inside insertions and variants the pangenome does not have."
+		content="Whole-genome example datasets for Graphoscope: HG003 short reads aligned to the HPRC pangenome graph, with variant calls from vg call and from our variant caller prototype, and loci that show calls inside insertions and variants the pangenome does not have."
 	/>
 </svelte:head>
 

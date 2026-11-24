@@ -48,6 +48,9 @@ export interface Example {
 	loci: ExampleLocus[];
 	/** Route (under base) of the page that says how the data was made. */
 	about?: string;
+	/** False for an example that still opens from its link but is no longer
+	 * offered in the query menu or the gallery. */
+	listed?: boolean;
 }
 
 export const EXAMPLES: Example[] = [
@@ -95,13 +98,13 @@ export const EXAMPLES: Example[] = [
 	},
 	{
 		id: 'hg003-pgcall',
-		chip: 'HG003 · pgcall',
-		title: 'HG003 called with pgcall',
+		chip: 'HG003 · our variant caller prototype',
+		title: 'HG003 called with our variant caller prototype',
 		sample: 'HG003, 40× Illumina',
 		sampleName: 'HG003',
-		caller: { name: 'pgcall' },
+		caller: { name: 'our variant caller prototype' },
 		blurb:
-			'The same alignments, called by pgcall: a variant caller that works from the reads on the graph, so it also reports variants that no haplotype in the pangenome carries. Written as a gRef VCF, with each call’s place in the graph and the number of pangenome haplotypes that carry it.',
+			'The same alignments, called by our variant caller prototype. It works from the reads on the graph, so it also reports variants that no haplotype in the pangenome carries. Written as a gRef VCF, with each call’s place in the graph and the number of pangenome haplotypes that carry it.',
 		manifest: 'hg003/dataset-pgcall.json',
 		graph: 'grch38',
 		graphLabel: 'HPRC v2.1, GRCh38-based: the graph on the main page',
@@ -152,7 +155,8 @@ export const EXAMPLES: Example[] = [
 		title: 'HG002 with calls in graph coordinates',
 		sample: 'HG002, 40× Illumina',
 		sampleName: 'HG002',
-		caller: { name: 'pgcall' },
+		caller: { name: 'our variant caller prototype' },
+		listed: false,
 		blurb:
 			'HG002 over a benchmark build of the graph that leaves HG002 out. The calls are a table by node and offset, not a VCF: each one names the walk through the graph that the reads support.',
 		manifest: 'dataset.json',
@@ -171,6 +175,7 @@ export const EXAMPLES: Example[] = [
 		blurb:
 			'The same HG002 reads with calls from an ordinary GRCh38 VCF: pangenome-aware DeepVariant on these alignments, surjected to GRCh38. Each record is placed on the graph by its reference position.',
 		scope: 'calls on chr20 only',
+		listed: false,
 		manifest: 'dataset-deepvariant.json',
 		graph: 'grch38',
 		graphLabel: 'HPRC v2.1 GRCh38 benchmark build (HG002, HG005 and NA19240 held out)',
@@ -186,6 +191,9 @@ export const EXAMPLES: Example[] = [
 		}))
 	}
 ];
+
+/** The examples offered in the query menu and the gallery. */
+export const LISTED_EXAMPLES: Example[] = EXAMPLES.filter((ex) => ex.listed !== false);
 
 export const exampleDatasetUrl = (ex: Example) => `${EXAMPLES_BASE}/${ex.manifest}`;
 

@@ -35,7 +35,7 @@
 		file adds one thing, and the rest simply isn't drawn.
 	</p>
 
-	<h2>What you need</h2>
+	<h2 id="formats">What you need</h2>
 	<div class="diagram-wrap">
 		<svg viewBox="0 0 760 452" role="img" aria-labelledby="dg-title dg-desc" class="diagram">
 			<title id="dg-title">What Graphoscope needs, from sequencing reads to a link</title>
@@ -300,7 +300,8 @@
 					graph with <a href="https://github.com/vgteam/vg/wiki/Graph-Coordinates-(gRef)">gRef</a> paths</td>
 				<td>A gRef VCF: ordinary VCF, with the graph site in <code>ID</code> (<code>&gt;start&gt;end</code>), each
 					allele's node walk in <code>AT</code>, and variants inside insertions on <code>_alt</code> contigs
-					(<code>chr20_278_alt:26</code>)</td>
+					(<code>chr20_278_alt:26</code>). <a href="{base}/experimental/hg003#gref">What gRef coordinates are, with a
+					picture</a>, and <a href="{base}/experimental/hg003#vgcall">how we ran vg call for the HG003 example</a></td>
 			</tr>
 			<tr>
 				<td>The HG002 demo's calls</td>
@@ -312,7 +313,7 @@
 		</tbody>
 	</table>
 
-	<h2>Make the files</h2>
+	<h2 id="files">Make the files</h2>
 	<p>
 		The tools are GBZ-base's <code>gafsort</code>, <code>gaf2db</code> and <code>gbz2db</code>
 		(<code>cargo install gbz-base</code>), and <code>graphoscope-index</code> from this project's

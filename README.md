@@ -129,7 +129,7 @@ gallery at [`/experimental/examples`](https://graphoscope.omgenomics.com/experim
 come from one list, `src/lib/examples.ts`: add a dataset or a locus there. A dev build reads the
 examples from `VITE_EXAMPLES_BASE` (a local folder served by `scripts/db-server.mjs`) when it is set.
 [`/experimental/hg003`](https://graphoscope.omgenomics.com/experimental/hg003) says how the HG003
-example (vg call and pgcall, gRef VCFs on the main page's graph) was made.
+example (vg call and our variant caller prototype, gRef VCFs on the main page's graph) was made.
 
 **New to this? The [reads and calls guide](https://graphoscope.omgenomics.com/experimental/guide)
 (`src/routes/experimental/guide/+page.svelte`) draws what you need, which files are optional,
