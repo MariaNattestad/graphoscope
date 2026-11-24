@@ -495,6 +495,9 @@
 	// each link), so Simplify on or off both show them; the base-level pileup
 	// reads the full graph, like the MSA view.
 	let showDepth = $state(untrack(() => initialView.depth) ?? true);
+	// The pileup's own settings (its gear menu).
+	let pileupSquish = $state(untrack(() => initialView.squish) ?? false);
+	let pileupReadColor = $state<'strand' | 'ref'>(untrack(() => initialView.readcolor) ?? 'ref');
 	const foldBp = $derived(showingAllNodes ? 0 : Math.max(50, sitesThreshold));
 	const readsTrack = $derived(
 		sample?.reads
@@ -1965,6 +1968,8 @@
 			labels: lengthLabelMinBp === LENGTH_LABEL_DEFAULT ? null : formatLengthLabels(lengthLabelMinBp),
 			msa: msaOpen ? '1' : null,
 			pileup: pileupOpen ? '1' : null,
+			squish: pileupSquish ? '1' : null,
+			readcolor: pileupReadColor === 'ref' ? null : pileupReadColor,
 			depth: showDepth ? null : '0',
 			select: selected,
 			pin: pinsApplied ? (pinnedKeys.length ? pinnedKeys.map(pinName) : null) : (initialView.pin ?? null),
@@ -3032,6 +3037,8 @@
 							{lightMode}
 							loadingFullGraph={discoLoading && !msaGfa}
 							fullGraphBlocked={!msaGfa && !discoAvailable}
+							bind:squish={pileupSquish}
+							bind:readColor={pileupReadColor}
 							onClose={() => {
 								pileupOpen = false;
 								pileupRegion = null;

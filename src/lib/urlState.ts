@@ -141,6 +141,19 @@ export const PARAMS: ParamDoc[] = [
 	{ name: 'depth', pages: ['experimental'], values: '1 | 0', description: 'Draw read depth on the graph when coverage or reads are loaded. Default 1.' },
 	{ name: 'pileup', pages: ['experimental'], values: '1', description: 'Open the read pileup under the graph (needs `reads`).' },
 	{
+		name: 'squish',
+		pages: ['experimental'],
+		values: '1',
+		description: 'In the pileup, shrink the read rows until every read is in view, with no scrolling.'
+	},
+	{
+		name: 'readcolor',
+		pages: ['experimental'],
+		values: 'ref | strand',
+		description:
+			'How the pileup colours reads. `ref` (default): grey where a read matches the reference, base colours where it does not. `strand`: blue forward, pink reverse, gold on a pangenome allele.'
+	},
+	{
 		name: 'mark',
 		pages: ['locus', 'gfa'],
 		values: 'contig:start-end,label (repeatable)',
@@ -260,6 +273,10 @@ export interface GraphViewParams {
 	depth?: boolean;
 	/** Open the read pileup under the graph. */
 	pileup?: boolean;
+	/** Pileup rows shrunk until every read is in view. */
+	squish?: boolean;
+	/** How the pileup colours reads. */
+	readcolor?: 'strand' | 'ref';
 	marks: Mark[];
 }
 
@@ -323,12 +340,17 @@ export function parseParams(p: URLSearchParams, page: ParamPage): ParsedParams {
 		if (c) graph.color = c;
 		else bad('color', v, doc('color'));
 	}
-	for (const name of ['genes', 'exits', 'msa', 'depth', 'pileup', 'chrome'] as const) {
+	for (const name of ['genes', 'exits', 'msa', 'depth', 'pileup', 'squish', 'chrome'] as const) {
 		if (!known.has(name) || (v = one(name)) == null) continue;
 		const b = parseBool(v);
 		if (b == null) bad(name, v, '1 or 0');
 		else if (name === 'chrome') out.chrome = b;
 		else graph[name] = b;
+	}
+	if (known.has('readcolor') && (v = one('readcolor'))) {
+		const c = v.toLowerCase();
+		if (c === 'strand' || c === 'ref') graph.readcolor = c;
+		else bad('readcolor', v, 'ref or strand');
 	}
 	if ((v = one('labels'))) {
 		const min = parseLengthLabels(v);

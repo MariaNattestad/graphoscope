@@ -75,9 +75,14 @@ onto the linear reference first, so what the graph knows is kept:
   spells the called allele and pink when none does, with the count of haplotypes that
   carry it.
 - **The pileup shows reads base by base on the graph's node columns**, under the
-  pangenome's haplotypes. A read on a known alternate allele is marked gold, and only a
-  base that differs from the graph walk the read was aligned to is coloured as a
-  difference.
+  reference and the pangenome's haplotype groups. A read is grey where it matches the
+  reference and base-coloured where it does not, so a read on an alternate allele shows
+  that allele's bases. Right-click a haplotype row and choose "Compare reads to this
+  haplotype" to grey the reads along that haplotype instead; right-click the reference
+  row to go back. The gear at the panel's top right squishes the rows until every read
+  is in view (`squish=1`) and switches to strand colours (`readcolor=strand`: blue
+  forward, pink reverse, gold on a known alternate allele, a base coloured only where it
+  differs from the graph walk the read was aligned to; the screenshots below use it).
 
 ![HG002 short reads over the HPRC graph at SIRPB1: a 33 kb stretch of reference with no reads, and 14 reads on the deletion arc](docs/images/reads-sirpb1.png)
 
@@ -513,7 +518,7 @@ copy.
 
 The view is in the link too: `layout`, `theme`, `color`, `genes`, `labels`, `exits`,
 `simplify`, `view`, `range` (zoom), `select`, `pin`, `msa`, `mark`, `chrome` and
-`size`, and on `/experimental` also `depth` and `pileup`. The address bar is rewritten as you change the view, the **Copy link**
+`size`, and on `/experimental` also `depth`, `pileup`, `squish` and `readcolor`. The address bar is rewritten as you change the view, the **Copy link**
 button copies it, and exported PNGs embed it as a `Source` text chunk. The full
 reference, written for AI agents, is [`static/llms.txt`](static/llms.txt) (served at
 `/llms.txt`); the parameters themselves are defined in `src/lib/urlState.ts`.

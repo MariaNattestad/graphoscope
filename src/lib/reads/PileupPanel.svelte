@@ -28,6 +28,8 @@
 		lightMode = false,
 		loadingFullGraph = false,
 		fullGraphBlocked = false,
+		squish = $bindable(false),
+		readColor = $bindable('ref'),
 		onClose,
 		onNodeFlash,
 		onReadSelect,
@@ -55,6 +57,12 @@
 		lightMode?: boolean;
 		loadingFullGraph?: boolean;
 		fullGraphBlocked?: boolean;
+		/** Shrink the read rows until every read is in view, with no scrolling. */
+		squish?: boolean;
+		/** How reads are coloured. `ref`: grey where a read matches the haplotype it
+		 * is compared to (the reference, until another row is picked), base colours
+		 * where it does not. `strand`: by strand, with gold on alleles off the reference. */
+		readColor?: 'strand' | 'ref';
 		onClose?: () => void;
 		/** A node column was clicked; flash it in the graph. */
 		onNodeFlash?: (segId: string) => void;
@@ -124,7 +132,20 @@
 	});
 	/** The base in every column, the blocks' sequences end to end. */
 	const colSeq = $derived(blockSeqs.map((q, i) => q.padEnd(grid?.blocks[i].bpLen ?? 0, 'N')).join(''));
-	const pile = $derived(grid && ok ? buildPileup(grid.blocks, reversed, placed) : null);
+	// Squished rows are thin enough to show every read, so the row cap is lifted.
+	const pile = $derived(grid && ok ? buildPileup(grid.blocks, reversed, placed, squish ? 4000 : 400) : null);
+
+	// The settings gear popover, as in the MSA panel.
+	let settingsOpen = $state(false);
+	let gearWrap = $state<HTMLElement>();
+	$effect(() => {
+		if (!settingsOpen) return;
+		const onDoc = (e: PointerEvent) => {
+			if (gearWrap && !gearWrap.contains(e.target as Node)) settingsOpen = false;
+		};
+		window.addEventListener('pointerdown', onDoc);
+		return () => window.removeEventListener('pointerdown', onDoc);
+	});
 
 	const selSet = $derived(new Set(selectedSegIds ?? (selectedSegId ? [selectedSegId] : [])));
 	/** Places the reads agree on a difference from the node under them. */
@@ -162,12 +183,57 @@
 	// The pangenome's haplotypes over this window, most carried first: which of the
 	// blocks each group of haplotypes passes through.
 	const HAP_ROWS = 8;
+	const refRow = $derived(grid && ok ? (grid.rows.find((r) => r.isReference) ?? null) : null);
+	/** The reference first, then the haplotype groups. */
 	const hapRows = $derived.by(() => {
 		if (!grid || !ok) return [];
-		return grid.rows
+		const haps = grid.rows
 			.filter((r) => !r.isReference)
 			.sort((a, b) => b.multiplicity - a.multiplicity)
 			.slice(0, HAP_ROWS);
+		return refRow ? [refRow, ...haps] : haps;
+	});
+	const refName = $derived(referenceSample || 'reference');
+	// The row the reads are compared to: the reference, until another is picked
+	// (right-click a row). A window without the picked row falls back to it.
+	let compareKey = $state<string | null>(null);
+	const compareRow = $derived(hapRows.find((r) => r.key === compareKey) ?? refRow);
+	const comparesRef = $derived(!compareRow || compareRow.isReference);
+	const compareLabel = $derived(
+		comparesRef ? refName : `the haplotype group ×${compareRow?.multiplicity}`
+	);
+	/** Per block, and per column: whether the compared row passes through it. */
+	const onCompare = $derived.by(() => {
+		const blocks = grid && ok ? grid.blocks : [];
+		const byBlock = blocks.map((b, i) => (compareRow ? compareRow.cells[i] != null : b.isBackbone));
+		const byCol = new Uint8Array(grid && ok ? grid.totalBp : 0);
+		blocks.forEach((b, i) => {
+			if (byBlock[i]) byCol.fill(1, b.colStart, b.colStart + b.bpLen);
+		});
+		return { byBlock, byCol };
+	});
+	function compareTo(row: (typeof hapRows)[number]) {
+		compareKey = row.isReference ? null : row.key;
+		readColor = 'ref';
+		menu = null;
+	}
+	// The right-click menu of a haplotype row.
+	let menu = $state<{ x: number; y: number; row: (typeof hapRows)[number] } | null>(null);
+	let menuEl = $state<HTMLElement>();
+	$effect(() => {
+		if (!menu) return;
+		const onDoc = (e: PointerEvent) => {
+			if (menuEl && !menuEl.contains(e.target as Node)) menu = null;
+		};
+		const onKey = (e: KeyboardEvent) => {
+			if (e.key === 'Escape') menu = null;
+		};
+		window.addEventListener('pointerdown', onDoc);
+		window.addEventListener('keydown', onKey);
+		return () => {
+			window.removeEventListener('pointerdown', onDoc);
+			window.removeEventListener('keydown', onKey);
+		};
 	});
 	const hapTotal = $derived(
 		grid && ok ? grid.rows.reduce((s, r) => s + (r.isReference ? 0 : r.multiplicity), 0) : 0
@@ -238,9 +304,14 @@
 	let hover = $state<{ x: number; y: number; lines: string[] } | null>(null);
 
 	const matrixW = $derived(Math.max(10, width - GUTTER));
-	const rowH = $derived(pxPerBp >= LETTER_MIN_PX ? 13 : pxPerBp >= 2 ? 8 : 5);
+	const stackRowH = $derived(pxPerBp >= LETTER_MIN_PX ? 13 : pxPerBp >= 2 ? 8 : 5);
+	/** Squished: the row height at which the last row ends at the bottom edge,
+	 * and never taller than a stacked row. */
+	const rowH = $derived(
+		squish && pile?.rows ? Math.min(stackRowH, Math.max(0.2, (height - READS_TOP - 8) / pile.rows)) : stackRowH
+	);
 	const totalBp = $derived(grid?.totalBp ?? 0);
-	const maxScrollY = $derived(Math.max(0, (pile?.rows ?? 0) * rowH - (height - READS_TOP) + 8));
+	const maxScrollY = $derived(Math.max(0, Math.ceil((pile?.rows ?? 0) * rowH - (height - READS_TOP) + 8)));
 
 	function clamp() {
 		const minPan = matrixW - totalBp * pxPerBp - 30;
@@ -324,6 +395,9 @@
 		height;
 		selectedRead;
 		rowH;
+		readColor;
+		onCompare;
+		compareRow;
 		// A timer, not an animation frame: frames stop in a hidden tab, and the page's
 		// ready signal waits for this draw.
 		if (raf) return;
@@ -338,6 +412,10 @@
 			? { fwd: '#9db4d6', rev: '#d3a9b8', line: '#94a3b8', del: '#0f172a', ins: '#7c3aed', clip: '#ea580c', alt: '#f59e0b', altText: '#422006' }
 			: { fwd: '#5b7396', rev: '#8a5f70', line: '#64748b', del: '#e2e8f0', ins: '#c084fc', clip: '#fb923c', alt: '#fbbf24', altText: '#422006' }
 	);
+	/** A read where it matches the reference, when reads are coloured by that. */
+	const matchFill = $derived(lightMode ? '#c3c8d0' : '#596170');
+	/** The haplotype row the reads are compared to. */
+	const compareFill = $derived(lightMode ? '#6b7280' : '#b6bdc9');
 
 	function draw() {
 		if (!canvasEl) return;
@@ -358,6 +436,8 @@
 		const c0 = Math.max(0, Math.floor(-panX / k));
 		const c1 = Math.min(totalBp, Math.ceil((matrixW - panX) / k));
 		const letters = k >= LETTER_MIN_PX;
+		const byRef = readColor === 'ref';
+		const cmp = onCompare;
 
 		ctx.save();
 		ctx.beginPath();
@@ -469,7 +549,11 @@
 					ctx.fillStyle = theme.gap;
 					ctx.fillRect(x0, y + HAP_H / 2 - 0.5, w, 1);
 				} else {
-					ctx.fillStyle = b.isBackbone ? (lightMode ? '#cbd5e1' : '#475569') : strand.alt;
+					// Gold where a row leaves the reference; when reads are compared to a
+					// row, that row is grey and gold is where another leaves it.
+					const same = byRef ? cmp.byBlock[i] : b.isBackbone;
+					ctx.fillStyle =
+						byRef && row === compareRow ? compareFill : same ? (lightMode ? '#cbd5e1' : '#475569') : strand.alt;
 					ctx.fillRect(x0, y + 1, Math.max(1, w), HAP_H - 2);
 				}
 			});
@@ -537,7 +621,11 @@
 		ctx.beginPath();
 		ctx.rect(GUTTER, READS_TOP, matrixW, height - READS_TOP);
 		ctx.clip();
-		const H = rowH - (rowH > 6 ? 2 : 1);
+		const H = rowH - (rowH > 6 ? 2 : rowH > 3 ? 1 : 0);
+		const readLetters = letters && H >= 9;
+		// Thin rows: marks keep to their own row.
+		const pad = H >= 3 ? 1 : 0;
+		const baseStep = Math.max(1, Math.floor(1 / k));
 		if (letters) {
 			ctx.font = `${Math.min(10, Math.floor(k))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
 			ctx.textAlign = 'center';
@@ -551,7 +639,7 @@
 			// Connector across what the read skips: other alleles' columns, or a deletion edge.
 			// In the read's own colour, so it reads as one read going round the node.
 			if (r.spans.length > 1) {
-				ctx.fillStyle = r.reverse ? strand.rev : strand.fwd;
+				ctx.fillStyle = byRef ? matchFill : r.reverse ? strand.rev : strand.fwd;
 				ctx.globalAlpha = lowMq ? 0.35 : 1;
 				const t = Math.max(1.5, Math.round(H * 0.4));
 				const xa = X(r.spans[0].c1);
@@ -561,18 +649,38 @@
 			ctx.fillStyle = r.reverse ? strand.rev : strand.fwd;
 			ctx.globalAlpha = lowMq ? 0.35 : 1;
 			for (const s of r.spans) {
+				if (byRef) {
+					// Grey along the compared haplotype; off it, not a match: every base
+					// in its own colour.
+					const a = Math.max(s.c0, c0);
+					const b = Math.min(s.c1, c1);
+					for (let c = a; c < b; ) {
+						if (cmp.byCol[c]) {
+							let e = c + 1;
+							while (e < b && cmp.byCol[e]) e++;
+							ctx.fillStyle = matchFill;
+							ctx.fillRect(X(c), y, Math.max(1, (e - c) * k), H);
+							c = e;
+						} else {
+							ctx.fillStyle = baseFill(colSeq[c] ?? 'N', theme);
+							ctx.fillRect(X(c), y, Math.max(1, Math.min(b - c, baseStep) * k), H);
+							c += baseStep;
+						}
+					}
+					continue;
+				}
 				// On an allele off the reference: gold, the colour of those alleles in
 				// the haplotype rows above. The read agrees with the graph here.
 				ctx.fillStyle = s.alt ? strand.alt : r.reverse ? strand.rev : strand.fwd;
 				ctx.fillRect(X(s.c0), y, Math.max(s.alt ? 2 : 1, (s.c1 - s.c0) * k), H);
 			}
 			ctx.globalAlpha = 1;
-			if (letters) {
-				ctx.fillStyle = strand.altText;
+			if (readLetters) {
+				ctx.fillStyle = byRef ? theme.letter : strand.altText;
 				for (const s of r.spans) {
-					if (!s.alt) continue;
+					if (!byRef && !s.alt) continue;
 					for (let c = Math.max(s.c0, c0); c < Math.min(s.c1, c1); c++)
-						ctx.fillText(colSeq[c] ?? '', X(c) + k / 2, y + H / 2 + 0.5);
+						if (!byRef || !cmp.byCol[c]) ctx.fillText(colSeq[c] ?? '', X(c) + k / 2, y + H / 2 + 0.5);
 				}
 			}
 			for (const d of r.dels) {
@@ -587,7 +695,7 @@
 				ctx.globalAlpha = s.q >= 0 && s.q < 20 ? 0.4 : 1;
 				ctx.fillRect(X(s.col), y, Math.max(1.5, k), H);
 				ctx.globalAlpha = 1;
-				if (letters) {
+				if (readLetters) {
 					ctx.fillStyle = theme.letter;
 					ctx.fillText(s.base, X(s.col) + k / 2, y + H / 2 + 0.5);
 				}
@@ -595,8 +703,8 @@
 			for (const s of r.ins) {
 				if (s.col < c0 - 1 || s.col > c1 + 1) continue;
 				ctx.fillStyle = s.clip ? strand.clip : strand.ins;
-				ctx.fillRect(X(s.col) - 1, y - 1, 2, H + 2);
-				if (!s.clip && k >= 4) {
+				ctx.fillRect(X(s.col) - 1, y - pad, 2, H + 2 * pad);
+				if (!s.clip && k >= 4 && H >= 4) {
 					ctx.fillRect(X(s.col) - 3, y - 1, 6, 1.5);
 					ctx.fillRect(X(s.col) - 3, y + H - 0.5, 6, 1.5);
 				}
@@ -621,8 +729,13 @@
 		ctx.fillText('sequence', GUTTER - 6, yRef + REF_H / 2);
 		ctx.font = '9px ui-sans-serif, system-ui, sans-serif';
 		hapRows.forEach((row, r) => {
-			ctx.fillText(`×${row.multiplicity}`, GUTTER - 6, yHap + r * HAP_H + HAP_H / 2);
+			const on = byRef && row === compareRow;
+			ctx.font = `${on ? '700 ' : ''}9px ui-sans-serif, system-ui, sans-serif`;
+			ctx.fillStyle = on ? (lightMode ? '#111827' : '#ffffff') : theme.gutterText;
+			const text = row.isReference ? refName.slice(0, 10) : `×${row.multiplicity}`;
+			ctx.fillText(on ? `▸ ${text}` : text, GUTTER - 6, yHap + r * HAP_H + HAP_H / 2);
 		});
+		ctx.fillStyle = theme.gutterText;
 		ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
 		ctx.fillText(`${pile.maxDepth}×`, GUTTER - 6, yCov + 8);
 		ctx.fillText('depth', GUTTER - 6, yCov + COV_H - 8);
@@ -637,6 +750,18 @@
 		const col = (px - GUTTER - panX) / pxPerBp;
 		for (const r of pile.reads) if (r.row === row && col >= r.minCol - 0.5 && col <= r.maxCol + 0.5) return r;
 		return null;
+	}
+	function hapRowAt(py: number) {
+		const r = Math.floor((py - (RULER_H + REF_H + 4)) / HAP_H);
+		return r >= 0 && r < hapRows.length ? hapRows[r] : null;
+	}
+	function onContextMenu(e: MouseEvent) {
+		const rect = canvasEl!.getBoundingClientRect();
+		const row = hapRowAt(e.clientY - rect.top);
+		if (!row) return;
+		e.preventDefault();
+		hover = null;
+		menu = { x: e.clientX - rect.left, y: e.clientY - rect.top, row };
 	}
 	function blockAt(px: number) {
 		if (!grid) return null;
@@ -656,6 +781,7 @@
 	}
 	let drag: { x: number; y: number; moved: number } | null = null;
 	function onDown(e: PointerEvent) {
+		if (e.button !== 0) return;
 		drag = { x: e.clientX, y: e.clientY, moved: 0 };
 		canvasEl?.setPointerCapture(e.pointerId);
 	}
@@ -681,7 +807,21 @@
 		const r = readAt(px, py);
 		const b = blockAt(px);
 		const lines: string[] = [];
-		if (r) {
+		const hap = hapRowAt(py);
+		if (hap) {
+			lines.push(
+				hap.isReference
+					? `${refName}, the reference`
+					: hap.multiplicity === 1
+						? `${hap.label}: one pangenome haplotype`
+						: `${hap.multiplicity.toLocaleString()} of ${hapTotal.toLocaleString()} pangenome haplotypes take this path`
+			);
+			lines.push(
+				readColor === 'ref' && hap === compareRow
+					? 'The reads are compared to it: grey where they match, base colours where they do not.'
+					: 'Right-click to compare the reads to it.'
+			);
+		} else if (r) {
 			const a = r.read.aln;
 			lines.push(a.name);
 			lines.push(
@@ -784,10 +924,18 @@
 		</div>
 		<div class="controls">
 			{#if ok}
-				<span class="key"><i style="background:{strand.fwd}"></i>forward</span>
-				<span class="key"><i style="background:{strand.rev}"></i>reverse</span>
-				<span class="key"><i style="background:{strand.alt}"></i>on a pangenome allele</span>
-				<span class="key"><i style="background:{theme.T}"></i>differs from the graph</span>
+				{#if readColor === 'ref'}
+					<span class="key"><i style="background:{matchFill}"></i>matches {compareLabel}</span>
+					<span class="key"
+						>{#each ['A', 'C', 'G', 'T'] as const as ch (ch)}<i class="base" style="background:{theme[ch]}">{ch}</i
+							>{/each}differs from it</span
+					>
+				{:else}
+					<span class="key"><i style="background:{strand.fwd}"></i>forward</span>
+					<span class="key"><i style="background:{strand.rev}"></i>reverse</span>
+					<span class="key"><i style="background:{strand.alt}"></i>on a pangenome allele</span>
+					<span class="key"><i style="background:{theme.T}"></i>differs from the graph</span>
+				{/if}
 				<span class="key"><i style="background:{strand.ins}"></i>insertion</span>
 				{#if diffs.length}
 					<span class="diffs" title="Places where at least 4 reads, and a quarter of the reads there, carry the same difference from the node they lie on">
@@ -809,6 +957,49 @@
 				<button onclick={() => zoomBy(1.6)} title="Zoom in" aria-label="Zoom in">+</button>
 				<button onclick={fit} title="Fit">Fit</button>
 			{/if}
+			<div class="gear-wrap" bind:this={gearWrap}>
+				<button
+					class="gear"
+					class:active={settingsOpen}
+					title="Pileup settings"
+					aria-label="Pileup settings"
+					aria-expanded={settingsOpen}
+					onclick={() => (settingsOpen = !settingsOpen)}>⚙</button
+				>
+				{#if settingsOpen}
+					<div class="settings-pop">
+						<div class="settings-title">Pileup settings</div>
+						<div class="set-group">Read rows</div>
+						<label class="set-row">
+							<input type="radio" name="pile-rows" checked={!squish} onchange={() => (squish = false)} />
+							<span>Stacked<span class="set-sub">Rows of a readable height. Scroll down for the rest.</span></span>
+						</label>
+						<label class="set-row">
+							<input type="radio" name="pile-rows" checked={squish} onchange={() => ((squish = true), (scrollY = 0))} />
+							<span>Squished<span class="set-sub">Rows shrink until every read is in view.</span></span>
+						</label>
+						<div class="set-group">Read colour</div>
+						<label class="set-row">
+							<input type="radio" name="pile-color" checked={readColor === 'ref'} onchange={() => (readColor = 'ref')} />
+							<span
+								>Compared to a haplotype<span class="set-sub"
+									>Grey where a read matches {compareLabel}, base colours where it does not. Right-click a row
+									of the haplotypes above the reads to compare to that one.</span
+								></span
+							>
+						</label>
+						<label class="set-row">
+							<input type="radio" name="pile-color" checked={readColor === 'strand'} onchange={() => (readColor = 'strand')} />
+							<span
+								>Strand<span class="set-sub"
+									>Blue forward, pink reverse, gold on a pangenome allele. A base is coloured where it differs from
+									the graph.</span
+								></span
+							>
+						</label>
+					</div>
+				{/if}
+			</div>
 			{#if onClose}<button class="close" title="Close the reads panel" onclick={onClose}>✕</button>{/if}
 		</div>
 	</header>
@@ -820,7 +1011,20 @@
 			onpointermove={onMove}
 			onpointerup={onUp}
 			onpointerleave={() => (hover = null)}
+			oncontextmenu={onContextMenu}
 		></canvas>
+		{#if menu}
+			<div
+				class="menu"
+				role="menu"
+				bind:this={menuEl}
+				style="left:{Math.min(width - 250, menu.x)}px; top:{menu.y + 4}px"
+			>
+				<button role="menuitem" onclick={() => menu && compareTo(menu.row)}>
+					Compare reads to this {menu.row.isReference ? 'reference' : 'haplotype'}
+				</button>
+			</div>
+		{/if}
 		{#if readsLoading && ok}
 			<div class="loading" style="top:{READS_TOP + 10}px" role="status">Reads loading…</div>
 		{/if}
@@ -940,6 +1144,100 @@
 	}
 	button:hover {
 		background: rgba(148, 163, 184, 0.3);
+	}
+	.menu {
+		position: absolute;
+		z-index: 5;
+		background: #12151c;
+		border: 1px solid rgba(140, 155, 180, 0.35);
+		border-radius: 7px;
+		padding: 0.25rem;
+		box-shadow: 0 8px 26px rgba(0, 0, 0, 0.4);
+	}
+	.light .menu {
+		background: #fff;
+	}
+	.menu button {
+		display: block;
+		width: 100%;
+		text-align: left;
+		font-size: 0.78rem;
+		background: transparent;
+		border: 0;
+		padding: 0.3rem 0.6rem;
+		white-space: nowrap;
+	}
+	.menu button:hover {
+		background: rgba(148, 163, 184, 0.25);
+	}
+	.key i.base {
+		width: 11px;
+		height: 11px;
+		border-radius: 0;
+		font-style: normal;
+		font-size: 0.56rem;
+		font-weight: 700;
+		line-height: 11px;
+		text-align: center;
+		color: #0b0d12;
+		margin-right: 1px;
+	}
+	.gear-wrap {
+		position: relative;
+	}
+	.gear {
+		padding: 0.08rem 0.35rem;
+	}
+	.gear.active {
+		background: rgba(148, 163, 184, 0.3);
+	}
+	.settings-pop {
+		position: absolute;
+		top: calc(100% + 6px);
+		right: 0;
+		z-index: 20;
+		width: 280px;
+		background: #12151c;
+		color: #e6ebf5;
+		border: 1px solid rgba(140, 155, 180, 0.28);
+		border-radius: 9px;
+		padding: 0.7rem 0.8rem;
+		box-shadow: 0 8px 26px rgba(0, 0, 0, 0.4);
+	}
+	.light .settings-pop {
+		background: #ffffff;
+		color: #1e293b;
+		border-color: rgba(100, 116, 139, 0.3);
+	}
+	.settings-title {
+		font-size: 0.72rem;
+		font-weight: 700;
+		letter-spacing: 0.04em;
+		text-transform: uppercase;
+		opacity: 0.6;
+		margin-bottom: 0.4rem;
+	}
+	.set-group {
+		font-size: 0.74rem;
+		font-weight: 700;
+		margin: 0.55rem 0 0.1rem;
+	}
+	.set-row {
+		display: flex;
+		gap: 0.5rem;
+		align-items: flex-start;
+		font-size: 0.82rem;
+		padding: 0.25rem 0;
+		cursor: pointer;
+	}
+	.set-row input {
+		margin-top: 2px;
+	}
+	.set-sub {
+		display: block;
+		font-size: 0.72rem;
+		opacity: 0.6;
+		margin-top: 2px;
 	}
 	.loading {
 		position: absolute;

@@ -144,6 +144,11 @@ describe('parseParams', () => {
 
 	it('takes sample parameters on /experimental only', () => {
 		expect(parse('dataset=https://h/d.json&pileup=1', 'experimental').warnings).toEqual([]);
+		const pile = parse('pileup=1&squish=1&readcolor=strand', 'experimental');
+		expect(pile.warnings).toEqual([]);
+		expect(pile.graph.squish).toBe(true);
+		expect(pile.graph.readcolor).toBe('strand');
+		expect(parse('readcolor=rainbow', 'experimental').warnings[0]).toMatch(/ref or strand/);
 		expect(parse('layout=strands&gene=SMN1', 'experimental').warnings).toEqual([]);
 		expect(parse('dataset=https://h/d.json').warnings[0]).toMatch(/only applies to the \/experimental page/);
 	});
