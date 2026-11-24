@@ -2,7 +2,7 @@
 	// Sidebar box for a sample laid over the graph: what was loaded, the switch for
 	// the depth ribbons, the door to the pileup, and the list of calls.
 	import { base } from '$app/paths';
-	import type { SampleData } from './sample';
+	import { callSetColor, type SampleData } from './sample';
 	import { LOW_MAPQ, type ReadTrack } from './model';
 	import { callPosition, type SiteCall } from './calls';
 	import { fmtGref, isAltContig } from '../gref';
@@ -13,6 +13,7 @@
 		calls,
 		walksLoaded,
 		showDepth = $bindable(true),
+		hiddenSets = $bindable(new Set<number>()),
 		pileupOpen,
 		selectedCallKey,
 		selectedVariantKey = null,
@@ -27,6 +28,8 @@
 		/** The pangenome's haplotype walks are loaded, so calls are classified. */
 		walksLoaded: boolean;
 		showDepth: boolean;
+		/** Call sets (by index) switched off, when several are laid side by side. */
+		hiddenSets?: ReadonlySet<number>;
 		pileupOpen: boolean;
 		selectedCallKey: string | null;
 		onPileup: () => void;
@@ -44,6 +47,11 @@
 	const listed = $derived(filter === 'novel' ? calls.filter((c) => c.novel === true) : calls);
 	const sorted = $derived([...listed].sort((a, b) => (a.refStart ?? 0) - (b.refStart ?? 0)));
 	const SHOWN = 200;
+	function toggleSet(i: number) {
+		const next = new Set(hiddenSets);
+		if (!next.delete(i)) next.add(i);
+		hiddenSets = next;
+	}
 </script>
 
 <section class="box">
@@ -175,6 +183,34 @@
 			{@const nested = vcf.variants.length - onRef.length}
 			{@const onGraph = calls.filter((c) => c.call.vcf && !isAltContig(c.call.vcf.contig))}
 			{@const placed = calls.filter((c) => c.call.vcf && isAltContig(c.call.vcf.contig))}
+			{#if vcf.sets}
+				<div class="calls-head"><span><b>{vcf.sets.length}</b> call sets, side by side</span></div>
+				<ul class="sets">
+					{#each vcf.sets as cs, i (i)}
+						{@const n = calls.filter((c) => (c.call.set ?? 0) === i).length}
+						<li>
+							<label title={cs.note ?? ''}>
+								<input type="checkbox" checked={!hiddenSets.has(i)} onchange={() => toggleSet(i)} />
+								<i class="swatch" style="background:{callSetColor(i)}"></i>
+								<span class="set-name">{cs.name}</span>
+								<span class="set-n"
+									>{#if cs.error}could not be read{:else if hiddenSets.has(i)}hidden{:else}{n.toLocaleString()} here{/if}</span
+								>
+							</label>
+							<span class="set-how"
+								>{cs.error
+									? (cs.note ?? '')
+									: cs.onGraph
+										? 'records name their place in the graph'
+										: 'records have a reference position only'}</span
+							>
+						</li>
+					{/each}
+				</ul>
+				<p class="hint">
+					Each caller's calls have their own pair of rows in the read pileup, and a tag in the list below.
+				</p>
+			{/if}
 			{#if onGraph.length > 0}
 				<div class="calls-head">
 					<span
@@ -182,7 +218,7 @@
 						the graph</span
 					>
 				</div>
-				<p class="hint">
+				<p class="hint" hidden={!!vcf.sets}>
 					A graph caller's VCF{vcf.sample ? `, for ${vcf.sample}` : ''}: each record is placed on the graph's own
 					alleles (by its ID and AT, or by its position on the reference) and compared with the pangenome's
 					haplotypes.{#if vcf.note && inBand.length === 0}{' '}{vcf.note}{/if}
@@ -258,6 +294,11 @@
 	<li>
 		<button class:active={c.call.key === selectedCallKey} onclick={() => onCall(c.call.key)}>
 			<i class="dot" class:known={c.novel === false} class:novel={c.novel === true} class:het={!c.hom}></i>
+			{#if sample.vcf?.sets}<i
+					class="swatch"
+					style="background:{callSetColor(c.call.set ?? 0)}"
+					title={sample.vcf.sets[c.call.set ?? 0]?.name}
+				></i>{/if}
 			<span class="pos" {title}>{pos}</span>
 			<span class="what"
 				>{[...new Set(c.alleles.filter((a) => a.change.kind !== 'ref').map((a) => a.change.label))].join(' / ')}</span
@@ -367,6 +408,45 @@
 	.primary.on {
 		background: #fff;
 		color: #0e7490;
+	}
+	.sets {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 0.3rem;
+		font-size: 0.74rem;
+	}
+	.sets label {
+		display: flex;
+		align-items: center;
+		gap: 0.35rem;
+		cursor: pointer;
+	}
+	.sets input {
+		margin: 0;
+	}
+	.set-name {
+		font-weight: 600;
+	}
+	.set-n {
+		margin-left: auto;
+		color: #6b7280;
+		font-size: 0.68rem;
+	}
+	.set-how {
+		display: block;
+		padding-left: 1.2rem;
+		color: #6b7280;
+		font-size: 0.66rem;
+		line-height: 1.3;
+	}
+	.swatch {
+		flex: none;
+		width: 8px;
+		height: 8px;
+		border-radius: 2px;
 	}
 	.calls-head {
 		margin-top: 0.2rem;

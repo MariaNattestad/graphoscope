@@ -42,10 +42,25 @@ export interface SampleData {
 		gref?: { segs: GrefSeg[]; anchors: VcfAnchor[]; skipped: number } | null;
 		/** A graph caller's VCF (it declares vg's AT): every record goes on the graph. */
 		onGraph?: boolean;
+		/** Several callers' VCFs laid side by side: `variants` holds every one's,
+		 * each tagged with its `set`. Every record is then placed on the graph, by
+		 * its graph coordinates or else its reference position, so each caller
+		 * gets its own rows in the pileup. */
+		sets?: CallSetInfo[];
 	} | null;
 	/** Set when the reads or coverage cannot have been aligned to the graph shown:
 	 * what disagrees, in words (see graphCheck.ts). */
 	graphMismatch?: string | null;
+}
+
+export interface CallSetInfo {
+	name: string;
+	/** Records on the window, alt contigs included. */
+	variants: number;
+	/** The VCF names graph coordinates for its records. */
+	onGraph: boolean;
+	note?: string;
+	error?: boolean;
 }
 
 /** Reads are fetched for windows up to this wide, and with base qualities up to
@@ -55,3 +70,7 @@ export const READS_QUALITY_MAX_BP = 60_000;
 /** The pileup's reads are fetched for the stretch it shows plus this much graph
  * context, so a read that hangs over the edge is still whole. */
 export const PILEUP_READS_CONTEXT_BP = 200;
+
+/** Colours of call sets laid side by side, by set index. */
+export const CALL_SET_COLORS = ['#38bdf8', '#f59e0b', '#c084fc', '#34d399', '#f87171'];
+export const callSetColor = (i: number) => CALL_SET_COLORS[i % CALL_SET_COLORS.length];

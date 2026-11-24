@@ -30,7 +30,7 @@
 	import { isAltContig, segsInWindow } from '$lib/gref';
 	import { READS_MAX_BP, READS_QUALITY_MAX_BP, PILEUP_READS_CONTEXT_BP, type SampleData } from '$lib/reads/sample';
 	import { parseTracks } from '$lib/reads/tracks';
-	import { parseDataset, pickSample, readsUrlFor } from '$lib/reads/dataset';
+	import { parseDataset, pickSample, readsUrlFor, type CallSetRef } from '$lib/reads/dataset';
 	import { checkCoverageAgainstGraph, checkReadsAgainstGraph, mismatchMessage } from '$lib/reads/graphCheck';
 	import {
 		parseParams,
@@ -138,6 +138,7 @@
 		readsPick = { url: '', file: null };
 		covPick = { url: '', file: null };
 		callsPick = { url: '', file: null };
+		callSetRefs = [];
 		readsContigs = undefined;
 		readsWideUrl = '';
 		sampleName = '';
@@ -172,6 +173,7 @@
 			if (ds.graph?.reference === 'grch38' || ds.graph?.reference === 'chm13') graphId = ds.graph.reference;
 			covPick = { url: s?.coverage ?? '', file: null };
 			callsPick = { url: s?.calls ?? '', file: null };
+			callSetRefs = s?.callSets ?? [];
 			readsPick = { url: s?.reads ?? '', file: null };
 			readsContigs = s?.readsContigs;
 			readsWideUrl = s?.readsWide ?? '';
@@ -189,7 +191,10 @@
 			readsPick = p;
 			readsContigs = undefined;
 			readsWideUrl = '';
-		} else if (which === 'calls') callsPick = p;
+		} else if (which === 'calls') {
+			callsPick = p;
+			callSetRefs = [];
+		}
 		else covPick = p;
 		datasetUrl = '';
 		datasetKey = '';
@@ -205,6 +210,8 @@
 	let callsNote = $state('');
 	let callsKey = '';
 	let vcfData = $state.raw<SampleData['vcf']>(null);
+	/** Several callers' VCFs named by a dataset manifest, shown side by side. */
+	let callSetRefs = $state.raw<CallSetRef[]>([]);
 	const baseName = (s: string) =>
 		(s.split(/[\\/]/).pop() ?? s).replace(/\.(gaf\.db|cov\.db|calls\.db|db|calls\.tsv|tsv|vcf\.b?gz|vcf)$/i, '');
 	// Reads and coverage name nodes by id, which mean nothing in another graph:
@@ -380,74 +387,119 @@
 	let vcfRequest = 0;
 	/** Sequence of gRef insertion contigs read per window, at most. */
 	const GREF_MAX_BP = 4_000_000;
+	type VcfData = NonNullable<SampleData['vcf']>;
+	/** One VCF's variants on the window, with those inside insertions. Null when
+	 * a newer query has started. */
+	async function readOneVcf(
+		input: VcfInput,
+		locus: ReturnType<typeof parseLocus>,
+		alive: () => boolean,
+		partial?: (v: VcfData) => void
+	): Promise<VcfData | null> {
+		// The graph reaches past the locus by its context.
+		const w = await readVcfWindow(
+			input,
+			locus.contig,
+			Math.max(0, locus.start - contextBp),
+			locus.end + contextBp,
+			sampleName.trim() || undefined
+		);
+		if (!alive()) return null;
+		let note = !w.contig
+			? w.contigs.length === 0
+				? 'The VCF has no records.'
+				: `The VCF has no variants on ${locus.contig}: it covers ${
+						w.contigs.length <= 4 ? w.contigs.join(', ') : `${w.contigs.slice(0, 3).join(', ')} and ${w.contigs.length - 3} more`
+					} only.`
+			: !w.indexed
+				? 'Read whole: no .tbi or .csi index was found beside it.'
+				: '';
+		let variants = w.variants;
+		let gref: VcfData['gref'] = null;
+		// A dataset may name one of the hosted graphs as its own: HPRC's segments table fits it too.
+		const custom = sourceOf(dbPick);
+		const hosted = !custom ? graph : custom.kind === 'url' ? GRAPHS.find((g) => g.dbUrl === custom.url) : undefined;
+		if (w.hasAltContigs && w.contig && !hosted) {
+			// The segments table is HPRC's, for the hosted graphs' node ids.
+			note = `${note ? note + ' ' : ''}Variants inside insertions (gRef _alt contigs) are read on the hosted graphs only; the records on ${w.contig} are drawn.`;
+		} else if (w.hasAltContigs && w.contig) {
+			// A nested gRef VCF (vg deconstruct -a / vg call -A): variants inside
+			// insertions sit on `_alt` contigs, in the insertion's own coordinates.
+			// The graph's segments table says which hang off this window.
+			partial?.({ variants: w.variants, status: 'loading', sample: w.sample, note: 'reading variants inside insertions…' });
+			try {
+				const segs = await loadGrefSegs(hosted!.grefSegsUrl);
+				const near = segsInWindow(segs, w.contig, Math.max(0, locus.start - contextBp), locus.end + contextBp, GREF_MAX_BP);
+				const r = await readVcfContigs(
+					input,
+					near.segs.map((s) => ({ contig: s.contig, length: s.sourceEnd - s.sourceStart })),
+					sampleName.trim() || undefined
+				);
+				if (!alive()) return null;
+				variants = [...w.variants, ...r.variants];
+				gref = { segs: near.segs, anchors: r.anchors, skipped: near.dropped };
+				if (near.dropped > 0)
+					note = `${note ? note + ' ' : ''}${near.dropped} more insertion contig${near.dropped === 1 ? '' : 's'} here not read (over ${(GREF_MAX_BP / 1e6).toFixed(0)} Mb).`;
+			} catch (e) {
+				if (!alive()) return null;
+				note = `${note ? note + ' ' : ''}Variants inside insertions not read: ${e instanceof Error ? e.message : String(e)}`;
+			}
+		}
+		return { variants, status: 'ready', sample: w.sample, note, gref, onGraph: w.graphVcf };
+	}
 	async function loadVcf(locus: ReturnType<typeof parseLocus>) {
 		const id = ++vcfRequest;
+		const alive = () => id === vcfRequest;
 		const input = isVcf(callsPick) ? vcfInputOf(callsPick) : null;
 		if (!input) {
 			vcfData = null;
 			return;
 		}
 		vcfData = { variants: null, status: 'loading', sample: vcfData?.sample ?? null };
-		try {
-			// The graph reaches past the locus by its context.
-			const w = await readVcfWindow(
-				input,
-				locus.contig,
-				Math.max(0, locus.start - contextBp),
-				locus.end + contextBp,
-				sampleName.trim() || undefined
-			);
-			if (id !== vcfRequest) return;
-			let note = !w.contig
-				? w.contigs.length === 0
-					? 'The VCF has no records.'
-					: `The VCF has no variants on ${locus.contig}: it covers ${
-							w.contigs.length <= 4 ? w.contigs.join(', ') : `${w.contigs.slice(0, 3).join(', ')} and ${w.contigs.length - 3} more`
-						} only.`
-				: !w.indexed
-					? 'Read whole: no .tbi or .csi index was found beside it.'
-					: '';
-			let variants = w.variants;
-			let gref: NonNullable<SampleData['vcf']>['gref'] = null;
-			// A dataset may name one of the hosted graphs as its own: HPRC's segments table fits it too.
-			const custom = sourceOf(dbPick);
-			const hosted = !custom ? graph : custom.kind === 'url' ? GRAPHS.find((g) => g.dbUrl === custom.url) : undefined;
-			if (w.hasAltContigs && w.contig && !hosted) {
-				// The segments table is HPRC's, for the hosted graphs' node ids.
-				note = `${note ? note + ' ' : ''}Variants inside insertions (gRef _alt contigs) are read on the hosted graphs only; the records on ${w.contig} are drawn.`;
-			} else if (w.hasAltContigs && w.contig) {
-				// A nested gRef VCF (vg deconstruct -a / vg call -A): variants inside
-				// insertions sit on `_alt` contigs, in the insertion's own coordinates.
-				// The graph's segments table says which hang off this window.
-				vcfData = { variants: w.variants, status: 'loading', sample: w.sample, note: 'reading variants inside insertions…' };
-				try {
-					const segs = await loadGrefSegs(hosted!.grefSegsUrl);
-					const near = segsInWindow(segs, w.contig, Math.max(0, locus.start - contextBp), locus.end + contextBp, GREF_MAX_BP);
-					const r = await readVcfContigs(
-						input,
-						near.segs.map((s) => ({ contig: s.contig, length: s.sourceEnd - s.sourceStart })),
-						sampleName.trim() || undefined
-					);
-					if (id !== vcfRequest) return;
-					variants = [...w.variants, ...r.variants];
-					gref = { segs: near.segs, anchors: r.anchors, skipped: near.dropped };
-					if (near.dropped > 0)
-						note = `${note ? note + ' ' : ''}${near.dropped} more insertion contig${near.dropped === 1 ? '' : 's'} here not read (over ${(GREF_MAX_BP / 1e6).toFixed(0)} Mb).`;
-				} catch (e) {
-					if (id !== vcfRequest) return;
-					note = `${note ? note + ' ' : ''}Variants inside insertions not read: ${e instanceof Error ? e.message : String(e)}`;
-				}
+		const failed = (e: unknown) => `Couldn't read the VCF: ${e instanceof Error ? e.message : String(e)}`;
+		if (callSetRefs.length < 2) {
+			try {
+				const v = await readOneVcf(input, locus, alive, (p) => (vcfData = p));
+				if (v) vcfData = v;
+			} catch (e) {
+				if (alive()) vcfData = { variants: null, status: 'error', sample: null, note: failed(e) };
 			}
-			vcfData = { variants, status: 'ready', sample: w.sample, note, gref, onGraph: w.graphVcf };
-		} catch (e) {
-			if (id !== vcfRequest) return;
-			vcfData = {
-				variants: null,
-				status: 'error',
-				sample: null,
-				note: `Couldn't read the VCF: ${e instanceof Error ? e.message : String(e)}`
-			};
+			return;
 		}
+		// Several callers' VCFs of the sample, side by side: every one's records
+		// on the window, each tagged with its set.
+		const read = await Promise.all(
+			callSetRefs.map(async (ref): Promise<VcfData | null> => {
+				try {
+					return await readOneVcf({ kind: 'url', url: ref.url }, locus, alive);
+				} catch (e) {
+					return { variants: null, status: 'error', sample: null, note: failed(e) };
+				}
+			})
+		);
+		if (!alive() || read.some((r) => !r)) return;
+		const segs = new Map<string, NonNullable<VcfData['gref']>['segs'][number]>();
+		const anchors: NonNullable<VcfData['gref']>['anchors'] = [];
+		let skipped = 0;
+		for (const r of read) {
+			for (const g of r!.gref?.segs ?? []) segs.set(g.contig, g);
+			anchors.push(...(r!.gref?.anchors ?? []));
+			skipped = Math.max(skipped, r!.gref?.skipped ?? 0);
+		}
+		vcfData = {
+			variants: read.flatMap((r, i) => (r!.variants ?? []).map((v) => ({ ...v, set: i, key: i ? `${i}|${v.key}` : v.key }))),
+			status: 'ready',
+			sample: read.find((r) => r!.sample)?.sample ?? null,
+			gref: segs.size || anchors.length ? { segs: [...segs.values()], anchors, skipped } : null,
+			onGraph: true,
+			sets: read.map((r, i) => ({
+				name: callSetRefs[i].name,
+				variants: r!.variants?.length ?? 0,
+				onGraph: !!r!.onGraph || (r!.variants ?? []).some((v) => v.at || v.graph),
+				note: r!.note || undefined,
+				error: r!.status === 'error'
+			}))
+		};
 	}
 
 	async function loadCalls() {

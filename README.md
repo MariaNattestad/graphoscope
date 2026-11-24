@@ -230,6 +230,10 @@ A manifest names a dataset in one URL:
 }
 ```
 
+`calls` can also be a list, to lay several callers' VCFs of one sample side by side:
+`"calls": [{ "name": "vg call", "url": "a.vcf.gz" }, { "name": "DeepVariant", "url": "b.vcf.gz" }]`.
+Each call set gets its own pair of rows in the read pileup and a switch in the Sample tab.
+
 Reads are standard [GAF](https://github.com/vgteam/vg/blob/master/doc/static/GAF.md), and
 GAF-base is GBZ-base's own index for them, so the query stays what it was: a few range
 requests into a file on a static host. Calls are VCF too: vg's gRef VCFs (see

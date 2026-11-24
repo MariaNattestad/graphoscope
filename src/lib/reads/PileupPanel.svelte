@@ -12,6 +12,7 @@
 	import { findDifferences, buildPileup, type PileRead } from './pileup';
 	import type { PlacedRead } from './model';
 	import type { SiteCall } from './calls';
+	import { callSetColor } from './sample';
 	import { blockEdges, placeAllele, type AllelePlacement, type TrackBlock } from './genotypeTrack';
 	import { revcomp } from './model';
 
@@ -20,6 +21,7 @@
 		referenceSample,
 		placed,
 		calls = [],
+		callSets = [],
 		activeCallKey = null,
 		selectedSegId = null,
 		selectedSegIds = null,
@@ -44,6 +46,9 @@
 		referenceSample?: string;
 		placed: readonly PlacedRead[];
 		calls?: SiteCall[];
+		/** Call sets shown side by side (two or more): each gets its own pair of
+		 * rows, in this order. `index` is the `set` of its calls. */
+		callSets?: { index: number; name: string }[];
 		activeCallKey?: string | null;
 		/** Node (an id in `gfa`) to centre on when there is no `region`. */
 		selectedSegId?: string | null;
@@ -371,7 +376,14 @@
 	const COV_H = 46;
 	const hapBand = $derived(hapRows.length ? hapRows.length * HAP_H + 8 : 0);
 	const GENO_H = 11;
-	const genoBand = $derived(genoTracks.length ? 2 * GENO_H + 8 : 0);
+	// One pair of rows per call set: one caller, or several laid side by side.
+	const SET_GAP = 4;
+	const setRows = $derived(callSets.length > 1 ? callSets : [{ index: 0, name: '' }]);
+	const showGeno = $derived(genoTracks.length > 0 || callSets.length > 1);
+	const genoBand = $derived(showGeno ? setRows.length * (2 * GENO_H + SET_GAP) - SET_GAP + 8 : 0);
+	/** Top of a call row: `slot` is the set's place among those shown. */
+	const genoY = (yGeno: number, slot: number, copy: number) => yGeno + slot * (2 * GENO_H + SET_GAP) + copy * GENO_H;
+	const setOf = (t: { band: { site: SiteCall } }) => t.band.site.call.set ?? 0;
 	const READS_TOP = $derived(RULER_H + REF_H + hapBand + COV_H + genoBand + 6);
 	const LETTER_MIN_PX = 7.5;
 
@@ -470,6 +482,8 @@
 		diffs;
 		diffAt;
 		callBands;
+		setRows;
+		genoBand;
 		activeCallKey;
 		pxPerBp;
 		panX;
@@ -697,18 +711,21 @@
 		// The calls, as two rows drawn like reads: the sample's two copies at each
 		// site, on the columns their alleles run through.
 		const yGeno = yCov + COV_H + 5;
-		if (genoTracks.length) {
+		if (showGeno) {
 			const GH = GENO_H - 2;
 			if (letters) {
 				ctx.font = `${Math.min(10, Math.floor(k))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
 				ctx.textAlign = 'center';
 			}
-			for (let copy = 0; copy < 2; copy++) {
-				const y = yGeno + copy * GENO_H;
+			for (let row = 0; row < setRows.length * 2; row++) {
+				const slot = row >> 1;
+				const copy = row & 1;
+				const y = genoY(yGeno, slot, copy);
 				ctx.fillStyle = theme.gap;
 				ctx.fillRect(X(c0), y + GH / 2 - 0.5, (c1 - c0) * k, 1);
 				for (const t of genoTracks) {
 					if (t.hi < c0 || t.lo > c1) continue;
+					if (callSets.length > 1 && setOf(t) !== setRows[slot].index) continue;
 					const p = t.copies[copy];
 					const active = t.band.key === activeCallKey;
 					if (p.how === 'unplaced') {
@@ -894,9 +911,22 @@
 		ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
 		ctx.fillText(`${pile.maxDepth}×`, GUTTER - 6, yCov + 8);
 		ctx.fillText('depth', GUTTER - 6, yCov + COV_H - 8);
-		if (genoTracks.length) {
-			ctx.fillText('call 1', GUTTER - 6, yGeno + GENO_H / 2 - 1);
-			ctx.fillText('call 2', GUTTER - 6, yGeno + GENO_H + GENO_H / 2 - 1);
+		if (showGeno) {
+			setRows.forEach((cs, slot) => {
+				if (callSets.length > 1) {
+					// The caller's name over its two rows, with its colour.
+					const y = genoY(yGeno, slot, 0);
+					ctx.fillStyle = callSetColor(cs.index);
+					ctx.fillRect(GUTTER - 4, y, 2, 2 * GENO_H - 2);
+					ctx.fillStyle = theme.gutterText;
+					let name = cs.name;
+					while (name.length > 1 && ctx.measureText(name).width > GUTTER - 12) name = name.slice(0, -1);
+					ctx.fillText(name === cs.name ? name : `${name.slice(0, -1)}…`, GUTTER - 8, y + GENO_H - 1);
+				} else {
+					ctx.fillText('call 1', GUTTER - 6, genoY(yGeno, 0, 0) + GENO_H / 2 - 1);
+					ctx.fillText('call 2', GUTTER - 6, genoY(yGeno, 0, 1) + GENO_H / 2 - 1);
+				}
+			});
 		}
 		ctx.fillText('reads', GUTTER - 6, READS_TOP + 8);
 		drawnKey = wantKey;
@@ -934,9 +964,14 @@
 				callBands.find((c) => c.runs.some(([a, b]) => col >= a && col < b));
 			return band ? { band, copy: null as number | null } : null;
 		}
-		if (genoTracks.length && py >= yGeno - 1 && py < yGeno + 2 * GENO_H) {
-			const t = genoTracks.find((g) => col >= g.lo && col < g.hi);
-			return t ? { band: t.band, copy: Math.min(1, Math.floor((py - yGeno) / GENO_H)) } : null;
+		if (showGeno && py >= yGeno - 1 && py < yGeno + genoBand - 8) {
+			const pitch = 2 * GENO_H + SET_GAP;
+			const slot = Math.min(setRows.length - 1, Math.max(0, Math.floor((py - yGeno) / pitch)));
+			const copy = Math.min(1, Math.max(0, Math.floor((py - yGeno - slot * pitch) / GENO_H)));
+			const t = genoTracks.find(
+				(g) => col >= g.lo && col < g.hi && (callSets.length < 2 || setOf(g) === setRows[slot].index)
+			);
+			return t ? { band: t.band, copy } : null;
 		}
 		return null;
 	}
@@ -949,7 +984,8 @@
 	function callLines(hit: NonNullable<ReturnType<typeof callAt>>): string[] {
 		const site = hit.band.site;
 		const v = site.call.vcf;
-		const lines = [site.label];
+		const caller = callSets.length > 1 ? callSets.find((c) => c.index === (site.call.set ?? 0))?.name : null;
+		const lines = caller ? [caller, site.label] : [site.label];
 		if (v) lines.push(`VCF record ${v.contig}:${v.pos.toLocaleString()}`);
 		const t = genoTracks.find((g) => g.band === hit.band);
 		site.alleles.forEach((a, i) => {

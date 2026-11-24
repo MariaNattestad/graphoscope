@@ -61,6 +61,9 @@ export interface VcfVariant {
 	/** Where the record sits in the graph, from pgcall's INFO/GRAPH: the first REF
 	 * base and the base after REF, read along the reference path. Null without it. */
 	at: { start: VcfGraphBase; end: VcfGraphBase } | null;
+	/** Which of several call sets laid side by side the record is from (0 for the
+	 * first, and when there is one). */
+	set?: number;
 	/** INFO/NOVEL: a called allele that no haplotype of the pangenome has. */
 	novel: boolean;
 	/** INFO/PH: per ALT, how many pangenome haplotypes spell it (null: not counted). */

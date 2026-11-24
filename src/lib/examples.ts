@@ -150,6 +150,42 @@ export const EXAMPLES: Example[] = [
 		about: '/experimental/hg003'
 	},
 	{
+		id: 'hg003-three',
+		chip: 'HG003 · three callers',
+		title: 'HG003: three graph-based callers side by side',
+		sample: 'HG003, 40× Illumina',
+		sampleName: 'HG003',
+		caller: { name: 'vg call, pangenome-aware DeepVariant, our variant caller prototype' },
+		blurb:
+			'Three ways of calling variants with a pangenome, on the same reads. vg call genotypes the graph’s own sites and writes a gRef VCF. Pangenome-aware DeepVariant reads alignments surjected to GRCh38, with the pangenome as extra evidence, and reports on GRCh38 only. Our prototype calls from the reads on the graph, including alleles no haplotype has. Each caller has its own pair of rows in the read pileup.',
+		scope: 'chr20 only',
+		manifest: 'hg003/dataset-three.json',
+		graph: 'grch38',
+		graphLabel: 'HPRC v2.1, GRCh38-based: the graph on the main page',
+		locus: 'chr20:63732300-63732400',
+		loci: [
+			{
+				label: 'A deletion and an insertion',
+				locus: 'chr20:63732300-63732400',
+				shows: 'dense',
+				note: 'A 3 bp deletion at chr20:63,732,344 and a 30 bp insertion beside it, with every caller’s two copies drawn above the reads.'
+			},
+			{
+				label: 'A 1.6 kb insertion',
+				locus: 'chr20:36396300-36396430',
+				shows: 'nested',
+				note: 'HG003 carries an insertion here. Compare which callers report it, and which report variants inside it: DeepVariant’s records have a GRCh38 position only.'
+			},
+			{
+				label: 'Calls inside an insertion',
+				locus: 'chr20:2241100-2241500',
+				shows: 'nested',
+				note: 'vg call’s three heterozygous calls on sequence GRCh38 does not have, beside what the other two callers report there.'
+			}
+		],
+		about: '/experimental/hg003'
+	},
+	{
 		id: 'hg002-graph',
 		chip: 'HG002 · graph-space calls',
 		title: 'HG002 with calls in graph coordinates',

@@ -15,6 +15,10 @@
 //     ]
 //   }
 //
+// `calls` may instead be a list, to lay several callers' VCFs of one sample
+// side by side: `"calls": [{ "name": "vg call", "url": "a.vcf.gz" }, ...]`.
+// The first is the main one; each gets its own pair of rows in the pileup.
+//
 // URLs are relative to the manifest. `{contig}` in `reads` is replaced with the
 // queried contig, so alignments can be one file per chromosome; `readsContigs`
 // (optional) lists the contigs that have a file. `readsWide` (optional) is the
@@ -27,9 +31,17 @@ export interface DatasetSample {
 	name: string;
 	coverage?: string;
 	calls?: string;
+	/** Every call set when `calls` was a list (the first is also `calls`). */
+	callSets?: CallSetRef[];
 	reads?: string;
 	readsWide?: string;
 	readsContigs?: string[];
+}
+
+export interface CallSetRef {
+	/** The caller, as the UI names it. */
+	name: string;
+	url: string;
 }
 
 export interface Dataset {
@@ -53,6 +65,17 @@ export function parseDataset(text: string, manifestUrl: string): Dataset {
 	const graph = o.graph as Record<string, unknown> | undefined;
 	const samples = Array.isArray(o.samples) ? o.samples : [];
 	const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+	const callSets = (v: unknown): CallSetRef[] | undefined => {
+		if (!Array.isArray(v)) return undefined;
+		const out: CallSetRef[] = [];
+		for (const c of v) {
+			const url = absolute(str(typeof c === 'string' ? c : (c as Record<string, unknown>)?.url), manifestUrl);
+			if (!url) continue;
+			const name = (typeof c === 'object' && c && str((c as Record<string, unknown>).name)) || `call set ${out.length + 1}`;
+			out.push({ name, url });
+		}
+		return out.length ? out : undefined;
+	};
 	return {
 		name: str(o.name),
 		graph:
@@ -64,7 +87,8 @@ export function parseDataset(text: string, manifestUrl: string): Dataset {
 			.map((s) => ({
 				name: str(s.name)!,
 				coverage: absolute(str(s.coverage), manifestUrl),
-				calls: absolute(str(s.calls), manifestUrl),
+				calls: callSets(s.calls)?.[0].url ?? absolute(str(s.calls), manifestUrl),
+				callSets: callSets(s.calls),
 				// Keep `{contig}` literal: URL parsing would percent-encode the braces.
 				reads: str(s.reads)
 					? decodeURI(absolute(str(s.reads), manifestUrl)!)

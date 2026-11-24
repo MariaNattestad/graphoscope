@@ -68,6 +68,10 @@
 		/** An allele no haplotype in the graph carries; null while that isn't known. */
 		novel: boolean | null;
 		label: string;
+		/** With several call sets side by side: the set's row above the node
+		 * (0 on it), and its colour for the dot's ring. */
+		lane?: number;
+		tint?: string;
 	}
 
 	// A clicked gene-track feature (an exon), surfaced to the inspector.
@@ -1268,7 +1272,7 @@
 			const pts = chainScreenPts(c.seg);
 			if (!pts) continue;
 			const p = alongPts(pts, c.frac);
-			placed.push({ x: p.x, y: p.y, c });
+			placed.push({ x: p.x, y: p.y - (c.lane ?? 0) * (R * 2 + 3), c });
 			// The stretch of reference the site covers: a bracket under it, from the
 			// dot at its start. The alleles differ somewhere in there, not at the dot.
 			const endPts = c.end ? chainScreenPts(c.end.seg) : null;
@@ -1328,8 +1332,8 @@
 				ctx.fill();
 				ctx.beginPath();
 				ctx.arc(x, y, r, 0, Math.PI * 2);
-				ctx.strokeStyle = isActive ? (lightMode ? '#111827' : '#ffffff') : color;
-				ctx.lineWidth = isActive ? 2.5 : 1.5;
+				ctx.strokeStyle = isActive ? (lightMode ? '#111827' : '#ffffff') : (c.tint ?? color);
+				ctx.lineWidth = isActive ? 2.5 : c.tint ? 2 : 1.5;
 				ctx.stroke();
 				callHits.push({ x, y, key: c.key, label: c.label });
 			} else {

@@ -31,6 +31,8 @@ export interface GraphCall {
 	gq: number;
 	qual: number;
 	depth: number;
+	/** Which of several call sets laid side by side the call is from. */
+	set?: number;
 	/** Set for a call read from a vg VCF record (placed by its graph coordinates):
 	 * the record's own CHROM:POS, its ID, and gRef nesting. */
 	vcf?: {

@@ -45,7 +45,7 @@
 		type GrefIndex
 	} from '../gref';
 	import type { Walk } from '../gfa';
-	import type { SampleData } from '../reads/sample';
+	import { callSetColor, type SampleData } from '../reads/sample';
 	import { buildCoverageTrack } from '../reads/tracks';
 	import type { CanvasCall } from './GraphCanvas.svelte';
 	import QueryReport from './QueryReport.svelte';
@@ -615,11 +615,18 @@
 		}
 		return null;
 	}
+	// Several callers' VCFs side by side: which are switched off, and the rest
+	// as the pileup's row groups.
+	let hiddenSets = $state.raw<ReadonlySet<number>>(new Set());
+	const callSets = $derived(
+		(sample?.vcf?.sets ?? []).map((c, index) => ({ index, name: c.name })).filter((c) => !hiddenSets.has(c.index))
+	);
 	const vcfOnGraph = $derived.by(() => {
 		const calls: GraphCall[] = [];
 		const keys = new Set<string>();
 		const byPosition = !!sample?.vcf?.onGraph;
 		for (const v of sample?.vcf?.variants ?? []) {
+			if (hiddenSets.has(v.set ?? 0)) continue;
 			const c = v.at
 				? vcfExactCall(v, origBase)
 				: v.graph
@@ -628,6 +635,7 @@
 					? vcfPositionCall(v, refAt)
 					: null;
 			if (!c) continue;
+			if (v.set != null) c.set = v.set;
 			calls.push(c);
 			keys.add(v.key);
 		}
@@ -651,7 +659,9 @@
 					: undefined,
 			hom: c.hom,
 			novel: c.novel,
-			label: c.label
+			label: callSets.length > 1 ? `${callSets.find((s) => s.index === (c.call.set ?? 0))?.name ?? ''}: ${c.label}` : c.label,
+			lane: callSets.length > 1 ? Math.max(0, callSets.findIndex((s) => s.index === (c.call.set ?? 0))) : undefined,
+			tint: callSets.length > 1 ? callSetColor(c.call.set ?? 0) : undefined
 		}))
 	);
 	// Calls from an ordinary VCF: in reference coordinates, drawn in a band along the
@@ -659,7 +669,9 @@
 	// A gRef VCF whose records all went on the graph needs no band.
 	const refVariants = $derived.by(() => {
 		if (!sample?.vcf) return null;
-		const rest = (sample.vcf.variants ?? []).filter((v) => !isAltContig(v.contig) && !vcfOnGraph.keys.has(v.key));
+		const rest = (sample.vcf.variants ?? []).filter(
+			(v) => !isAltContig(v.contig) && !vcfOnGraph.keys.has(v.key) && !hiddenSets.has(v.set ?? 0)
+		);
 		return rest.length === 0 && vcfOnGraph.keys.size > 0 ? null : rest;
 	});
 	let selectedVariantKey = $state<string | null>(null);
@@ -2257,6 +2269,7 @@
 					simplified={simplifyMode === 'sites'}
 					track={readTrack}
 					calls={siteCalls}
+					bind:hiddenSets
 					walksLoaded={!!msaGfa}
 					bind:showDepth
 					{pileupOpen}
@@ -3028,6 +3041,7 @@
 							{referenceSample}
 							placed={readTrack?.placed ?? []}
 							calls={siteCalls}
+							{callSets}
 							activeCallKey={selectedCallKey}
 							selectedSegId={msaSelected}
 							selectedSegIds={msaSelected && selected ? (gfa.segments.get(selected)?.members ?? null) : null}
@@ -3068,6 +3082,7 @@
 							hasReads={!!sample && sample.readsStatus !== 'none'}
 							contig={locusWindow?.contig ?? null}
 							sampleLabel={sample?.label ?? 'sample'}
+							caller={sample?.vcf?.sets?.[selectedCall.call.set ?? 0]?.name ?? null}
 							walksLoading={discoLoading && !msaGfa}
 							walksUnavailable={!msaGfa && !discoAvailable}
 							onShowReads={() => {

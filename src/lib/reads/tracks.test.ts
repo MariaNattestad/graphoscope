@@ -115,6 +115,20 @@ describe('dataset manifest', () => {
 		expect(d.samples[1].calls).toBe('https://other.example/b.calls.db');
 	});
 
+	it('reads several call sets of one sample', () => {
+		const d = parseDataset(
+			JSON.stringify({
+				samples: [{ name: 'A', calls: [{ name: 'vg call', url: 'a.vg.vcf.gz' }, 'a.dv.vcf.gz', { name: 'no url' }] }]
+			}),
+			'https://data.example/set/dataset.json'
+		);
+		expect(d.samples[0].calls).toBe('https://data.example/set/a.vg.vcf.gz');
+		expect(d.samples[0].callSets).toEqual([
+			{ name: 'vg call', url: 'https://data.example/set/a.vg.vcf.gz' },
+			{ name: 'call set 2', url: 'https://data.example/set/a.dv.vcf.gz' }
+		]);
+	});
+
 	it('picks a sample by name, else the first', () => {
 		const d = parseDataset(text, 'https://data.example/dataset.json');
 		expect(pickSample(d, 'B')!.name).toBe('B');

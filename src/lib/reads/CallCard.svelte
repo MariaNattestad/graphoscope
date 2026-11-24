@@ -10,6 +10,7 @@
 		gref = null,
 		contig,
 		sampleLabel,
+		caller = null,
 		walksLoading,
 		walksUnavailable,
 		hasReads = true,
@@ -21,6 +22,8 @@
 		gref?: { contig: string; pos: number; seg: GrefSeg | null } | null;
 		contig: string | null;
 		sampleLabel: string;
+		/** Which caller's call this is, when several are shown. */
+		caller?: string | null;
 		walksLoading: boolean;
 		walksUnavailable: boolean;
 		/** There are reads to show (a pileup can open). */
@@ -55,6 +58,7 @@
 
 <div class="fields">
 	<span class="zyg">{zygosity} in {sampleLabel}</span>
+	{#if caller}<span class="f"><span class="k">called by</span> {caller}</span>{/if}
 	{#if site.call.vcf?.oneCopy}<span class="f sub">the other copy doesn't pass through this site{vcf?.ch ? ': it lacks the insertion' : ''}</span>{/if}
 	{#if site.refStart != null && contig}
 		<span class="f"><span class="k">site</span>
