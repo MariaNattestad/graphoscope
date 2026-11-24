@@ -5,5 +5,7 @@
 	<url><loc>https://graphoscope.omgenomics.com/about</loc></url>
 	<url><loc>https://graphoscope.omgenomics.com/experimental</loc></url>
 	<url><loc>https://graphoscope.omgenomics.com/experimental/guide</loc></url>
+	<url><loc>https://graphoscope.omgenomics.com/experimental/examples</loc></url>
+	<url><loc>https://graphoscope.omgenomics.com/experimental/hg003</loc></url>
 	<url><loc>https://graphoscope.omgenomics.com/llms.txt</loc></url>
 </urlset>

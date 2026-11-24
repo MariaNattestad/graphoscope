@@ -24,6 +24,7 @@
 	import { pageTitle } from '$lib/pageTitle';
 	import { parseGaf, type ParsedGaf } from '$lib/reads/gaf';
 	import { parseCalls, type GraphCall } from '$lib/reads/calls';
+	import { EXAMPLES, exampleByDataset, exampleDatasetUrl, type Example } from '$lib/examples';
 	import { isVcfName } from '$lib/reads/vcf';
 	import { loadGrefSegs, readVcfContigs, readVcfWindow, type VcfInput } from '$lib/reads/vcfReader';
 	import { isAltContig, segsInWindow } from '$lib/gref';
@@ -71,13 +72,6 @@
 	// where the pangenome is actually interesting. MLPH is the same locus the /gfa
 	// page ships as a bundled example, so the two entry points share a gene.
 	const EXAMPLE_GENES = ['HLA-A', 'AMY1A', 'SMN1', 'CYP2D6', 'LPA', 'MUC5B', 'C4A', 'MLPH'];
-	// The DeepVariant example's VCF covers chr20 only, so with it loaded the chips
-	// are chr20 genes instead. Picked on that dataset for the most graph left after
-	// simplification and many calls in the window: CHRNA4 89 nodes, 138 calls (with
-	// five indels of 20 bp or more); NTSR1 38, 149; SIRPB1 the locus the example
-	// opens on, 264 calls; PLCG1 12, 60; BCL2L1 9, 73; GNAS 4, 61; PRNP, 28.
-	const DV_EXAMPLE_DATASET = 'dataset-deepvariant.json';
-	const EXAMPLE_GENES_CHR20 = ['CHRNA4', 'NTSR1', 'SIRPB1', 'PLCG1', 'BCL2L1', 'GNAS', 'PRNP'];
 
 	let graphId = $state<GraphId>('grch38');
 	const graph = $derived(GRAPHS.find((g) => g.id === graphId)!);
@@ -102,7 +96,8 @@
 	let moreToggled = $state<boolean | null>(null);
 	// A dataset manifest names all of the above in one URL (src/lib/reads/dataset.ts).
 	let datasetUrl = $state('');
-	const chr20Examples = $derived(datasetUrl.split(/[?#]/)[0].endsWith(DV_EXAMPLE_DATASET));
+	/** The hosted example now loaded, if the dataset is one: its own loci replace the gene chips. */
+	const activeExample = $derived(exampleByDataset(datasetUrl));
 	let datasetNote = $state('');
 	let datasetKey = '';
 	let readsContigs: string[] | undefined;
@@ -232,17 +227,14 @@
 		};
 	});
 
-	// HG002 40x Illumina over the HPRC v2.1 graph (a benchmark build, whose graph
-	// database is hosted beside the reads): the whole-genome example of reads and calls.
-	function loadHg002Example(calls: 'graph' | 'vcf' = 'graph') {
-		// The same reads and coverage either way; the second takes its calls from a
-		// VCF: pangenome-aware DeepVariant 1.10 on these alignments (surjected to
-		// GRCh38), chr20 only.
-		datasetUrl = `https://graphoscope-data.s3.us-west-2.amazonaws.com/hprc-v2.1/${calls === 'vcf' ? DV_EXAMPLE_DATASET : 'dataset.json'}`;
+	// A hosted example (src/lib/examples.ts): a sample's reads and calls over one of
+	// the HPRC graphs, opened on a locus picked to show something.
+	function loadExample(ex: Example, locus: string = ex.locus) {
+		datasetUrl = exampleDatasetUrl(ex);
 		datasetKey = '';
-		sampleName = 'HG002';
-		graphId = 'grch38';
-		locusText = 'chr20:1559000-1562000';
+		sampleName = ex.sampleName;
+		graphId = ex.graph;
+		locusText = locus;
 		run('example');
 	}
 
@@ -403,7 +395,10 @@
 					: '';
 			let variants = w.variants;
 			let gref: NonNullable<SampleData['vcf']>['gref'] = null;
-			if (w.hasAltContigs && w.contig && sourceOf(dbPick)) {
+			// A dataset may name one of the hosted graphs as its own: HPRC's segments table fits it too.
+			const custom = sourceOf(dbPick);
+			const hosted = !custom ? graph : custom.kind === 'url' ? GRAPHS.find((g) => g.dbUrl === custom.url) : undefined;
+			if (w.hasAltContigs && w.contig && !hosted) {
 				// The segments table is HPRC's, for the hosted graphs' node ids.
 				note = `${note ? note + ' ' : ''}Variants inside insertions (gRef _alt contigs) are read on the hosted graphs only; the records on ${w.contig} are drawn.`;
 			} else if (w.hasAltContigs && w.contig) {
@@ -412,7 +407,7 @@
 				// The graph's segments table says which hang off this window.
 				vcfData = { variants: w.variants, status: 'loading', sample: w.sample, note: 'reading variants inside insertions…' };
 				try {
-					const segs = await loadGrefSegs(graph.grefSegsUrl);
+					const segs = await loadGrefSegs(hosted!.grefSegsUrl);
 					const near = segsInWindow(segs, w.contig, Math.max(0, locus.start - contextBp), locus.end + contextBp, GREF_MAX_BP);
 					const r = await readVcfContigs(
 						input,
@@ -1260,14 +1255,21 @@
 							</button>
 						</div>
 						<div class="qp-examples">
-							<span class="ex-lbl" title={chr20Examples ? 'The DeepVariant VCF has calls on chr20 only' : undefined}
-								>{chr20Examples ? 'e.g. on chr20, where the VCF has calls:' : 'e.g.'}</span
-							>
-							{#each chr20Examples ? EXAMPLE_GENES_CHR20 : EXAMPLE_GENES as gene (gene)}
-								<button class="chip" onclick={() => runExampleGene(gene)} disabled={running}>
-									{gene}
-								</button>
-							{/each}
+							{#if activeExample?.loci.length}
+								<span class="ex-lbl" title={activeExample.scope}>in {activeExample.chip}:</span>
+								{#each activeExample.loci as l (l.label)}
+									<button class="chip" title={l.note} onclick={() => runExampleGene(l.locus)} disabled={running}>
+										{l.label}
+									</button>
+								{/each}
+							{:else}
+								<span class="ex-lbl">e.g.</span>
+								{#each EXAMPLE_GENES as gene (gene)}
+									<button class="chip" onclick={() => runExampleGene(gene)} disabled={running}>
+										{gene}
+									</button>
+								{/each}
+							{/if}
 						</div>
 					</div>
 
@@ -1316,16 +1318,16 @@
 						>
 						<div class="qp-examples">
 							<span class="ex-lbl">e.g.</span>
-							<button class="chip" onclick={() => loadHg002Example('graph')} disabled={running}
-								>HG002 40× Illumina, whole genome (hosted)</button
-							>
-							<button
-								class="chip"
-								onclick={() => loadHg002Example('vcf')}
-								disabled={running}
-								title="The same reads, with variant calls from a VCF: pangenome-aware DeepVariant 1.10 on these alignments, chr20"
-								>HG002 reads + DeepVariant VCF (chr20)</button
-							>
+							{#each EXAMPLES as ex (ex.id)}
+								<button
+									class="chip"
+									class:chip-on={activeExample?.id === ex.id}
+									onclick={() => loadExample(ex)}
+									disabled={running}
+									title={`${ex.sample}, ${ex.caller.name}${ex.scope ? ` (${ex.scope})` : ''}`}>{ex.chip}</button
+								>
+							{/each}
+							<a class="qp-doc" href="{base}/experimental/examples" target="_blank" rel="noopener">What each one shows →</a>
 						</div>
 						{#if sampleShown}
 							<div class="qp-sample-row">
@@ -1391,6 +1393,7 @@
 				>Reads and variant calls over the graph are in active development: variant calling within a pangenome
 				graph is new, and its file formats and standards are still shifting.</span
 			>
+			<a href="{base}/experimental/examples">Example datasets →</a>
 			<a href="{base}/experimental/guide">Supported formats and the software we use →</a>
 		</div>
 	{/if}
@@ -1958,7 +1961,12 @@
 		border-radius: 999px;
 		padding: 0.2rem 0.6rem;
 	}
-	.chip:hover:not(:disabled) {
+	.chip-on {
+		background: #4338ca;
+		color: #fff;
+		border-color: #4338ca;
+	}
+	.chip:hover:not(:disabled):not(.chip-on) {
 		background: #e0e7ff;
 	}
 	.chip:disabled {

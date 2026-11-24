@@ -119,6 +119,13 @@ An 18 kb insertion at chr20:45,869,088 (`chr20_278_alt`): HG00621's 16 variants 
 land on the insertion's nodes, and the G>A at `chr20_278_alt:26` is spelled by 69 of the
 70 haplotypes that cross it, as the VCF's AC=69/AN=70 says.
 
+**Hosted examples.** The query menu's example chips, the loci shown while one is loaded and the
+gallery at [`/experimental/examples`](https://graphoscope.omgenomics.com/experimental/examples) all
+come from one list, `src/lib/examples.ts`: add a dataset or a locus there. A dev build reads the
+examples from `VITE_EXAMPLES_BASE` (a local folder served by `scripts/db-server.mjs`) when it is set.
+[`/experimental/hg003`](https://graphoscope.omgenomics.com/experimental/hg003) says how the HG003
+example (vg call and pgcall, gRef VCFs on the main page's graph) was made.
+
 **New to this? The [reads and calls guide](https://graphoscope.omgenomics.com/experimental/guide)
 (`src/routes/experimental/guide/+page.svelte`) draws what you need, which files are optional,
 how to build and host them, and the software we use.** Every file is optional: bring what you have.

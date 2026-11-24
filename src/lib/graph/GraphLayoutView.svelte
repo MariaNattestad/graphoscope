@@ -30,7 +30,7 @@
 	import CallCard from '../reads/CallCard.svelte';
 	import VcfVariantCard from '../reads/VcfVariantCard.svelte';
 	import { buildNodePlaces, buildReadTrack, complement, LOW_MAPQ, type PlacedRead } from '../reads/model';
-	import { placeCalls, vcfGraphCall, vcfPositionCall, type GraphCall, type RefBase } from '../reads/calls';
+	import { placeCalls, vcfExactCall, vcfGraphCall, vcfPositionCall, type GraphCall, type RefBase } from '../reads/calls';
 	import {
 		addGrefWalks,
 		addVcfRecord,
@@ -617,7 +617,9 @@
 		const keys = new Set<string>();
 		const byPosition = !!sample?.vcf?.onGraph;
 		for (const v of sample?.vcf?.variants ?? []) {
-			const c = v.graph
+			const c = v.at
+				? vcfExactCall(v, origBase)
+				: v.graph
 				? vcfGraphCall(v, origBase, origLen)
 				: byPosition && !isAltContig(v.contig)
 					? vcfPositionCall(v, refAt)

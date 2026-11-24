@@ -58,6 +58,31 @@ export interface VcfVariant {
 	 * boundary nodes from ID, each allele's node walk from AT, and gRef nesting
 	 * from LV/CH/PS/RC/RS/RD. Null for a VCF from a linear-reference caller. */
 	graph: VcfGraphInfo | null;
+	/** Where the record sits in the graph, from pgcall's INFO/GRAPH: the first REF
+	 * base and the base after REF, read along the reference path. Null without it. */
+	at: { start: VcfGraphBase; end: VcfGraphBase } | null;
+	/** INFO/NOVEL: a called allele that no haplotype of the pangenome has. */
+	novel: boolean;
+	/** INFO/PH: per ALT, how many pangenome haplotypes spell it (null: not counted). */
+	panelHaps: (number | null)[] | null;
+}
+
+/** One base in the graph: an original node, the strand read, the offset on it. */
+export interface VcfGraphBase {
+	node: string;
+	orient: '+' | '-';
+	offset: number;
+}
+
+/** INFO/GRAPH of a pgcall gRef VCF, `node±offset:node±offset`. */
+export function parseGraphTag(value: string | null): { start: VcfGraphBase; end: VcfGraphBase } | null {
+	if (!value) return null;
+	const m = /^(\d+)([+-])(\d+):(\d+)([+-])(\d+)$/.exec(value);
+	if (!m) return null;
+	return {
+		start: { node: m[1], orient: m[2] as '+' | '-', offset: Number(m[3]) },
+		end: { node: m[4], orient: m[5] as '+' | '-', offset: Number(m[6]) }
+	};
 }
 
 /** What a vg VCF record says about the graph. */
@@ -254,6 +279,7 @@ export function parseVcfLine(line: string, sample: number): VcfVariant | null {
 	const filter = f[6];
 	const zyg = zygosity === 'site' ? '' : ` · ${zygosity === 'hom' && new Set(gt).size > 1 ? 'two alt alleles' : zygosity}`;
 	const extra = [
+		infoField(info, 'NOVEL') != null ? 'not in the pangenome' : '',
 		gq != null ? `GQ ${gq}` : qual != null ? `QUAL ${Math.round(qual)}` : '',
 		filter !== 'PASS' && filter !== '.' ? `FILTER ${filter}` : ''
 	].filter(Boolean);
@@ -275,7 +301,13 @@ export function parseVcfLine(line: string, sample: number): VcfVariant | null {
 		gq,
 		dp,
 		label: `${alleles.map((a) => a.label).join(' / ')}${zyg}${extra.length ? ' · ' + extra.join(' · ') : ''}`,
-		graph: vcfGraphInfo(f[2], info)
+		graph: vcfGraphInfo(f[2], info),
+		at: parseGraphTag(infoField(info, 'GRAPH')),
+		novel: infoField(info, 'NOVEL') != null,
+		panelHaps:
+			infoField(info, 'PH')
+				?.split(',')
+				.map((x) => (x === '.' || x === '' ? null : Number(x))) ?? null
 	};
 }
 

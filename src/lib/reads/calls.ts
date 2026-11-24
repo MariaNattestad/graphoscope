@@ -228,6 +228,58 @@ export function vcfPositionCall(
 	};
 }
 
+/**
+ * A record that names its own place in the graph (pgcall's INFO/GRAPH): the first
+ * REF base and the base after REF, each as node, strand and offset. The site runs
+ * over REF and that one more base, like a record placed by position, but needs no
+ * reference walk, so it also places records on gRef alt contigs, inside
+ * insertions, and new variants inside a node. Null when the sample carries no
+ * allele or the base after REF is not in the graph drawn.
+ */
+export function vcfExactCall(
+	v: {
+		key: string;
+		contig: string;
+		pos: number;
+		id: string;
+		ref: string;
+		alts: string[];
+		gt: number[] | null;
+		qual: number | null;
+		gq: number | null;
+		dp: number | null;
+		at: { start: { node: string; orient: Orient; offset: number }; end: { node: string; orient: Orient; offset: number } } | null;
+	},
+	base: (node: string, orient: Orient, offset: number) => string | null
+): GraphCall | null {
+	if (!v.at || !v.gt) return null;
+	const seqs = [v.ref, ...v.alts].map((a) => a.toUpperCase());
+	if (seqs.some((a) => !/^[ACGTN]+$/.test(a))) return null;
+	const { start, end } = v.at;
+	const after = base(end.node, end.orient, end.offset);
+	if (!after || !base(start.node, start.orient, start.offset)) return null;
+	const present = v.gt.filter((i) => i >= 0);
+	if (present.length === 0) return null;
+	const oneCopy = present.length === 1;
+	const pick = oneCopy ? [present[0], present[0]] : [present[0], present[1]];
+	if (pick.every((i) => i === 0)) return null;
+	const spell = (s: string) => s + after;
+	return {
+		key: `vcf:${v.key}`,
+		startNode: start.node,
+		startOrient: start.orient,
+		startOffset: start.offset,
+		endNode: end.node,
+		endOrient: end.orient,
+		endOffset: end.offset,
+		alleles: [spell(seqs[pick[0]] ?? v.ref), spell(seqs[pick[1]] ?? v.ref)],
+		gq: v.gq ?? 0,
+		qual: v.qual ?? 0,
+		depth: v.dp ?? 0,
+		vcf: { contig: v.contig, pos: v.pos, id: v.id, ref: spell(seqs[0]), oneCopy, ch: null, anchor: null }
+	};
+}
+
 /** What one allele does to the reference sequence of its site, with the bases
  * they share at either end trimmed away. */
 export interface AlleleChange {

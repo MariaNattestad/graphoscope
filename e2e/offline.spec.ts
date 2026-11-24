@@ -54,7 +54,7 @@ const NO_PATHS = [
 ].join('\n');
 
 test.describe('every page loads', () => {
-	for (const path of ['/gfa', '/playground', '/msa-dev', '/experimental/guide']) {
+	for (const path of ['/gfa', '/playground', '/msa-dev', '/experimental/guide', '/experimental/examples', '/experimental/hg003']) {
 		test(path, async ({ page }) => {
 			await page.goto(path);
 			await expect(page.locator('body')).not.toBeEmpty();
