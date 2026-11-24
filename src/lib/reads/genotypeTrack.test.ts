@@ -1,0 +1,65 @@
+import { describe, expect, it } from 'vitest';
+import { blockEdges, placeAllele, type TrackBlock } from './genotypeTrack';
+
+/** Blocks from `R:SEQ` / `A:SEQ` in column order, and links by block name. */
+function graph(spec: string[], links: [number, number][]) {
+	let col = 0;
+	const blocks: TrackBlock[] = spec.map((s, i) => {
+		const [kind, seq] = s.split(':');
+		const b = { segId: String(i), colStart: col, bpLen: seq.length, isBackbone: kind === 'R', seq };
+		col += seq.length;
+		return b;
+	});
+	return { blocks, edges: blockEdges(blocks, links.map(([a, b]) => ({ from: String(a), to: String(b) }))) };
+}
+
+describe('placeAllele', () => {
+	// CA [A] [G] TA: a SNV whose alternate node sits before the reference base.
+	const snv = graph(['R:CA', 'A:A', 'R:G', 'R:TA'], [[0, 1], [0, 2], [1, 3], [2, 3]]);
+
+	it('puts the reference allele on the reference columns', () => {
+		const p = placeAllele(snv.blocks, snv.edges, { c0: 3, c1: 4, refSeq: 'GT' }, 'GT');
+		expect(p.how).toBe('ref');
+		expect(p.spans).toEqual([[3, 5]]);
+	});
+
+	it('finds the alternate node of a SNV whose site starts on the changed base', () => {
+		const p = placeAllele(snv.blocks, snv.edges, { c0: 3, c1: 4, refSeq: 'GT' }, 'AT');
+		expect(p.how).toBe('graph');
+		expect(p.spans).toEqual([[2, 3], [4, 5]]);
+	});
+
+	it('draws an allele the graph lacks on the reference, as the record states it', () => {
+		const p = placeAllele(snv.blocks, snv.edges, { c0: 3, c1: 4, refSeq: 'GT' }, 'CT');
+		expect(p.how).toBe('record');
+		expect(p.spans).toEqual([[3, 5]]);
+		expect(p.subs).toEqual([{ col: 3, base: 'C' }]);
+	});
+
+	it('draws a deletion and an insertion the graph lacks', () => {
+		const g = graph(['R:ACGTAC'], []);
+		const del = placeAllele(g.blocks, g.edges, { c0: 1, c1: 4, refSeq: 'CGTA' }, 'CA');
+		expect(del.how).toBe('record');
+		expect(del.dels).toEqual([[2, 4]]);
+		const ins = placeAllele(g.blocks, g.edges, { c0: 1, c1: 2, refSeq: 'CG' }, 'CTTG');
+		expect(ins.ins).toEqual([{ col: 2, seq: 'TT' }]);
+	});
+
+	it('follows the graph when it holds a deletion at other bases than the record', () => {
+		// chr20:63,732,344 AGGT>A in HPRC v2.1: the graph skips GAG and swaps T for A.
+		const g = graph(
+			['R:GT', 'R:GAG', 'R:G', 'A:A', 'R:T', 'R:GTGTG'],
+			[[0, 1], [1, 2], [2, 4], [4, 5], [0, 2], [2, 3], [3, 5]]
+		);
+		const p = placeAllele(g.blocks, g.edges, { c0: 3, c1: 8, refSeq: 'AGGTG' }, 'AG');
+		expect(p.how).toBe('graph');
+		expect(p.spans).toEqual([[1, 2], [5, 7], [8, 9]]);
+	});
+
+	it('places an insertion on its own node', () => {
+		const g = graph(['R:AT', 'A:TG', 'R:TGC'], [[0, 1], [1, 2], [0, 2]]);
+		const p = placeAllele(g.blocks, g.edges, { c0: 1, c1: 4, refSeq: 'TT' }, 'TTGT');
+		expect(p.how).toBe('graph');
+		expect(p.spans).toEqual([[1, 5]]);
+	});
+});

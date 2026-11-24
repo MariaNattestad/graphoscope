@@ -58,9 +58,9 @@
 	{#if site.call.vcf?.oneCopy}<span class="f sub">the other copy doesn't pass through this site{vcf?.ch ? ': it lacks the insertion' : ''}</span>{/if}
 	{#if site.refStart != null && contig}
 		<span class="f"><span class="k">site</span>
-			<span class="mono">{contig}:{site.refStart.toLocaleString()}{site.refEnd != null ? `–${site.refEnd.toLocaleString()}` : ''}</span></span>
+			<span class="mono">{contig}:{(site.refStart + 1).toLocaleString()}{site.refEnd != null ? `–${site.refEnd.toLocaleString()}` : ''}</span></span>
 		<span class="f"><span class="k">VCF POS</span>
-			<span class="mono">{callPosition(site)?.toLocaleString()}</span></span>
+			<span class="mono">{(site.call.vcf?.pos ?? callPosition(site))?.toLocaleString()}</span></span>
 	{/if}
 	{#if grefPos}
 		<span class="f" title="Graph Reference (gRef) coordinate: the position on the gRef contig covering this inserted sequence, as vg's nested VCFs and surjected BAMs name it">
@@ -115,8 +115,8 @@
 {/each}
 {#if site.bypass}
 	<p class="note">
-		{site.bypass.toLocaleString()} more haplotype{site.bypass === 1 ? '' : 's'} reach the end of this site without
-		passing its start: a larger variant in the graph spans it, so they aren't compared here.
+		{site.bypass.toLocaleString()} more haplotype{site.bypass === 1 ? '' : 's'} reach one end of this site and not
+		the other: a larger variant in the graph spans it, so they aren't compared here.
 	</p>
 {/if}
 {#if site.haplotypes == null}

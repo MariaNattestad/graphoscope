@@ -144,9 +144,8 @@
 								class:novel={c.novel === true}
 								class:het={!c.hom}
 							></i>
-							<!-- 0-based, like every coordinate in the graph view; a VCF's POS is one more. -->
-							<span class="pos" title={c.refStart != null ? `VCF POS ${callPosition(c)?.toLocaleString()} (1-based)` : undefined}
-								>{c.refStart != null ? ((callPosition(c) ?? 1) - 1).toLocaleString() : c.call.startNode}</span
+							<span class="pos" title={c.refStart != null ? 'VCF POS' : undefined}
+								>{c.refStart != null ? (c.call.vcf?.pos ?? callPosition(c) ?? 0).toLocaleString() : c.call.startNode}</span
 							>
 							<span class="what"
 								>{[...new Set(c.alleles.filter((a) => a.change.kind !== 'ref').map((a) => a.change.label))].join(
@@ -190,7 +189,7 @@
 				</p>
 				<ul class="calls">
 					{#each onGraph.slice(0, SHOWN) as c (c.call.key)}
-						{@render callItem(c, ((c.call.vcf?.pos ?? 1) - 1).toLocaleString(), `VCF POS ${c.call.vcf?.pos.toLocaleString()} (1-based)`)}
+						{@render callItem(c, (c.call.vcf?.pos ?? 0).toLocaleString(), 'VCF POS')}
 					{/each}
 				</ul>
 				{#if onGraph.length > SHOWN}
@@ -214,8 +213,8 @@
 						<li>
 							<button class:active={v.key === selectedVariantKey} onclick={() => onVariant(v.key)}>
 								<i class="dot vcf" class:het={v.zygosity === 'het'}></i>
-								<span class="pos" title="VCF POS {v.pos.toLocaleString()} (1-based)"
-									>{Math.min(...v.alleles.map((a) => a.start)).toLocaleString()}</span
+								<span class="pos" title="VCF POS"
+									>{v.pos.toLocaleString()}</span
 								>
 								<span class="what">{v.alleles.map((a) => a.label).join(' / ')}</span>
 							</button>

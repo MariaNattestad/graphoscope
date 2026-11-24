@@ -2132,7 +2132,8 @@
 		};
 	}
 	function fmtCoord(c: RefCoord): string {
-		return `${c.contig}:${c.start.toLocaleString()}–${c.end.toLocaleString()}`;
+		// 1-based, inclusive.
+		return `${c.contig}:${(c.start + 1).toLocaleString()}–${c.end.toLocaleString()}`;
 	}
 
 	let linkCopied = $state(false);
@@ -2149,7 +2150,7 @@
 
 	function exportImage() {
 		const win = locusWindow;
-		const base = win ? `${win.contig}_${win.start}-${win.end}` : 'graphoscope-graph';
+		const base = win ? `${win.contig}_${win.start + 1}-${win.end}` : 'graphoscope-graph';
 		// The PNG carries the link that reproduces it; the address bar is kept in sync
 		// with every view setting, so the current URL is that link.
 		canvasApi?.exportImage(`${base}.png`, {
@@ -3367,7 +3368,7 @@
 							<span class="ni-field"
 								><span class="ni-key">coords</span>
 								<span class="coord"
-									>{selectedFeature.contig}:{selectedFeature.start.toLocaleString()}–{selectedFeature.end.toLocaleString()}</span
+									>{selectedFeature.contig}:{(selectedFeature.start + 1).toLocaleString()}–{selectedFeature.end.toLocaleString()}</span
 								></span
 							>
 							<span class="ni-field"
@@ -3410,7 +3411,7 @@
 							<span class="ni-field"
 								><span class="ni-key">coords</span>
 								<span class="coord"
-									>{selectedSkip.contig}:{selectedSkip.gStart.toLocaleString()}{selectedSkip.gStart !==
+									>{selectedSkip.contig}:{(selectedSkip.gStart + (selectedSkip.gStart !== selectedSkip.gEnd ? 1 : 0)).toLocaleString()}{selectedSkip.gStart !==
 									selectedSkip.gEnd
 										? '–' + selectedSkip.gEnd.toLocaleString()
 										: ''}</span

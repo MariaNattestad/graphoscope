@@ -344,10 +344,12 @@ export interface SiteCall {
 	alleles: [CalledAllele, CalledAllele];
 	/** Non-reference on both chromosomes. */
 	hom: boolean;
-	/** Haplotype walks that cross the whole site; null when walks aren't loaded. */
+	/** Haplotype walks compared with the alleles: those that cross the site, and
+	 * those that go round one end of it and rejoin the reference within a few
+	 * nodes. Null when walks aren't loaded. */
 	haplotypes: number | null;
-	/** Haplotype walks that reach the site's last node without passing its first:
-	 * they carry a larger variant that spans the site's start. */
+	/** Haplotype walks that reach one end of the site and could not be compared
+	 * even after widening it: a larger variant in the graph spans it. */
 	bypass: number | null;
 	/** Some called allele is carried by no haplotype in the graph. Null while
 	 * that isn't known. */
@@ -355,6 +357,10 @@ export interface SiteCall {
 	/** One line for a tooltip. */
 	label: string;
 }
+
+/** Reference nodes a site is widened by, each side, to compare walks that go
+ * round one of its ends. */
+const WIDEN = 4;
 
 interface WalkLike {
 	steps: { id: string; orient: Orient }[];
@@ -406,6 +412,11 @@ export function placeCalls(
 	// Full graph: where each node occurs in each walk.
 	let occ: Map<string, { w: number; i: number }[]> | null = null;
 	const walks: WalkLike[] = full ? (full.walks as WalkLike[]).filter((w) => w.kind !== 'synthetic') : [];
+	// The reference walks, and where each node first occurs on them: a site is
+	// widened along these when an allele's path goes round one of its ends.
+	const refWalks = walks.filter((w) => w.sample === referenceSample);
+	const refAt = new Map<string, { w: WalkLike; i: number }>();
+	for (const w of refWalks) w.steps.forEach((s, i) => !refAt.has(s.id) && refAt.set(s.id, { w, i }));
 	if (full) {
 		occ = new Map();
 		const wanted = new Set<string>();
@@ -413,6 +424,10 @@ export function placeCalls(
 			if (places.has(c.startNode)) {
 				wanted.add(c.startNode);
 				wanted.add(c.endNode);
+				const a = refAt.get(c.startNode);
+				const b = refAt.get(c.endNode);
+				if (a) for (let k = 1; k <= WIDEN; k++) if (a.w.steps[a.i - k]) wanted.add(a.w.steps[a.i - k].id);
+				if (b) for (let k = 1; k <= WIDEN; k++) if (b.w.steps[b.i + k]) wanted.add(b.w.steps[b.i + k].id);
 			}
 		walks.forEach((w, wi) => {
 			w.steps.forEach((s, i) => {
@@ -423,6 +438,38 @@ export function placeCalls(
 			});
 		});
 	}
+	type End = { node: string; orient: Orient; offset: number };
+	/** What every walk spells from `a` to `b` (offsets inclusive, on each end's
+	 * own strand), once per time it passes `a`. A walk may cross on either strand. */
+	const crossings = (a: End, b: End): { w: number; seq: string }[] => {
+		const found: { w: number; seq: string }[] = [];
+		if (!full || !occ) return found;
+		for (const { w, i } of occ.get(a.node) ?? []) {
+			const steps = walks[w].steps;
+			let seq: string | null = null;
+			if (steps[i].orient === a.orient) {
+				for (let j = i; j < steps.length && j < i + 400; j++) {
+					if (steps[j].id === b.node && steps[j].orient === b.orient && (j > i || b.offset >= a.offset)) {
+						seq = spell(full, steps, i, j, a.offset, b.offset);
+						break;
+					}
+				}
+			} else {
+				for (let j = i; j >= 0 && j > i - 400; j--) {
+					if (steps[j].id === b.node && steps[j].orient !== b.orient && (j < i || b.offset >= a.offset)) {
+						// Read the walk backwards: spell j..i on the walk's strand, then flip.
+						const lenB = full.segments.get(b.node)?.length ?? 0;
+						const lenA = full.segments.get(a.node)?.length ?? 0;
+						const s = spell(full, steps, j, i, lenB - 1 - b.offset, lenA - 1 - a.offset);
+						seq = s == null ? null : revcomp(s);
+						break;
+					}
+				}
+			}
+			if (seq != null) found.push({ w, seq });
+		}
+		return found;
+	};
 
 	const out: SiteCall[] = [];
 	for (const call of calls) {
@@ -445,47 +492,64 @@ export function placeCalls(
 		let haplotypes: number | null = null;
 		const carriers: [number | null, number | null] = [null, null];
 
+		let bypass: number | null = null;
 		if (full && occ) {
 			haplotypes = 0;
 			carriers[0] = 0;
 			carriers[1] = 0;
-			for (const { w, i } of occ.get(call.startNode) ?? []) {
-				const steps = walks[w].steps;
-				// The walk may cross the site on either strand.
-				const fwd = steps[i].orient === call.startOrient;
-				let seq: string | null = null;
-				if (fwd) {
-					for (let j = i; j < steps.length && j < i + 400; j++) {
-						if (steps[j].id === call.endNode && steps[j].orient === call.endOrient && (j > i || call.endOffset >= call.startOffset)) {
-							seq = spell(full, steps, i, j, call.startOffset, call.endOffset);
-							break;
-						}
-					}
-				} else {
-					for (let j = i; j >= 0 && j > i - 400; j--) {
-						if (steps[j].id === call.endNode && steps[j].orient !== call.endOrient) {
-							// Read the walk backwards: spell j..i on the walk's strand, then flip.
-							const lenEnd = full.segments.get(call.endNode)?.length ?? 0;
-							const lenStart = full.segments.get(call.startNode)?.length ?? 0;
-							const s = spell(full, steps, j, i, lenEnd - 1 - call.endOffset, lenStart - 1 - call.startOffset);
-							seq = s == null ? null : revcomp(s);
-							break;
-						}
-					}
-				}
-				if (seq == null) continue;
+			const start: End = { node: call.startNode, orient: call.startOrient, offset: call.startOffset };
+			const end: End = { node: call.endNode, orient: call.endOrient, offset: call.endOffset };
+			const compared = new Set<number>();
+			for (const { w, seq } of crossings(start, end)) {
+				compared.add(w);
 				haplotypes++;
 				if (walks[w].sample === referenceSample && !refSeq) refSeq = seq;
 				if (seq === call.alleles[0]) carriers[0]!++;
 				if (seq === call.alleles[1]) carriers[1]!++;
 			}
-		}
-		let bypass: number | null = null;
-		if (full && occ && call.endNode !== call.startNode) {
-			const through = new Set((occ.get(call.startNode) ?? []).map((o) => o.w));
-			const atEnd = new Set((occ.get(call.endNode) ?? []).map((o) => o.w));
+			// Walks that reach one end of the site and go round the other: they carry
+			// an allele whose nodes leave the reference outside the site as the record
+			// states it (a deletion written from a base inside the node it skips). The
+			// site is widened along the reference, the fewest nodes first, and each is
+			// compared there with the alleles and the reference bases added either side.
+			const touching = new Set<number>();
+			for (const n of [call.startNode, call.endNode]) for (const o of occ.get(n) ?? []) touching.add(o.w);
+			const a = refAt.get(call.startNode);
+			const b = refAt.get(call.endNode);
+			const onRef =
+				a && b && a.w === b.w && b.i >= a.i && a.w.steps[a.i].orient === call.startOrient && a.w.steps[b.i].orient === call.endOrient;
+			if (onRef && [...touching].some((w) => !compared.has(w))) {
+				const steps = a.w.steps;
+				const site = spell(full, steps, a.i, b.i, call.startOffset, call.endOffset);
+				frames: for (let total = 1; site != null && total <= 2 * WIDEN; total++) {
+					for (let wl = Math.min(total, WIDEN); wl >= 0; wl--) {
+						const wr = total - wl;
+						if (wr > WIDEN) continue;
+						const la = steps[a.i - wl];
+						const rb = steps[b.i + wr];
+						if (!la || !rb) continue;
+						const lenR = full.segments.get(rb.id)?.length ?? 0;
+						const from: End = wl > 0 ? { node: la.id, orient: la.orient, offset: 0 } : start;
+						const to: End = wr > 0 ? { node: rb.id, orient: rb.orient, offset: lenR - 1 } : end;
+						const wide = spell(full, steps, a.i - wl, b.i + wr, from.offset, to.offset);
+						if (wide == null) continue;
+						let pre = wl > 0 ? call.startOffset : 0;
+						for (let k = a.i - wl; k < a.i; k++) pre += full.segments.get(steps[k].id)?.length ?? 0;
+						const prefix = wide.slice(0, pre);
+						const suffix = wide.slice(pre + site.length);
+						for (const { w, seq } of crossings(from, to)) {
+							if (compared.has(w) || !touching.has(w)) continue;
+							compared.add(w);
+							haplotypes++;
+							if (seq === prefix + call.alleles[0] + suffix) carriers[0]!++;
+							if (seq === prefix + call.alleles[1] + suffix) carriers[1]!++;
+						}
+						if (![...touching].some((w) => !compared.has(w))) break frames;
+					}
+				}
+			}
 			bypass = 0;
-			for (const w of atEnd) if (!through.has(w)) bypass++;
+			for (const w of touching) if (!compared.has(w)) bypass++;
 		}
 		// No haplotype crosses the whole site (it runs past the window): unknown,
 		// not new.

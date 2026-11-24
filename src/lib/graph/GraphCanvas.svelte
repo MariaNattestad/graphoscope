@@ -561,7 +561,7 @@
 		const length = layout.segmentLengths.get(segId);
 		const coord = refCoords?.get(segId);
 		const coordStr = coord
-			? ` · ${coord.contig}:${coord.start.toLocaleString()}–${coord.end.toLocaleString()}`
+			? ` · ${coord.contig}:${(coord.start + 1).toLocaleString()}–${coord.end.toLocaleString()}`
 			: '';
 		hoverLabel = `${segId} — ${(length ?? 0).toLocaleString()} bp${coordStr}`;
 	}
@@ -1732,7 +1732,7 @@
 			const clearsPrev = isFirst || sx - lastLabelRight >= MIN_GAP;
 			const clearsEnd = !endVisible || sx + textW / 2 < endLeft - 8;
 			if (clearsPrev && clearsEnd) {
-				drawTick(sx, sy, fmt(a.coord.start), 'center');
+				drawTick(sx, sy, fmt(a.coord.start + 1), 'center');
 				lastLabelRight = sx + textW / 2;
 			}
 		}
@@ -1741,7 +1741,7 @@
 		// axis would carry no coordinates at all: label the view's two edges instead.
 		if (lastLabelRight === -Infinity && !endVisible) {
 			const ay = toScreenY(anchors[0].y);
-			drawTick(4, ay, fmt(Math.round(screenToGenomic(0, anchors))), 'left');
+			drawTick(4, ay, fmt(Math.round(screenToGenomic(0, anchors)) + 1), 'left');
 			drawTick(width - 4, ay, fmt(Math.round(screenToGenomic(width, anchors))), 'right');
 		}
 		// Contig label, once, at the far left.
@@ -1860,7 +1860,7 @@
 							yBot: y + 6,
 							label:
 								`${g.symbol} · exon ${exNum}/${nExons} · ` +
-								`${contig}:${ex.start.toLocaleString()}–${ex.end.toLocaleString()} · ` +
+								`${contig}:${(ex.start + 1).toLocaleString()}–${ex.end.toLocaleString()} · ` +
 								`${(ex.end - ex.start).toLocaleString()} bp · ${g.name}`,
 							feature: {
 								symbol: g.symbol,
@@ -1929,7 +1929,7 @@
 
 		const hom = (v: VcfVariant) => v.zygosity === 'hom' || v.zygosity === 'hemi';
 		const where = (v: VcfVariant) =>
-			`${contig}:${v.alleles[0].start.toLocaleString()} · VCF POS ${v.pos.toLocaleString()}`;
+			`${contig}:${v.pos.toLocaleString()}`;
 		const points: { x: number; v: VcfVariant }[] = [];
 		for (const v of refVariants) {
 			const s = Math.min(...v.alleles.map((a) => a.start));

@@ -675,7 +675,7 @@
 			// A mark alone is enough to know where to look: query its stretch (the
 			// context margin adds the surroundings).
 			const m = parsed.graph.marks[0];
-			locusText = `${m.contig}:${m.start}-${m.end}`;
+			locusText = `${m.contig}:${m.start + 1}-${m.end}`;
 		}
 		if (typeof parsed.page.simplify === 'number') sitesThreshold = parsed.page.simplify;
 		simplifyOffPending = parsed.page.simplify === 'off';
@@ -1158,7 +1158,7 @@
 			const url = URL.createObjectURL(blob);
 			const a = document.createElement('a');
 			a.href = url;
-			a.download = `${locus.contig}_${locus.start}-${locus.end}.unsimplified.gfa`;
+			a.download = `${locus.contig}_${locus.start + 1}-${locus.end}.unsimplified.gfa`;
 			a.click();
 			URL.revokeObjectURL(url);
 		} catch (e) {
@@ -1264,7 +1264,7 @@
 											>
 												<b>{s.name}</b>
 												<span class="scoord"
-													>{s.contig}:{s.start.toLocaleString()}-{s.end.toLocaleString()}</span
+													>{s.contig}:{(s.start + 1).toLocaleString()}-{s.end.toLocaleString()}</span
 												>
 											</li>
 										{/each}

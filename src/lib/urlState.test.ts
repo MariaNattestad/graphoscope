@@ -22,7 +22,7 @@ describe('parseMark', () => {
 	it('reads coordinates with commas and a label', () => {
 		expect(parseMark('chr1:116,520,100-116,520,400,Alu insertion')).toEqual({
 			contig: 'chr1',
-			start: 116520100,
+			start: 116520099,
 			end: 116520400,
 			label: 'Alu insertion'
 		});
@@ -50,7 +50,7 @@ describe('parseMark', () => {
 
 describe('parseRange', () => {
 	it('accepts commas and spaces', () => {
-		expect(parseRange('chr6: 29,942,000 - 29,943,500')).toEqual({ contig: 'chr6', start: 29942000, end: 29943500 });
+		expect(parseRange('chr6: 29,942,000 - 29,943,500')).toEqual({ contig: 'chr6', start: 29941999, end: 29943500 });
 	});
 });
 
@@ -102,13 +102,13 @@ describe('parseParams', () => {
 			genes: false,
 			labels: null,
 			exits: false,
-			range: { contig: 'chr1', start: 1, end: 2000 },
+			range: { contig: 'chr1', start: 0, end: 2000 },
 			select: '42',
 			pin: ['HG002', 'HG00438#1'],
 			msa: true,
 			marks: [
-				{ contig: 'chr1', start: 100, end: 200, label: 'Alu' },
-				{ contig: 'chr1', start: 300, end: 400, label: 'chr1:300-400' }
+				{ contig: 'chr1', start: 99, end: 200, label: 'Alu' },
+				{ contig: 'chr1', start: 299, end: 400, label: 'chr1:300-400' }
 			]
 		});
 		expect(page).toEqual({ simplify: 250, view: 'data', chrome: false, size: { width: 1600, height: 900 } });

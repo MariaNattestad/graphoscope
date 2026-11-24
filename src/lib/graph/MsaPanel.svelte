@@ -66,7 +66,9 @@
 	// Dim shared backbone sequence so variant columns pop (on by default).
 	let emphasizeVariants = $state(true);
 	// Rename nodes to short local R1/A1 names within the window (on by default).
-	let simplifiedNames = $state(true);
+	// Short node names (R1, A1…) are switched off for now: they raised more
+	// questions than they answered. The code that draws them is kept.
+	let simplifiedNames = $state(false);
 	// The settings gear popover.
 	let settingsOpen = $state(false);
 	let gearWrap = $state<HTMLElement>();
@@ -120,7 +122,7 @@
 			<span class="badge">MSA</span>
 			{#if region && grid && !grid.note}
 				<span class="node">
-					{#if grid.contig}{grid.contig}:{/if}{Math.round(region.start).toLocaleString()}–{Math.round(
+					{#if grid.contig}{grid.contig}:{/if}{(Math.round(region.start) + 1).toLocaleString()}–{Math.round(
 						region.end
 					).toLocaleString()}
 					<span class="dim">· {Math.round(region.end - region.start).toLocaleString()} bp in view</span>
@@ -133,7 +135,7 @@
 					<span class="dim">
 						{#if simplifiedNames && grid.nameBySeg.has(grid.selectedSegId)}· {grid.selectedSegId} · {:else}·{' '}{/if}{grid.selectedOnBackbone ? 'on reference' : 'alt allele'}
 						{#if grid.window && grid.contig}
-							· {grid.contig}:{Math.round(grid.window.start).toLocaleString()}–{Math.round(
+							· {grid.contig}:{(Math.round(grid.window.start) + 1).toLocaleString()}–{Math.round(
 								grid.window.end
 							).toLocaleString()}
 						{/if}
@@ -162,13 +164,6 @@
 					{#if settingsOpen}
 						<div class="settings-pop">
 							<div class="settings-title">MSA settings</div>
-							<label class="set-row">
-								<input type="checkbox" bind:checked={simplifiedNames} />
-								<span>
-									Short node IDs
-									<span class="set-sub">R1, R2… along the reference; A1, A2… for alt nodes. Also labels these nodes in the graph.</span>
-								</span>
-							</label>
 							<label class="set-row">
 								<input type="checkbox" bind:checked={emphasizeVariants} />
 								<span>Hide non-variant bases</span>
@@ -379,12 +374,6 @@
 		cursor: pointer;
 	}
 	.set-row input {
-		margin-top: 2px;
-	}
-	.set-sub {
-		display: block;
-		font-size: 0.72rem;
-		opacity: 0.6;
 		margin-top: 2px;
 	}
 	.close {

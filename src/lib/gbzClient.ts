@@ -151,7 +151,8 @@ export class GbzClient {
 	}
 }
 
-/** Parse "chr6:31,972,046-32,055,647" (or with a sample prefix) into a LocusQuery. */
+/** Parse "chr6:31,972,046-32,055,647" (or with a sample prefix) into a LocusQuery.
+ * The text is 1-based and inclusive, as in a genome browser; the query is 0-based, half-open. */
 export function parseLocus(input: string, defaultSample = 'GRCh38'): LocusQuery {
 	let sample = defaultSample;
 	let rest = input.trim();
@@ -166,8 +167,8 @@ export function parseLocus(input: string, defaultSample = 'GRCh38'): LocusQuery 
 		throw new Error(`Could not parse locus "${input}". Expected e.g. chr6:31972046-32055647`);
 	}
 	const contig = m[1];
-	const start = Number(m[2].replace(/,/g, ''));
+	const start = Math.max(0, Number(m[2].replace(/,/g, '')) - 1);
 	const end = Number(m[3].replace(/,/g, ''));
-	if (!(end > start)) throw new Error('End coordinate must be greater than start.');
+	if (!(end > start)) throw new Error('End coordinate must not be before start.');
 	return { sample, contig, start, end };
 }

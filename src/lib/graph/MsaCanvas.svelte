@@ -329,7 +329,7 @@
 			rowLabel: grid.rows[rowIdx].label,
 			base,
 			bpInNode: withinNode,
-			refPos: blk.refStart != null ? blk.refStart + withinNode : null,
+			refPos: blk.refStart != null ? blk.refStart + withinNode + 1 : null,
 			contig: blk.contig ?? grid.contig
 		};
 	}
@@ -607,7 +607,7 @@
 					ctx.textAlign = 'left';
 					ctx.font = '9px ui-monospace, monospace';
 					ctx.fillStyle = theme.rulerText;
-					ctx.fillText(blk.refStart.toLocaleString(), x0 + 3, RULER_H - 8);
+					ctx.fillText((blk.refStart + 1).toLocaleString(), x0 + 3, RULER_H - 8);
 				}
 			}
 		}

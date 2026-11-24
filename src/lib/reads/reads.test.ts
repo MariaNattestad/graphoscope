@@ -223,7 +223,10 @@ describe('variant calls in graph coordinates', () => {
 	it('finds which haplotypes of the graph carry each allele', () => {
 		const [known, novel] = placeCalls(calls, full, full, 'REF');
 		expect(known.refSeq).toBe('AC');
-		expect(known.haplotypes).toBe(2); // REF and S1 cross the site; S2 skips node 2
+		// REF and S1 cross the site; S2 skips node 2 and is compared on the site
+		// widened to node 3, where it spells neither allele.
+		expect(known.haplotypes).toBe(3);
+		expect(known.bypass).toBe(0);
 		expect(known.alleles.map((a) => a.carriers)).toEqual([1, 1]);
 		expect(known.novel).toBe(false);
 		expect(known.hom).toBe(false);
@@ -231,6 +234,39 @@ describe('variant calls in graph coordinates', () => {
 		expect(novel.novel).toBe(true);
 		expect(novel.hom).toBe(true);
 		expect(novel.alleles[0].change.label).toContain('+1 bp');
+	});
+
+	it('counts carriers whose path goes round the start of the site', () => {
+		// Reference GT GAG T GTGTG. The record deletes GGT from the A inside GAG
+		// (AGGT>A), but the graph holds it as: skip GAG, then A in place of T.
+		const g = parseGfa(
+			[
+				'H\tVN:Z:1.1\tRS:Z:REF',
+				'S\t1\tGT',
+				'S\t2\tGAG',
+				'S\t3\tT',
+				'S\t4\tA',
+				'S\t5\tGTGTG',
+				'S\t6\tG',
+				'L\t1\t+\t2\t+\t0M',
+				'L\t2\t+\t3\t+\t0M',
+				'L\t3\t+\t5\t+\t0M',
+				'L\t1\t+\t6\t+\t0M',
+				'L\t6\t+\t4\t+\t0M',
+				'L\t4\t+\t5\t+\t0M',
+				'W\tREF\t0\tchr1\t0\t11\t>1>2>3>5',
+				'W\tS1\t1\tc\t0\t9\t>1>6>4>5',
+				'W\tS2\t1\tc\t0\t9\t>1>6>4>5',
+				'W\tS3\t1\tc\t0\t11\t>1>2>3>5'
+			].join('\n')
+		);
+		// Site: the A of node 2 to the first G of node 5, reference AGTG.
+		const [site] = placeCalls(parseCalls('2\t+\t1\t5\t+\t0\tAGTG\tAG\t50\t60\t30'), g, g, 'REF');
+		expect(site.refSeq).toBe('AGTG');
+		expect(site.haplotypes).toBe(4);
+		expect(site.alleles.map((a) => a.carriers)).toEqual([2, 2]);
+		expect(site.novel).toBe(false);
+		expect(site.bypass).toBe(0);
 	});
 
 	it('gives a call the position a VCF would', () => {

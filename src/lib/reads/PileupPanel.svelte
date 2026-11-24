@@ -12,6 +12,8 @@
 	import { findDifferences, buildPileup, type PileRead } from './pileup';
 	import type { PlacedRead } from './model';
 	import type { SiteCall } from './calls';
+	import { blockEdges, placeAllele, type AllelePlacement, type TrackBlock } from './genotypeTrack';
+	import { revcomp } from './model';
 
 	let {
 		gfa,
@@ -243,7 +245,7 @@
 	const callBands = $derived.by(() => {
 		if (!grid || !ok) return [];
 		const byId = new Map(grid.blocks.map((b) => [b.segId, b]));
-		const out: { key: string; c0: number; c1: number; site: SiteCall; runs: [number, number][]; hot: [number, number][] }[] = [];
+		const out: { key: string; c0: number; c1: number; flip: boolean; site: SiteCall; runs: [number, number][]; hot: [number, number][] }[] = [];
 		for (const site of calls) {
 			const a = byId.get(site.call.startNode);
 			const b = byId.get(site.call.endNode);
@@ -263,24 +265,103 @@
 				const hi = Math.min(c1, blk.colStart + blk.bpLen);
 				if (hi > lo) runs.push([lo, hi]);
 			}
-			// Within the site, the reference bases an allele changes. The site itself
-			// is padded with the bases either side that every allele shares.
+			// Within the site, what an allele changes: the reference bases it replaces
+			// or deletes, and the columns of the graph's own node for the new bases,
+			// which sit beside them. A pure insertion marks its inserted columns only.
+			// The site itself is padded with the bases either side that every allele shares.
 			const refCols: number[] = [];
 			for (const [lo, hi] of runs) for (let c = lo; c < hi; c++) refCols.push(c);
+			const altBlocks = grid.blocks
+				.map((blk, i) => ({ blk, seq: blockSeqs[i] ?? '' }))
+				.filter(({ blk }) => !blk.isBackbone && blk.colStart >= c0 && blk.colStart + blk.bpLen <= c1);
 			const hot: [number, number][] = [];
 			for (const a of site.alleles) {
 				const ch = a.change;
 				if (ch.kind === 'ref' || !site.refSeq || refCols.length !== site.refSeq.length) continue;
-				if (ch.ref.length === 0) {
-					// Inserted bases: the boundary they go in at.
+				for (let j = 0; j < ch.ref.length; j++) {
+					const c = refCols[ch.offset + j];
+					const last = hot[hot.length - 1];
+					if (last && last[1] === c) last[1] = c + 1;
+					else hot.push([c, c + 1]);
+				}
+				if (!ch.alt) continue;
+				// The node(s) that spell the new bases: one that is the whole of them,
+				// else every node that is a piece of them.
+				const whole = altBlocks.filter(({ seq }) => seq === ch.alt);
+				const own = whole.length ? whole : altBlocks.filter(({ seq }) => seq && ch.alt.includes(seq));
+				for (const { blk } of own) hot.push([blk.colStart, blk.colStart + blk.bpLen]);
+				if (ch.ref.length === 0 && own.length === 0) {
+					// Inserted bases the graph has no node for: the boundary they go in at.
 					const at = refCols[Math.min(ch.offset, refCols.length - 1)];
 					hot.push(ch.offset < refCols.length ? [at, at] : [at + 1, at + 1]);
-				} else hot.push([refCols[ch.offset], refCols[ch.offset + ch.ref.length - 1] + 1]);
+				}
 			}
-			out.push({ key: site.call.key, c0, c1, site, runs: runs.length ? runs : [[c0, c1]], hot });
+			out.push({ key: site.call.key, c0, c1, flip: x > y, site, runs: runs.length ? runs : [[c0, c1]], hot });
 		}
 		return out;
 	});
+
+	/**
+	 * The sample's two copies at every called site, each placed on the columns its
+	 * allele runs through: from the call and the graph alone (genotypeTrack.ts).
+	 */
+	const genoTracks = $derived.by(() => {
+		if (!grid || !ok || !gfa || callBands.length === 0) return [];
+		const tb: TrackBlock[] = grid.blocks.map((b, i) => ({
+			segId: b.segId,
+			colStart: b.colStart,
+			bpLen: b.bpLen,
+			isBackbone: b.isBackbone,
+			seq: (blockSeqs[i] ?? '').padEnd(b.bpLen, 'N')
+		}));
+		const edges = blockEdges(tb, gfa.links);
+		return callBands.map((band) => {
+			const turn = (q: string) => (band.flip ? revcomp(q) : q);
+			const site = { c0: band.c0, c1: band.c1 - 1, refSeq: turn(band.site.refSeq) };
+			const copies = band.site.alleles.map((a) => placeAllele(tb, edges, site, turn(a.seq))) as [
+				AllelePlacement,
+				AllelePlacement
+			];
+			const lo = Math.min(...copies.flatMap((p) => p.spans.map((q) => q[0])), band.c0);
+			const hi = Math.max(...copies.flatMap((p) => p.spans.map((q) => q[1])), band.c1);
+			return { band, copies, lo, hi };
+		});
+	});
+
+	/**
+	 * What each call's marker covers: the columns where a called copy leaves the
+	 * reference. Its own nodes, the reference bases it goes round, and for an
+	 * allele the graph lacks the bases the record changes.
+	 */
+	const hotByKey = $derived.by(() => {
+		const out = new Map<string, [number, number][]>();
+		if (!grid) return out;
+		const bb = new Uint8Array(grid.totalBp);
+		for (const b of grid.blocks) if (b.isBackbone) bb.fill(1, b.colStart, b.colStart + b.bpLen);
+		for (const t of genoTracks) {
+			const cols = new Set<number>();
+			const ticks: [number, number][] = [];
+			for (const p of t.copies) {
+				if (p.how !== 'graph' && p.how !== 'record') continue;
+				for (const [a, b] of p.spans) for (let c = a; c < b; c++) if (!bb[c]) cols.add(c);
+				for (let i = 0; i + 1 < p.spans.length; i++)
+					for (let c = p.spans[i][1]; c < p.spans[i + 1][0]; c++) if (bb[c]) cols.add(c);
+				for (const q of p.subs) cols.add(q.col);
+				for (const [a, b] of p.dels) for (let c = a; c < b; c++) cols.add(c);
+				for (const q of p.ins) ticks.push([q.col, q.col]);
+			}
+			const hot: [number, number][] = [];
+			for (const c of [...cols].sort((x, y) => x - y)) {
+				const last = hot[hot.length - 1];
+				if (last && last[1] === c) last[1] = c + 1;
+				else hot.push([c, c + 1]);
+			}
+			hot.push(...ticks);
+			if (hot.length) out.set(t.band.key, hot);
+		}
+		return out;
+	});
+	const hotOf = (band: (typeof callBands)[number]) => hotByKey.get(band.key) ?? band.hot;
 
 	// --- geometry ---------------------------------------------------------------
 	const GUTTER = 62;
@@ -289,7 +370,9 @@
 	const HAP_H = 10;
 	const COV_H = 46;
 	const hapBand = $derived(hapRows.length ? hapRows.length * HAP_H + 8 : 0);
-	const READS_TOP = $derived(RULER_H + REF_H + hapBand + COV_H + 6);
+	const GENO_H = 11;
+	const genoBand = $derived(genoTracks.length ? 2 * GENO_H + 8 : 0);
+	const READS_TOP = $derived(RULER_H + REF_H + hapBand + COV_H + genoBand + 6);
 	const LETTER_MIN_PX = 7.5;
 
 	let canvasEl: HTMLCanvasElement | undefined = $state();
@@ -451,10 +534,6 @@
 			const x1 = X(b.colStart + b.bpLen);
 			ctx.fillStyle = b.isSelected || selSet.has(b.segId) ? theme.selectedBand : i % 2 ? theme.nodeBandOdd : theme.nodeBandEven;
 			ctx.fillRect(x0, RULER_H, x1 - x0, height - RULER_H);
-			if (!b.isBackbone) {
-				ctx.fillStyle = lightMode ? 'rgba(8,145,178,0.07)' : 'rgba(34,211,238,0.07)';
-				ctx.fillRect(x0, RULER_H, x1 - x0, height - RULER_H);
-			}
 			ctx.strokeStyle = theme.nodeDivider;
 			ctx.lineWidth = 1;
 			ctx.beginPath();
@@ -463,33 +542,32 @@
 			ctx.stroke();
 		});
 
-		// Called sites: a band down the whole panel.
+		// Called sites: a strip in the ruler, just above the bases. Nothing is drawn
+		// over the rows below.
 		for (const band of callBands) {
 			if (band.c1 < c0 || band.c0 > c1) continue;
 			const novel = band.site.novel;
 			const color = novel === true ? '244,114,182' : novel === false ? '163,230,53' : '163,163,163';
 			const active = band.key === activeCallKey;
-			// The whole site faintly; the bases the call changes, clearly.
-			const whole = band.hot.length === 0;
+			// The whole site as a thin line; the bases the call changes, as a bar.
+			const hot = hotOf(band);
+			const whole = hot.length === 0;
+			const tall = active ? 8 : 6;
 			for (const [a, b] of band.runs) {
 				const x0 = X(a);
 				const w = Math.max(2, X(b) - x0);
-				ctx.fillStyle = `rgba(${color},${whole ? (active ? 0.22 : 0.1) : active ? 0.1 : 0.04})`;
-				ctx.fillRect(x0, RULER_H, w, height - RULER_H);
-				ctx.fillStyle = `rgba(${color},${whole ? 1 : 0.35})`;
-				ctx.fillRect(x0, RULER_H - 4, w, whole ? 4 : 2);
+				ctx.fillStyle = `rgba(${color},${whole ? (active ? 1 : 0.8) : 0.4})`;
+				ctx.fillRect(x0, RULER_H - (whole ? tall : 2), w, whole ? tall : 2);
 			}
-			for (const [a, b] of band.hot) {
+			for (const [a, b] of hot) {
 				const x0 = b > a ? X(a) : X(a) - 1.5;
 				const w = b > a ? Math.max(2, X(b) - x0) : 3;
-				ctx.fillStyle = `rgba(${color},${active ? 0.3 : 0.16})`;
-				ctx.fillRect(x0, RULER_H, w, height - RULER_H);
-				ctx.fillStyle = `rgb(${color})`;
-				ctx.fillRect(x0, RULER_H - 5, w, 5);
+				ctx.fillStyle = `rgba(${color},${active ? 1 : 0.8})`;
+				ctx.fillRect(x0, RULER_H - tall, w, tall);
 			}
 		}
 
-		// Ruler: node names, and reference coordinates where there is room.
+		// Ruler: reference coordinates where there is room.
 		ctx.font = '600 10px ui-sans-serif, system-ui, sans-serif';
 		ctx.textBaseline = 'middle';
 		let lastRight = -Infinity;
@@ -498,11 +576,11 @@
 			const x0 = Math.max(GUTTER, X(b.colStart));
 			const x1 = X(b.colStart + b.bpLen);
 			if (x1 - x0 < 16) continue;
-			ctx.fillStyle = b.isBackbone ? theme.rulerText : lightMode ? '#0e7490' : '#67e8f9';
+			ctx.fillStyle = theme.rulerText;
 			ctx.textAlign = 'left';
 			if (x0 + 3 > lastRight) {
-				const coord = b.isBackbone && b.refStart != null && x1 - x0 > 110 ? `  ${b.refStart.toLocaleString()}` : '';
-				const text = `${b.simpleName}${coord}`;
+				const text = b.isBackbone && b.refStart != null && x1 - x0 > 70 ? (b.refStart + 1).toLocaleString() : '';
+				if (!text) continue;
 				ctx.fillText(text, x0 + 3, 11);
 				lastRight = x0 + 3 + ctx.measureText(text).width + 6;
 			}
@@ -613,6 +691,83 @@
 				ctx.strokeStyle = lightMode ? '#111827' : '#ffffff';
 				ctx.lineWidth = 1;
 				ctx.strokeRect(x0 - 1.5, yCov - 2.5, Math.max(3, (d.c1 - d.c0) * k) + 3, COV_H + 2);
+			}
+		}
+
+		// The calls, as two rows drawn like reads: the sample's two copies at each
+		// site, on the columns their alleles run through.
+		const yGeno = yCov + COV_H + 5;
+		if (genoTracks.length) {
+			const GH = GENO_H - 2;
+			if (letters) {
+				ctx.font = `${Math.min(10, Math.floor(k))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+				ctx.textAlign = 'center';
+			}
+			for (let copy = 0; copy < 2; copy++) {
+				const y = yGeno + copy * GENO_H;
+				ctx.fillStyle = theme.gap;
+				ctx.fillRect(X(c0), y + GH / 2 - 0.5, (c1 - c0) * k, 1);
+				for (const t of genoTracks) {
+					if (t.hi < c0 || t.lo > c1) continue;
+					const p = t.copies[copy];
+					const active = t.band.key === activeCallKey;
+					if (p.how === 'unplaced') {
+						ctx.strokeStyle = matchFill;
+						ctx.lineWidth = 1;
+						for (const [a, b] of p.spans) ctx.strokeRect(X(a) + 0.5, y + 0.5, Math.max(2, (b - a) * k) - 1, GH - 1);
+						continue;
+					}
+					// What the copy skips between its spans: a thin bar, like a read going round.
+					if (p.spans.length > 1) {
+						ctx.fillStyle = matchFill;
+						const xa = X(p.spans[0][1]);
+						ctx.fillRect(xa, y + GH / 2 - 1.5, X(p.spans[p.spans.length - 1][0]) - xa, 3);
+					}
+					for (const [a, b] of p.spans) {
+						for (let c = a; c < b; ) {
+							if (cmp.byCol[c]) {
+								let e = c + 1;
+								while (e < b && cmp.byCol[e]) e++;
+								ctx.fillStyle = matchFill;
+								ctx.fillRect(X(c), y, Math.max(1, (e - c) * k), GH);
+								c = e;
+							} else {
+								ctx.fillStyle = baseFill(colSeq[c] ?? 'N', theme);
+								ctx.fillRect(X(c), y, Math.max(1.5, k), GH);
+								if (letters) {
+									ctx.fillStyle = theme.letter;
+									ctx.fillText(colSeq[c] ?? '', X(c) + k / 2, y + GH / 2 + 0.5);
+								}
+								c++;
+							}
+						}
+					}
+					for (const [a, b] of p.dels) {
+						ctx.fillStyle = theme.background;
+						ctx.fillRect(X(a), y, (b - a) * k, GH);
+						ctx.fillStyle = strand.del;
+						ctx.fillRect(X(a), y + GH / 2 - 0.75, (b - a) * k, 1.5);
+					}
+					for (const sub of p.subs) {
+						ctx.fillStyle = baseFill(sub.base, theme);
+						ctx.fillRect(X(sub.col), y, Math.max(1.5, k), GH);
+						if (letters) {
+							ctx.fillStyle = theme.letter;
+							ctx.fillText(sub.base, X(sub.col) + k / 2, y + GH / 2 + 0.5);
+						}
+					}
+					for (const ins of p.ins) {
+						ctx.fillStyle = strand.ins;
+						ctx.fillRect(X(ins.col) - 1, y - 1, 2, GH + 2);
+						ctx.fillRect(X(ins.col) - 3, y - 1, 6, 1.5);
+						ctx.fillRect(X(ins.col) - 3, y + GH - 0.5, 6, 1.5);
+					}
+					if (active) {
+						ctx.strokeStyle = lightMode ? '#111827' : '#ffffff';
+						ctx.lineWidth = 1;
+						ctx.strokeRect(X(t.lo) - 1.5, y - 1.5, (t.hi - t.lo) * k + 3, GH + 3);
+					}
+				}
 			}
 		}
 
@@ -739,6 +894,10 @@
 		ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
 		ctx.fillText(`${pile.maxDepth}×`, GUTTER - 6, yCov + 8);
 		ctx.fillText('depth', GUTTER - 6, yCov + COV_H - 8);
+		if (genoTracks.length) {
+			ctx.fillText('call 1', GUTTER - 6, yGeno + GENO_H / 2 - 1);
+			ctx.fillText('call 2', GUTTER - 6, yGeno + GENO_H + GENO_H / 2 - 1);
+		}
 		ctx.fillText('reads', GUTTER - 6, READS_TOP + 8);
 		drawnKey = wantKey;
 	}
@@ -762,6 +921,43 @@
 		e.preventDefault();
 		hover = null;
 		menu = { x: e.clientX - rect.left, y: e.clientY - rect.top, row };
+	}
+	/** The call under the pointer: on its marker in the ruler, or on its two rows. */
+	function callAt(px: number, py: number) {
+		if (px < GUTTER) return null;
+		const col = (px - GUTTER - panX) / pxPerBp;
+		const yGeno = RULER_H + REF_H + hapBand + COV_H + 5;
+		if (py >= RULER_H - 9 && py < RULER_H) {
+			const slack = 2 / pxPerBp;
+			const band =
+				callBands.find((c) => hotOf(c).some(([a, b]) => col >= a - slack && col < Math.max(b, a) + slack)) ??
+				callBands.find((c) => c.runs.some(([a, b]) => col >= a && col < b));
+			return band ? { band, copy: null as number | null } : null;
+		}
+		if (genoTracks.length && py >= yGeno - 1 && py < yGeno + 2 * GENO_H) {
+			const t = genoTracks.find((g) => col >= g.lo && col < g.hi);
+			return t ? { band: t.band, copy: Math.min(1, Math.floor((py - yGeno) / GENO_H)) } : null;
+		}
+		return null;
+	}
+	const HOW: Record<AllelePlacement['how'], string> = {
+		ref: 'the reference allele',
+		graph: 'drawn on the graph’s own nodes for this allele',
+		record: 'the graph has no path for this allele: drawn on the reference as the record states it',
+		unplaced: 'could not be placed on these columns'
+	};
+	function callLines(hit: NonNullable<ReturnType<typeof callAt>>): string[] {
+		const site = hit.band.site;
+		const v = site.call.vcf;
+		const lines = [site.label];
+		if (v) lines.push(`VCF record ${v.contig}:${v.pos.toLocaleString()}`);
+		const t = genoTracks.find((g) => g.band === hit.band);
+		site.alleles.forEach((a, i) => {
+			if (hit.copy != null && hit.copy !== i) return;
+			lines.push(`call ${i + 1}: ${a.change.label}${t ? ` · ${HOW[t.copies[i].how]}` : ''}`);
+		});
+		if (hit.copy != null && !site.hom) lines.push('Which copy is row 1 and which row 2 is not known unless the record is phased.');
+		return lines;
 	}
 	function blockAt(px: number) {
 		if (!grid) return null;
@@ -808,7 +1004,10 @@
 		const b = blockAt(px);
 		const lines: string[] = [];
 		const hap = hapRowAt(py);
-		if (hap) {
+		const call = callAt(px, py);
+		if (call) {
+			lines.push(...callLines(call));
+		} else if (hap) {
 			lines.push(
 				hap.isReference
 					? `${refName}, the reference`
@@ -831,16 +1030,14 @@
 			if (a.clipStart || a.clipEnd) lines.push(`soft-clipped: ${a.clipStart + a.clipEnd} bp`);
 		} else if (b && px >= GUTTER) {
 			const col = Math.floor((px - GUTTER - panX) / pxPerBp);
-			const band = callBands.find((c) => c.runs.some(([a, b]) => col >= a && col < b));
-			if (band) lines.push(`call: ${band.site.label}`);
 			const j = col - b.colStart;
 			const where =
 				b.isBackbone && b.refStart != null && grid?.contig
-					? ` · ${grid.contig}:${(b.refStart + j).toLocaleString()}`
+					? ` · ${grid.contig}:${(b.refStart + j + 1).toLocaleString()}`
 					: b.isBackbone
 						? ''
 						: ' · not on the reference';
-			lines.push(`node ${b.simpleName} (${b.segId})${where}`);
+			lines.push(`node ${b.segId}${where}`);
 			if (pile && col >= 0 && col < totalBp) {
 				const parts = [`${pile.depth[col]} reads`];
 				(['A', 'C', 'G', 'T'] as const).forEach((ch, i) => {
@@ -852,7 +1049,7 @@
 			}
 		}
 		hover = lines.length ? { x: px, y: py, lines } : null;
-		canvasEl!.style.cursor = r || (py < RULER_H && b) ? 'pointer' : 'default';
+		canvasEl!.style.cursor = r || call || (py < RULER_H && b) ? 'pointer' : 'default';
 	}
 	function onUp(e: PointerEvent) {
 		const d = drag;
@@ -861,14 +1058,14 @@
 		const rect = canvasEl!.getBoundingClientRect();
 		const px = e.clientX - rect.left;
 		const py = e.clientY - rect.top;
+		const call = callAt(px, py);
+		if (call) {
+			onCallSelect?.(call.band.key);
+			return;
+		}
 		if (py < RULER_H + REF_H) {
-			const col = Math.floor((px - GUTTER - panX) / pxPerBp);
-			const band = callBands.find((c) => c.runs.some(([a, b]) => col >= a && col < b));
-			if (band && py >= RULER_H - 6) onCallSelect?.(band.key);
-			else {
-				const b = blockAt(px);
-				if (b) onNodeFlash?.(b.segId);
-			}
+			const b = blockAt(px);
+			if (b) onNodeFlash?.(b.segId);
 			return;
 		}
 		const r = readAt(px, py);
@@ -899,7 +1096,7 @@
 			<span class="who">{sampleLabel}</span>
 			{#if ok && grid && pile}
 				<span class="dim">
-					{#if grid.contig && grid.window}{grid.contig}:{Math.round(grid.window.start).toLocaleString()}–{Math.round(
+					{#if grid.contig && grid.window}{grid.contig}:{(Math.round(grid.window.start) + 1).toLocaleString()}–{Math.round(
 							grid.window.end
 						).toLocaleString()}{#if regionNote}
 							<span class="note">({regionNote})</span>{/if} ·{/if}

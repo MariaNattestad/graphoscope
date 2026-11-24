@@ -40,7 +40,7 @@ export const PARAMS: ParamDoc[] = [
 		name: 'locus',
 		pages: ['locus'],
 		values: 'gene symbol or contig:start-end',
-		description: 'What to query, e.g. SMN1 or chr5:70,925,000-70,955,000. `gene` is an alias.'
+		description: 'What to query, e.g. SMN1 or chr5:70,925,000-70,955,000 (1-based, inclusive). `gene` is an alias.'
 	},
 	{
 		name: 'context',
@@ -79,7 +79,7 @@ export const PARAMS: ParamDoc[] = [
 		name: 'labels',
 		pages: ['locus', 'gfa'],
 		values: '1 | 100 | 1kb | 10kb | none',
-		description: 'Label nodes at least this long with their length. Default 100.'
+		description: 'Label nodes at least this long with their length. Default 1kb.'
 	},
 	{
 		name: 'exits',
@@ -181,11 +181,11 @@ export function paramsFor(page: ParamPage): ParamDoc[] {
 
 const num = (s: string) => Number(s.replace(/,/g, ''));
 
-/** `chr1:1,000-2,000` → a range, or an error message. */
+/** `chr1:1,000-2,000` (1-based, inclusive) → a range (0-based, half-open), or an error message. */
 export function parseRange(text: string): GenomicRange | string {
 	const m = /^\s*([^:\s]+):\s*([\d,]+)\s*-\s*([\d,]+)\s*$/.exec(text);
 	if (!m) return `"${text}" isn't contig:start-end`;
-	const start = num(m[2]);
+	const start = Math.max(0, num(m[2]) - 1);
 	const end = num(m[3]);
 	if (!(end > start)) return `"${text}" ends before it starts`;
 	return { contig: m[1], start, end };
@@ -200,7 +200,7 @@ export function parseMark(text: string): Mark | string {
 	const range = parseRange(m[1]);
 	if (typeof range === 'string') return `mark ${range}`;
 	const label = (m[2] ?? '').trim();
-	return { ...range, label: label || `${range.contig}:${range.start}-${range.end}` };
+	return { ...range, label: label || formatRange(range) };
 }
 
 /** Accepts a mode id or its shown name (any case, spaces or dashes). */
@@ -225,7 +225,7 @@ export function parseLayoutMode(text: string): LayoutMode | null {
 /** The length-label slider's stops: label nodes at least this many bp long, or
  * (null) none at all. */
 export const LENGTH_LABEL_STEPS: (number | null)[] = [1, 100, 1000, 10000, null];
-export const LENGTH_LABEL_DEFAULT = 100;
+export const LENGTH_LABEL_DEFAULT = 1000;
 
 /** `labels=` value → a slider stop, or undefined when it isn't one. Takes bp
  * counts with an optional bp/kb suffix, and none/off/0 for no labels. */
@@ -414,7 +414,8 @@ export function formatQuery(p: URLSearchParams): string {
 }
 
 export function formatRange(r: GenomicRange): string {
-	return `${r.contig}:${Math.round(r.start)}-${Math.round(r.end)}`;
+	// Shown 1-based and inclusive.
+	return `${r.contig}:${Math.round(r.start) + 1}-${Math.max(Math.round(r.start) + 1, Math.round(r.end))}`;
 }
 
 export function formatMark(m: Mark): string {

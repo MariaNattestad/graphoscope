@@ -36,7 +36,7 @@
 	<span class="zyg">{variant.zygosity === 'site' ? 'Variant site (no genotype)' : `${zygosity} in ${sampleLabel}`}</span>
 	{#if contig}
 		<span class="f"><span class="k">ref</span>
-			<span class="mono">{contig}:{start.toLocaleString()}{end > start + 1 ? `–${end.toLocaleString()}` : ''}</span></span>
+			<span class="mono">{contig}:{(end > start ? start + 1 : start).toLocaleString()}{end > start + 1 ? `–${end.toLocaleString()}` : ''}</span></span>
 	{/if}
 	<span class="f"><span class="k">VCF POS</span> <span class="mono">{variant.pos.toLocaleString()}</span>
 		{#if variant.id && variant.id !== '.'}<span class="dim">· {variant.id}</span>{/if}</span>
