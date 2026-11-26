@@ -126,6 +126,22 @@
 	};
 	/** The examples drawn in the menu's flow: those on the graph now chosen. */
 	const flowExamples = $derived(LISTED_EXAMPLES.filter((ex) => ex.graph === graphId));
+	/** An example that loads several callers' calls side by side: the flow shows
+	 * every one of them as an input, each with a switch. */
+	const flowAll = $derived(flowExamples.find((ex) => ex.callers?.length) ?? null);
+	/** Call sets switched off (by index in the manifest). */
+	let hiddenSets = $state.raw<ReadonlySet<number>>(new Set());
+	function toggleCaller(ex: Example, i: number) {
+		if (activeExample?.id !== ex.id) {
+			hiddenSets = new Set();
+			loadExample(ex);
+			return;
+		}
+		const next = new Set(hiddenSets);
+		if (next.has(i)) next.delete(i);
+		else next.add(i);
+		hiddenSets = next;
+	}
 	/** Files given by hand (or a dataset that is not one of the examples). */
 	const ownData = $derived(
 		!activeExample &&
@@ -251,6 +267,7 @@
 	// A hosted example (src/lib/examples.ts): a sample's reads and calls over one of
 	// the HPRC graphs, opened on a locus picked to show something.
 	function loadExample(ex: Example, locus: string = ex.locus) {
+		if (datasetUrl !== exampleDatasetUrl(ex)) hiddenSets = new Set();
 		datasetUrl = exampleDatasetUrl(ex);
 		datasetKey = '';
 		sampleName = ex.sampleName;
@@ -396,14 +413,24 @@
 		alive: () => boolean,
 		partial?: (v: VcfData) => void
 	): Promise<VcfData | null> {
-		// The graph reaches past the locus by its context.
-		const w = await readVcfWindow(
-			input,
-			locus.contig,
-			Math.max(0, locus.start - contextBp),
-			locus.end + contextBp,
-			sampleName.trim() || undefined
-		);
+		// The graph reaches past the locus by its context, and further where it was
+		// widened to whole variant sites: the calls are read for all the reference
+		// it shows, so none is missing at the window's edges.
+		let from = Math.max(0, locus.start - contextBp);
+		let to = locus.end + contextBp;
+		for (const walk of gfa?.walks ?? []) {
+			if (walk.sample !== graph.referenceSample || walk.seqId !== locus.contig) continue;
+			if (walk.end <= from || walk.start >= to) continue;
+			from = Math.min(from, walk.start);
+			to = Math.max(to, walk.end);
+		}
+		const w = await readVcfWindow(input, locus.contig, from, to, sampleName.trim() || undefined);
+		// A VCF may hold the same record twice (same place, same alleles). One is
+		// kept: every list and lookup here is keyed by the record.
+		const seen = new Set<string>();
+		const all = w.variants.length;
+		w.variants = w.variants.filter((v) => (seen.has(v.key) ? false : (seen.add(v.key), true)));
+		const twice = all - w.variants.length;
 		if (!alive()) return null;
 		let note = !w.contig
 			? w.contigs.length === 0
@@ -445,6 +472,7 @@
 				note = `${note ? note + ' ' : ''}Variants inside insertions not read: ${e instanceof Error ? e.message : String(e)}`;
 			}
 		}
+		if (twice) note = `${note ? `${note} ` : ''}${twice} record${twice === 1 ? ' is' : 's are'} in the VCF twice here; one of each is shown.`;
 		return { variants, status: 'ready', sample: w.sample, note, gref, onGraph: w.graphVcf };
 	}
 	async function loadVcf(locus: ReturnType<typeof parseLocus>) {
@@ -864,12 +892,14 @@
 		}
 	});
 
-	async function run(sourceKind: 'coords' | 'gene' | 'example' = 'coords') {
+	async function run(sourceKind: 'coords' | 'gene' | 'example' = 'coords', keepMenu = false) {
 		error = null;
 		oversized = null;
 		queriedGene = null;
 		showSuggest = false;
-		queryOpen = false;
+		// The menu closes on a query, except one it started itself by changing an
+		// input (another graph): what the other inputs now offer is worth seeing.
+		if (!keepMenu) queryOpen = false;
 		await ensureDataset();
 		const qsource: QuerySource = graphSource();
 		let locus;
@@ -990,7 +1020,7 @@
 		suggestions = [];
 		showSuggest = false;
 		trackEvent('select_graph', { graph: id });
-		run();
+		run('coords', queryOpen);
 	}
 
 	function runExampleGene(gene: string) {
@@ -1400,8 +1430,10 @@
 
 {#snippet sampleFlow()}
 	<div class="qp-block">
-		<span class="qp-head">Example data <span class="qp-unit">pick a set of variant calls</span></span>
-		<div class="flow" role="group" aria-label="Example data: graph, reads, then a choice of two variant call sets">
+		<span class="qp-head"
+			>Example data <span class="qp-unit">{flowAll ? 'three callers on the same reads, side by side' : 'pick a set of variant calls'}</span></span
+		>
+		<div class="flow" role="group" aria-label="Example data: graph, reads, then the variant call sets">
 			<div class="flow-col">
 				<div class="flow-box">
 					<span class="flow-step">Graph</span>
@@ -1424,40 +1456,71 @@
 						<span class="flow-sub">bring your own</span>
 					{/if}
 				</div>
+				{#if flowExamples.length}
+					<a class="flow-own" href="{base}/experimental/hg003#pipeline" target="_blank" rel="noopener">How we aligned HG003 →</a>
+				{/if}
 				<button class="flow-own" aria-expanded={ownOpen === 'reads'} onclick={() => (ownOpen = ownOpen === 'reads' ? null : 'reads')}
 					>{ownOpen === 'reads' ? '▾' : '▸'} your own reads</button
 				>
 			</div>
 			{#if flowExamples.length}
 				<svg class="flow-fork" viewBox="0 0 24 100" preserveAspectRatio="none" aria-hidden="true">
-					<path d="M0 50 H6 C16 50 10 24 24 24" />
-					<path d="M0 50 H6 C16 50 10 76 24 76" />
+					{#if flowAll}
+						<path d="M0 50 H6 C16 50 10 17 24 17" />
+						<path d="M0 50 H24" />
+						<path d="M0 50 H6 C16 50 10 83 24 83" />
+					{:else}
+						<path d="M0 50 H6 C16 50 10 24 24 24" />
+						<path d="M0 50 H6 C16 50 10 76 24 76" />
+					{/if}
 				</svg>
 			{:else}
 				<span class="flow-arrow" aria-hidden="true">→</span>
 			{/if}
 			<div class="flow-col flow-calls">
 				<div class="flow-pair">
-					{#each flowExamples as ex (ex.id)}
-						<button
-							class="flow-box flow-pick"
-							class:on={activeExample?.id === ex.id}
-							aria-pressed={activeExample?.id === ex.id}
-							onclick={() => loadExample(ex)}
-							disabled={running}
-						>
-							<span class="flow-step">Variant calls</span>
-							<b>{ex.caller.name}</b>
-							<span class="flow-sub">{ex.scope ?? 'whole genome'}</span>
-						</button>
+					{#if flowAll}
+						{#each flowAll.callers ?? [] as c, i (c.name)}
+							{@const loaded = activeExample?.id === flowAll.id}
+							{@const on = loaded && !hiddenSets.has(i)}
+							<button
+								class="flow-box flow-pick flow-set"
+								class:on
+								aria-pressed={on}
+								title={loaded ? (on ? 'Shown. Click to hide this caller’s calls.' : 'Hidden. Click to show this caller’s calls.') : 'Click to load the three call sets with the reads.'}
+								onclick={() => toggleCaller(flowAll, i)}
+								disabled={running}
+							>
+								<span class="flow-step"><span class="flow-check" aria-hidden="true">{on ? '✓' : ''}</span>Variant calls</span>
+								<b>{c.name}</b>
+								<span class="flow-sub">{c.scope}</span>
+							</button>
+						{/each}
 					{:else}
-						<div class="flow-box flow-none">
-							<span class="flow-step">Variant calls</span>
-							<b>No example</b>
-							<span class="flow-sub">bring your own</span>
-						</div>
-					{/each}
+						{#each flowExamples as ex (ex.id)}
+							<button
+								class="flow-box flow-pick"
+								class:on={activeExample?.id === ex.id}
+								aria-pressed={activeExample?.id === ex.id}
+								onclick={() => loadExample(ex)}
+								disabled={running}
+							>
+								<span class="flow-step">Variant calls</span>
+								<b>{ex.caller.name}</b>
+								<span class="flow-sub">{ex.scope ?? 'whole genome'}</span>
+							</button>
+						{:else}
+							<div class="flow-box flow-none">
+								<span class="flow-step">Variant calls</span>
+								<b>No example</b>
+								<span class="flow-sub">bring your own</span>
+							</div>
+						{/each}
+					{/if}
 				</div>
+				{#if flowExamples.length}
+					<a class="flow-own" href="{base}/experimental/hg003#vgcall" target="_blank" rel="noopener">How we made these call sets →</a>
+				{/if}
 				<button class="flow-own" aria-expanded={ownOpen === 'calls'} onclick={() => (ownOpen = ownOpen === 'calls' ? null : 'calls')}
 					>{ownOpen === 'calls' ? '▾' : '▸'} your own calls</button
 				>
@@ -1511,8 +1574,7 @@
 				{#if datasetNote}<span class="qp-ctx-help">{datasetNote}</span>{/if}
 				<span class="qp-ctx-help"
 					>Files are read a window at a time, local ones in place and never uploaded. Applied on Query.
-					<a class="qp-doc" href="{base}/experimental/guide#files" target="_blank" rel="noopener">How to make these files →</a>
-					<a class="qp-doc" href="{base}/experimental/hg003#pipeline" target="_blank" rel="noopener">How we aligned HG003 →</a></span
+					<a class="qp-doc" href="{base}/experimental/guide#files" target="_blank" rel="noopener">How to make these files →</a></span
 				>
 			</div>
 		{:else if ownOpen === 'calls'}
@@ -1523,7 +1585,6 @@
 					>A VCF on gRef coordinates is drawn on the graph itself, inside insertions too; any other VCF along the
 					reference. Applied on Query.
 					<a class="qp-doc" href="{base}/experimental/hg003#gref" target="_blank" rel="noopener">What gRef coordinates are →</a>
-					<a class="qp-doc" href="{base}/experimental/hg003#vgcall" target="_blank" rel="noopener">How we made the vg call set →</a>
 					<a class="qp-doc" href="{base}/experimental/guide#formats" target="_blank" rel="noopener">Supported formats →</a></span
 				>
 			</div>
@@ -1531,7 +1592,7 @@
 
 		{#if activeExample?.loci.length}
 			<div class="flow-loci">
-				<span class="ex-lbl">Places to look in {activeExample.sampleName} with {activeExample.caller.name}:</span>
+				<span class="ex-lbl">Places to look in {activeExample.sampleName}{activeExample.callers ? '' : ` with ${activeExample.caller.name}`}:</span>
 				<div class="qp-examples">
 					{#each activeExample.loci as l (l.label)}
 						<button class="chip" title={l.note} onclick={() => runExampleGene(l.locus)} disabled={running}>
@@ -1547,7 +1608,7 @@
 				>
 			</div>
 		{:else if flowExamples.length && !ownData}
-			<span class="qp-ctx-help">Pick one of the two call sets to load it with the reads and see places worth a look.</span>
+			<span class="qp-ctx-help">{flowAll ? 'Click a call set to load all three with the reads and see places worth a look.' : 'Pick a call set to load it with the reads and see places worth a look.'}</span>
 		{/if}
 	</div>
 {/snippet}
@@ -1639,6 +1700,7 @@
 							querying={running || simplifyOffPending}
 							bare={!pageParams.chrome}
 							initialView={graphView}
+							bind:hiddenSets
 							{sample}
 							onAddSample={experimental
 								? () => {
@@ -2095,6 +2157,18 @@
 	.flow-pick.on .flow-step,
 	.flow-pick.on .flow-sub {
 		color: #c7d2fe;
+	}
+	.flow-check {
+		display: inline-block;
+		width: 0.8em;
+		height: 0.8em;
+		margin-right: 0.35em;
+		border: 1px solid currentColor;
+		border-radius: 2px;
+		font-size: 0.85em;
+		line-height: 0.8em;
+		text-align: center;
+		vertical-align: -0.05em;
 	}
 	.flow-pick:disabled {
 		opacity: 0.6;

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { isVcfName, parseVcfLine, pickVcfSample, vcfContig, vcfSamples } from './vcf';
 import { readVcfWindow } from './vcfReader';
-import { vcfPositionCall } from './calls';
+import { vcfOffPanelCall, vcfPositionCall } from './calls';
 
 const fixture = (name: string) => fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url));
 const asFile = (name: string) => new File([readFileSync(fixture(name))], name);
@@ -118,8 +118,42 @@ describe('a graph caller\'s record placed by position', () => {
 
 	it('keeps a heterozygous SNV inside a node, and leaves out reference calls and sites off the walk', () => {
 		const c = vcfPositionCall(rec(102, 'C', ['G'], [0, 1]), refAt)!;
-		expect(c.alleles).toEqual(['CG', 'GG']);
+		// An SNV changes REF's first base: the site takes in the base before it.
+		expect(c.alleles).toEqual(['ACG', 'AGG']);
 		expect(vcfPositionCall(rec(102, 'C', ['G'], [0, 0]), refAt)).toBeNull();
 		expect(vcfPositionCall(rec(108, 'T', ['A'], [1, 1]), refAt)).toBeNull();
+	});
+});
+
+describe("vg call's off-panel record", () => {
+	// Nodes 1 = ACGT and 2 = ACGT, one after the other.
+	const seq: Record<string, string> = { '1': 'ACGT', '2': 'ACGT' };
+	const base = (node: string, _o: '+' | '-', off: number) => seq[node]?.[off] ?? null;
+	const nodeLen = (node: string) => seq[node]?.length;
+	const walk = [
+		{ id: '1', orient: '+' as const },
+		{ id: '2', orient: '+' as const }
+	];
+	const rec = (id: string, ref: string, alt: string) => ({
+		key: id, contig: 'chr1_5_alt', pos: 3, id, ref, alts: [alt], gt: [0, 1], qual: 50, gq: 40, dp: 30,
+		graph: { start: walk[0], end: walk[1], walks: [walk, walk], nest: null }
+	});
+
+	it('goes where its ID says: the offset of the first REF base on the walk\'s first node', () => {
+		// G at offset 2 of node 1 becomes T. The site takes in the base before and after.
+		const c = vcfOffPanelCall(rec('op1.2.ST', 'G', 'T'), base, nodeLen)!;
+		expect([c.startNode, c.startOffset, c.endNode, c.endOffset]).toEqual(['1', 1, '1', 3]);
+		expect(c.alleles).toEqual(['CGT', 'CTT']);
+	});
+
+	it('runs on into the next node of the walk', () => {
+		// T, the last base of node 1, with an insertion after it: the base after REF is on node 2.
+		const c = vcfOffPanelCall(rec('op1.3.IA', 'T', 'TA'), base, nodeLen)!;
+		expect([c.startNode, c.startOffset, c.endNode, c.endOffset]).toEqual(['1', 3, '2', 0]);
+		expect(c.alleles).toEqual(['TA', 'TAA']);
+	});
+
+	it('is null for a record of another kind', () => {
+		expect(vcfOffPanelCall(rec('>1>2', 'G', 'T'), base, nodeLen)).toBeNull();
 	});
 });

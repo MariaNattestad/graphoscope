@@ -492,6 +492,18 @@
 			seq: (fullSeqs[i] ?? '').padEnd(b.bpLen, 'N')
 		}));
 		const edges = blockEdges(tb, gfa.links);
+		// The columns shown, for an allele the folding cannot carry over.
+		let foldedTb: { tb: TrackBlock[]; edges: number[][] } | null = null;
+		if (folded) {
+			const ftb: TrackBlock[] = grid.blocks.map((b, i) => ({
+				segId: b.segId,
+				colStart: b.colStart,
+				bpLen: b.bpLen,
+				isBackbone: b.isBackbone,
+				seq: (blockSeqs[i] ?? '').padEnd(b.bpLen, 'N')
+			}));
+			foldedTb = { tb: ftb, edges: blockEdges(ftb, gfa.links) };
+		}
 		const bb = new Uint8Array(grid.totalBp);
 		for (const b of grid.blocks) if (b.isBackbone) bb.fill(1, b.colStart, b.colStart + b.bpLen);
 		const tracks = callBands.map((band, at) => {
@@ -503,6 +515,17 @@
 				// Reference-centric: through a folded node, along the reference with its marks.
 				if (!folded) return p;
 				const q = foldPlacement(folded, p);
+				// An allele through several folded nodes in a row (an insertion a tandem
+				// repeat spells in pieces) does not map onto the reference columns one
+				// node at a time: its spans come out overlapping. It is then drawn from
+				// the record itself, on the reference columns of its site.
+				const inOrder = q.spans.every((sp, i) => sp[1] > sp[0] && (i === 0 || sp[0] >= q.spans[i - 1][1]));
+				if (!inOrder && foldedTb) {
+					const fc0 = foldCol(folded, full.c0);
+					const fc1 = Math.max(fc0, foldRun(folded, [full.c0, full.c1])[1] - 1);
+					const r = placeAllele(foldedTb.tb, foldedTb.edges, { c0: fc0, c1: fc1, refSeq: site.refSeq }, turn(a.seq));
+					if (r.how !== 'unplaced') return r;
+				}
 				return q.spans.length ? q : { ...q, spans: [[band.c0, band.c1]] as [number, number][] };
 			}) as [AllelePlacement, AllelePlacement];
 			// Where a called copy leaves the reference: its own nodes, the reference
@@ -539,7 +562,12 @@
 				hotHi = Math.max(...hot.map((h) => h[1]));
 				let l = hotLo;
 				let r = hotHi;
-				for (const p of placed2) {
+				// Only the copies that are drawn decide the width: a copy called as the
+				// reference sits on the record's own site, which for a left-aligned
+				// record in a repeat is bases away from the nodes its allele is drawn on.
+				const refCopy = band.site.alleles.map((al) => al.change.kind === 'ref');
+				const drawnCopies = placed2.filter((_, i) => !refCopy[i]);
+				for (const p of drawnCopies.length ? drawnCopies : placed2) {
 					let left = -1;
 					let right = Infinity;
 					for (const [x, y] of p.spans) {
@@ -597,7 +625,12 @@
 
 	// --- geometry ---------------------------------------------------------------
 	const GUTTER = 76;
-	const RULER_H = 34;
+	// The ruler holds, top to bottom: coordinates, the calls' markers, the node track.
+	const RULER_H = 48;
+	/** The node track: one pill per node, just above its bases. Nodes are hovered here only. */
+	const NODE_H = 13;
+	/** Bottom of the calls' markers. */
+	const MARK_Y = RULER_H - NODE_H - 2;
 	const REF_H = 16;
 	const HAP_H = 10;
 	const COV_H = 46;
@@ -824,6 +857,8 @@
 	/** Blocks the pointer in the graph view is on, and the node under the pointer here. */
 	const linkSet = $derived(new Set(hoverSegIds ?? []));
 	let ownHover = $state<string | null>(null);
+	/** The one node under the pointer on the node track (ownHover is the drawn node of the graph view that holds it). */
+	let ownHoverSeg = $state<string | null>(null);
 	let ownHoverCall = $state<string | null>(null);
 	function setOwnHover(seg: string | null, call: string | null) {
 		if (seg !== ownHover) {
@@ -884,6 +919,7 @@
 		hapRows;
 		linkSet;
 		ownHover;
+		ownHoverSeg;
 		ownHoverCall;
 		hoverCallKey;
 		splitRows;
@@ -951,41 +987,73 @@
 			const x0 = X(b.colStart);
 			const x1 = X(b.colStart + b.bpLen);
 			const g = groupIdx[i] ?? i;
-			ctx.fillStyle = selSet.has(b.segId) ? theme.selectedBand : g % 2 ? theme.nodeBandOdd : theme.nodeBandEven;
+			ctx.fillStyle = g % 2 ? theme.nodeBandOdd : theme.nodeBandEven;
 			ctx.fillRect(x0, RULER_H, x1 - x0, height - RULER_H);
 			if (i > 0 && groupIdx[i - 1] === g) return;
 			ctx.strokeStyle = theme.nodeDivider;
 			ctx.lineWidth = 1;
 			ctx.beginPath();
-			ctx.moveTo(Math.round(x0) + 0.5, RULER_H - 6);
+			ctx.moveTo(Math.round(x0) + 0.5, RULER_H);
 			ctx.lineTo(Math.round(x0) + 0.5, height);
 			ctx.stroke();
 		});
-		// The node under the pointer, here or in the graph view.
-		const linked = (b: (typeof grid.blocks)[number]) => linkSet.has(b.segId) || (ownHover != null && (b.group ?? b.segId) === ownHover);
+		// The node track: every node a pill of its own, the reference's grey and the
+		// others gold. The node under the pointer (here or in the graph view) and the
+		// selected one are marked on their pill only: nothing is tinted below.
+		const linked = (b: (typeof grid.blocks)[number]) => (ownHoverSeg != null ? b.segId === ownHoverSeg : linkSet.has(b.segId));
+		const lined = linkSet.size + selSet.size <= 6;
+		const yNode = RULER_H - NODE_H;
+		const hoverColor = lightMode ? '#0284c7' : '#7dd3fc';
+		const selColor = lightMode ? '#0891b2' : '#67e8f9';
+		ctx.font = '600 8.5px ui-sans-serif, system-ui, sans-serif';
+		ctx.textBaseline = 'middle';
+		ctx.textAlign = 'center';
 		grid.blocks.forEach((b) => {
-			if (!linked(b) || b.colStart + b.bpLen < c0 || b.colStart > c1) return;
+			if (b.colStart + b.bpLen < c0 || b.colStart > c1) return;
 			const x0 = X(b.colStart);
-			const w = Math.max(2, b.bpLen * k);
-			ctx.fillStyle = lightMode ? 'rgba(14,165,233,0.14)' : 'rgba(125,211,252,0.13)';
-			ctx.fillRect(x0, RULER_H, w, height - RULER_H);
-			ctx.fillStyle = lightMode ? '#0284c7' : '#7dd3fc';
-			ctx.fillRect(x0, RULER_H - 3, w, 3);
+			const w = b.bpLen * k;
+			const gap = w > 5 ? 1 : 0;
+			const hov = linked(b);
+			const sel = selSet.has(b.segId);
+			ctx.fillStyle = hov
+				? hoverColor
+				: sel
+					? selColor
+					: b.isBackbone
+						? lightMode ? '#94a3b8' : '#64748b'
+						: lightMode ? '#f59e0b' : '#d9a21b';
+			ctx.beginPath();
+			ctx.roundRect(x0 + gap, yNode + 1, Math.max(1, w - 2 * gap), NODE_H - 4, Math.min(3, w / 2));
+			ctx.fill();
+			if ((hov && (ownHoverSeg != null || lined)) || (sel && lined)) {
+				// Its edges, as two hairlines down the view.
+				ctx.strokeStyle = hov ? hoverColor : selColor;
+				ctx.globalAlpha = 0.45;
+				ctx.lineWidth = 1;
+				ctx.beginPath();
+				for (const x of [x0, x0 + w]) {
+					ctx.moveTo(Math.round(x) + 0.5, RULER_H);
+					ctx.lineTo(Math.round(x) + 0.5, height);
+				}
+				ctx.stroke();
+				ctx.globalAlpha = 1;
+			}
+			if (w > 30 && b.simpleName) {
+				ctx.fillStyle = hov || sel ? '#0f172a' : b.isBackbone ? (lightMode ? '#0f172a' : '#f1f5f9') : '#422006';
+				const tx = Math.min(Math.max(x0 + w / 2, GUTTER + 14), GUTTER + matrixW - 14);
+				if (tx > x0 + 12 && tx < x0 + w - 12) ctx.fillText(b.simpleName, tx, yNode + (NODE_H - 3) / 2 + 0.5);
+			}
 		});
-		// A folded node, selected or under the pointer in the graph view: marked on
-		// the reference columns it replaces.
+		// A folded node, selected or under the pointer in the graph view: a bar under
+		// the pills of the reference columns it replaces.
 		for (const f of folded?.folds.values() ?? []) {
 			const sel = selSet.has(f.segId);
 			const link = linkSet.has(f.segId);
 			if ((!sel && !link) || f.c1 < c0 || f.c0 > c1) continue;
 			const x0 = f.c1 > f.c0 ? X(f.c0) : X(f.c0) - 1.5;
 			const w = f.c1 > f.c0 ? Math.max(2, (f.c1 - f.c0) * k) : 3;
-			ctx.fillStyle = link ? (lightMode ? 'rgba(14,165,233,0.14)' : 'rgba(125,211,252,0.13)') : theme.selectedBand;
-			ctx.fillRect(x0, RULER_H, w, height - RULER_H);
-			if (link) {
-				ctx.fillStyle = lightMode ? '#0284c7' : '#7dd3fc';
-				ctx.fillRect(x0, RULER_H - 3, w, 3);
-			}
+			ctx.fillStyle = link ? hoverColor : selColor;
+			ctx.fillRect(x0, RULER_H - 3, w, 3);
 		}
 
 		// Called sites: a strip in the ruler, just above the bases. Nothing is drawn
@@ -1003,13 +1071,13 @@
 				const x0 = X(a);
 				const w = Math.max(2, X(b) - x0);
 				ctx.fillStyle = `rgba(${color},${whole ? (active ? 1 : 0.8) : 0.4})`;
-				ctx.fillRect(x0, RULER_H - (whole ? tall : 2), w, whole ? tall : 2);
+				ctx.fillRect(x0, MARK_Y - (whole ? tall : 2), w, whole ? tall : 2);
 			}
 			for (const [a, b] of hot) {
 				const x0 = b > a ? X(a) : X(a) - 1.5;
 				const w = b > a ? Math.max(2, X(b) - x0) : 3;
 				ctx.fillStyle = `rgba(${color},${active ? 1 : 0.8})`;
-				ctx.fillRect(x0, RULER_H - tall, w, tall);
+				ctx.fillRect(x0, MARK_Y - tall, w, tall);
 			}
 		}
 
@@ -1222,6 +1290,7 @@
 								ctx.setLineDash([]);
 								continue;
 							}
+							const hollow = !!t.band.site.call.vcf?.byPosition;
 							// What the copy skips between its spans: a thin bar, like a read going round.
 							if (p.spans.length > 1) {
 								ctx.fillStyle = rowFill;
@@ -1233,8 +1302,26 @@
 									if (cmp.byCol[c]) {
 										let e = c + 1;
 										while (e < b && cmp.byCol[e]) e++;
-										ctx.fillStyle = rowFill;
-										ctx.fillRect(X(c), y, Math.max(1, (e - c) * k), GH);
+										if (hollow) {
+											// A record with a reference position only: an outline.
+											ctx.strokeStyle = rowFill;
+											ctx.lineWidth = 1;
+											ctx.strokeRect(X(c) + 0.5, y + 0.5, Math.max(1, (e - c) * k) - 1, GH - 1);
+										} else if (e - c > 2) {
+											// A record that changes bases in several places (a caller that
+											// writes neighbouring variants as one): the bases it leaves as
+											// they are, between its changes, are drawn faint, so the changes
+											// stand out and the row is not one heavy block.
+											ctx.fillStyle = rowFill;
+											ctx.fillRect(X(c), y, Math.max(1, k), GH);
+											ctx.fillRect(X(e - 1), y, Math.max(1, k), GH);
+											ctx.globalAlpha = 0.32;
+											ctx.fillRect(X(c + 1), y + 1, (e - c - 2) * k, GH - 2);
+											ctx.globalAlpha = 1;
+										} else {
+											ctx.fillStyle = rowFill;
+											ctx.fillRect(X(c), y, Math.max(1, (e - c) * k), GH);
+										}
 										c = e;
 									} else {
 										ctx.fillStyle = baseFill(colSeq[c] ?? 'N', theme);
@@ -1458,8 +1545,10 @@
 		ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
 		ctx.textAlign = 'right';
 		ctx.textBaseline = 'middle';
-		ctx.fillText('node', GUTTER - 6, 11);
+		ctx.fillText(grid.contig ?? 'position', GUTTER - 6, 11);
+		if (callBands.length) ctx.fillText('calls', GUTTER - 6, MARK_Y - 3);
 		ctx.fillText('sequence', GUTTER - 6, yRef + REF_H / 2);
+		ctx.fillText('nodes', GUTTER - 6, RULER_H - NODE_H + (NODE_H - 3) / 2 + 0.5);
 		ctx.font = '9px ui-sans-serif, system-ui, sans-serif';
 		hapRows.forEach((row, r) => {
 			const pick = splitRows.indexOf(row);
@@ -1577,7 +1666,7 @@
 		if (px < GUTTER) return null;
 		const col = (px - GUTTER - panX) / pxPerBp;
 		const yGeno = RULER_H + REF_H + hapBand + COV_H + 5;
-		if (py >= RULER_H - 9 && py < RULER_H) {
+		if (py >= MARK_Y - 9 && py < MARK_Y + 1) {
 			const slack = 2 / pxPerBp;
 			const band =
 				callBands.find((c) => hotOf(c).some(([a, b]) => col >= a - slack && col < Math.max(b, a) + slack)) ??
@@ -1619,6 +1708,8 @@
 		if (t && t.isRef.every(Boolean)) lines.push('Both copies are called as the reference: nothing is drawn in the row.');
 		else if (t && t.isRef.some(Boolean)) lines.push('Half the row’s height: one copy carries it, the other is called as the reference.');
 		else if (site.hom) lines.push('The full height of the row: both copies carry it.');
+		if (site.call.vcf?.byPosition)
+			lines.push(`Outlined: ${caller ?? 'this caller'} reports a ${grid?.contig ? refName : 'reference'} position only, not graph nodes. It is drawn on the graph path that spells the allele.`);
 		if (site.call.phased) lines.push('Phased: the top half is the record’s first haplotype, the bottom half its second.');
 		else if (!site.hom) lines.push('Not phased: drawn in the top half. Which copy carries it is not known.');
 		return lines;
@@ -1669,6 +1760,11 @@
 		const lines: string[] = [];
 		const hap = hapRowAt(py);
 		const call = callAt(px, py);
+		// A node is hovered on its own track only (its pill and its bases), and the
+		// depth on the depth track: the pointer over an empty part of the view does nothing.
+		const onNodes = py >= RULER_H - NODE_H && py < RULER_H + REF_H;
+		const yCov0 = RULER_H + REF_H + hapBand;
+		const onDepth = py >= yCov0 && py < yCov0 + COV_H;
 		if (call) {
 			lines.push(...callLines(call));
 		} else if (hap) {
@@ -1703,7 +1799,7 @@
 			);
 			if (r.offRef) lines.push('follows an allele that is not on the reference');
 			if (a.clipStart || a.clipEnd) lines.push(`soft-clipped: ${a.clipStart + a.clipEnd} bp`);
-		} else if (b && px >= GUTTER) {
+		} else if (b && px >= GUTTER && (onNodes || onDepth)) {
 			const col = Math.floor((px - GUTTER - panX) / pxPerBp);
 			const j = col - b.colStart;
 			const where =
@@ -1712,8 +1808,9 @@
 					: b.isBackbone
 						? ''
 						: ' · not on the reference';
-			lines.push(`node ${b.segId}${where}`);
-			if (pile && col >= 0 && col < totalBp) {
+			lines.push(onNodes ? `node ${b.segId}${b.simpleName ? ` (${b.simpleName})` : ''}${where}` : where ? where.slice(3) : `node ${b.segId}`);
+			if (onNodes) lines.push(`${b.bpLen.toLocaleString()} bp · click to show it in the graph`);
+			if (onDepth && pile && col >= 0 && col < totalBp) {
 				const parts = [`${pile.depth[col]} reads`];
 				(['A', 'C', 'G', 'T'] as const).forEach((ch, i) => {
 					if (pile.mismatch[i][col]) parts.push(`${pile.mismatch[i][col]} ${ch}`);
@@ -1724,8 +1821,10 @@
 			}
 		}
 		hover = lines.length ? { x: px, y: py, lines } : null;
-		setOwnHover(px >= GUTTER && b && !call ? (b.group ?? b.segId) : null, call ? call.band.key : null);
-		canvasEl!.style.cursor = r || call || hap || (py < RULER_H && b) ? 'pointer' : 'default';
+		const overNode = px >= GUTTER && b && !call && onNodes ? b : null;
+		ownHoverSeg = overNode?.segId ?? null;
+		setOwnHover(overNode ? (overNode.group ?? overNode.segId) : null, call ? call.band.key : null);
+		canvasEl!.style.cursor = r || call || hap || (onNodes && b) ? 'pointer' : 'default';
 	}
 	function onUp(e: PointerEvent) {
 		const d = drag;
@@ -1758,7 +1857,7 @@
 			}
 			return;
 		}
-		if (py < RULER_H + REF_H) {
+		if (py >= RULER_H - NODE_H && py < RULER_H + REF_H) {
 			const b = blockAt(px);
 			if (b) onNodeFlash?.(b.segId);
 			return;
@@ -1937,6 +2036,7 @@
 			onpointerup={onUp}
 			onpointerleave={() => {
 				hover = null;
+				ownHoverSeg = null;
 				setOwnHover(null, null);
 			}}
 			oncontextmenu={onContextMenu}

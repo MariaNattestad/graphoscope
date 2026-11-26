@@ -1278,13 +1278,19 @@
 		ctx.save();
 		ctx.lineCap = 'round';
 		for (const c of calls) {
-			const pts = chainScreenPts(c.seg);
-			if (!pts) continue;
+			// Along the curve the strand is drawn on, not the straight lines between
+			// its vertices: on a bend, and more so with the height zoomed, those lie
+			// off the strand and the dot would float beside it.
+			const onCurve = (q: { x: number; y: number }[]) => (asm?.shape ? q : smoothPts(q));
+			const raw = chainScreenPts(c.seg);
+			if (!raw) continue;
+			const pts = onCurve(raw);
 			const p = alongPts(pts, c.frac);
 			placed.push({ x: p.x, y: p.y - (c.lane ?? 0) * (R * 2 + 3), c });
 			// The stretch of reference the site covers: a bracket under it, from the
 			// dot at its start. The alleles differ somewhere in there, not at the dot.
-			const endPts = c.end ? chainScreenPts(c.end.seg) : null;
+			const endRaw = c.end ? chainScreenPts(c.end.seg) : null;
+			const endPts = endRaw ? onCurve(endRaw) : null;
 			if (!c.end || !endPts) continue;
 			const q = alongPts(endPts, c.end.frac);
 			if (Math.hypot(q.x - p.x, q.y - p.y) < R * 2) continue;

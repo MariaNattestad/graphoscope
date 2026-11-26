@@ -52,6 +52,9 @@ export interface GraphCall {
 		/** Insertions deep (gRef CH), and the top-level site it hangs off. */
 		ch: number | null;
 		anchor: { contig: string; start: number; end: number } | null;
+		/** The record has a reference position only (a linear caller's VCF): where it
+		 * goes on the graph was worked out here, not stated by the caller. */
+		byPosition?: boolean;
 	};
 }
 
@@ -199,6 +202,50 @@ export function vcfGraphCall(
 	};
 }
 
+/**
+ * An off-panel record of vg call (`--off-panel`, INFO `OP`): a change the reads
+ * carry inside a node, which no walk of the graph spells. Its two AT walks are
+ * the same nodes, so they do not say what the allele is; its ID does say where
+ * it is: `op<node>.<offset>.<kind>`, the first REF base at that offset of the
+ * walk's first node. The record is placed there, like one that names its own
+ * place (vcfExactCall). Null when the ID or the walk can't be read.
+ */
+export function vcfOffPanelCall(
+	v: Parameters<typeof vcfGraphCall>[0],
+	base: (node: string, orient: Orient, offset: number) => string | null,
+	nodeLen: (node: string) => number | undefined,
+	refAt?: (pos0: number) => RefBase | null
+): GraphCall | null {
+	const m = /^op(\d+)\.(\d+)\./.exec(v.id);
+	const walk = v.graph?.walks?.[0];
+	if (!m || !walk || walk.length === 0 || walk[0].id !== m[1]) return null;
+	const offset = Number(m[2]);
+	// The base after REF, along the walk.
+	let rest = offset + v.ref.length;
+	let end: { node: string; orient: Orient; offset: number } | null = null;
+	for (const step of walk) {
+		const len = nodeLen(step.id);
+		if (len == null) return null;
+		if (rest < len) {
+			end = { node: step.id, orient: step.orient, offset: rest };
+			break;
+		}
+		rest -= len;
+	}
+	if (!end) return null;
+	const call = vcfExactCall(
+		{ ...v, at: { start: { node: walk[0].id, orient: walk[0].orient, offset }, end } },
+		base,
+		refAt
+	);
+	const nest = v.graph?.nest;
+	if (call?.vcf && nest) {
+		call.vcf.ch = nest.ch;
+		call.vcf.anchor = nest.rc && nest.rs != null && nest.rd != null ? { contig: nest.rc, start: nest.rs, end: nest.rd } : null;
+	}
+	return call;
+}
+
 /** A reference base's place on the graph: an original node, and the offset of
  * the base on its forward strand. */
 export interface RefBase {
@@ -211,6 +258,7 @@ export interface RefBase {
  * A graph caller's VCF record that carries no graph coordinates (no ID or AT: a
  * change inside a node, or an indel written as an ordinary VCF record), placed
  * by its CHROM:POS on the reference walk. The site runs over REF and one more
+ * (and the base before REF, when an allele changes REF's first base)
  * base, so an insertion after the last REF base is still between two bases of
  * the site, as a graph site spells it. `refAt` gives the reference base at a
  * 0-based position; null when any base of the site is not on the reference
@@ -236,17 +284,23 @@ export function vcfPositionCall(
 	if (!v.gt) return null;
 	const seqs = [v.ref, ...v.alts].map((a) => a.toUpperCase());
 	if (seqs.some((a) => !/^[ACGTN]+$/.test(a))) return null;
-	const start = v.pos - 1;
-	const last = start + v.ref.length;
-	const a = refAt(start);
+	const first = v.pos - 1;
+	const last = first + v.ref.length;
+	// When an allele changes REF's first base (an SNV, an MNP), the site takes in
+	// the base before REF too: the change then has a shared base either side, as
+	// a graph caller's site has. An indel already starts on a shared base.
+	const unanchored = seqs.some((q) => q[0] !== seqs[0][0]);
+	const before = unanchored && first > 0 ? refAt(first - 1) : null;
+	const a = before ?? refAt(first);
 	const b = refAt(last);
 	if (!a || !b) return null;
+	const lead = before ? before.base : '';
 	const present = v.gt.filter((i) => i >= 0);
 	if (present.length === 0) return null;
 	const oneCopy = present.length === 1;
 	const pick = oneCopy ? [present[0], present[0]] : [present[0], present[1]];
 	if (pick.every((i) => i === 0)) return null;
-	const spell = (s: string) => s + b.base;
+	const spell = (s: string) => lead + s + b.base;
 	return {
 		key: `vcf:${v.key}`,
 		startNode: a.node,
@@ -261,7 +315,7 @@ export function vcfPositionCall(
 		depth: v.dp ?? 0,
 		phased: !!v.phased && !oneCopy,
 		ps: v.ps,
-		vcf: { contig: v.contig, pos: v.pos, id: v.id, ref: spell(seqs[0]), oneCopy, ch: null, anchor: null }
+		vcf: { contig: v.contig, pos: v.pos, id: v.id, ref: spell(seqs[0]), oneCopy, ch: null, anchor: null, byPosition: true }
 	};
 }
 
@@ -289,20 +343,38 @@ export function vcfExactCall(
 		dp: number | null;
 		at: { start: { node: string; orient: Orient; offset: number }; end: { node: string; orient: Orient; offset: number } } | null;
 	},
-	base: (node: string, orient: Orient, offset: number) => string | null
+	base: (node: string, orient: Orient, offset: number) => string | null,
+	/** The reference base at a 0-based position of the record's contig, when the
+	 * record is on the reference walk drawn: it finds the base before REF where
+	 * that is on another node. */
+	refAt?: (pos0: number) => RefBase | null
 ): GraphCall | null {
 	if (!v.at || !v.gt) return null;
 	const seqs = [v.ref, ...v.alts].map((a) => a.toUpperCase());
 	if (seqs.some((a) => !/^[ACGTN]+$/.test(a))) return null;
-	const { start, end } = v.at;
+	const { end } = v.at;
+	let { start } = v.at;
 	const after = base(end.node, end.orient, end.offset);
 	if (!after || !base(start.node, start.orient, start.offset)) return null;
+	// The base before REF, when the start node has one: see vcfPositionCall.
+	const unanchored = seqs.some((q) => q[0] !== seqs[0][0]);
+	let lead = unanchored && start.offset > 0 ? (base(start.node, start.orient, start.offset - 1) ?? '') : '';
+	if (lead) start = { ...start, offset: start.offset - 1 };
+	else if (unanchored && refAt && start.orient === '+' && v.pos >= 2) {
+		// REF starts a node: the base before it is the reference's, on the node before.
+		const here = refAt(v.pos - 1);
+		const prev = refAt(v.pos - 2);
+		if (prev && here && here.node === start.node && here.offset === start.offset) {
+			lead = prev.base;
+			start = { node: prev.node, orient: '+', offset: prev.offset };
+		}
+	}
 	const present = v.gt.filter((i) => i >= 0);
 	if (present.length === 0) return null;
 	const oneCopy = present.length === 1;
 	const pick = oneCopy ? [present[0], present[0]] : [present[0], present[1]];
 	if (pick.every((i) => i === 0)) return null;
-	const spell = (s: string) => s + after;
+	const spell = (s: string) => lead + s + after;
 	return {
 		key: `vcf:${v.key}`,
 		startNode: start.node,

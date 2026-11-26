@@ -30,7 +30,7 @@
 	import CallCard from '../reads/CallCard.svelte';
 	import VcfVariantCard from '../reads/VcfVariantCard.svelte';
 	import { buildNodePlaces, buildReadTrack, complement, LOW_MAPQ, type PlacedRead } from '../reads/model';
-	import { placeCalls, vcfExactCall, vcfGraphCall, vcfPositionCall, type GraphCall, type RefBase } from '../reads/calls';
+	import { placeCalls, vcfExactCall, vcfGraphCall, vcfOffPanelCall, vcfPositionCall, type GraphCall, type RefBase } from '../reads/calls';
 	import {
 		addGrefWalks,
 		addVcfRecord,
@@ -103,6 +103,7 @@
 		hasTraversals = true,
 		windowedSubgraph = false,
 		initialView = { marks: [] },
+		hiddenSets = $bindable(new Set<number>()),
 		sample = null,
 		grefWalks = [],
 		onAddSample,
@@ -198,6 +199,8 @@
 		 * at mount; range/select/pin/msa are applied once, after the first layout of a
 		 * settled graph. `marks` are drawn for as long as they're passed. */
 		initialView?: GraphViewParams;
+		/** Call sets (by index) switched off, when several callers' VCFs are side by side. */
+		hiddenSets?: ReadonlySet<number>;
 		/** A sequenced sample to lay over the graph: its reads on this window and
 		 * its variant calls. Null on a graph with no sample. */
 		sample?: SampleData | null;
@@ -618,7 +621,6 @@
 	}
 	// Several callers' VCFs side by side: which are switched off, and the rest
 	// as the pileup's row groups.
-	let hiddenSets = $state.raw<ReadonlySet<number>>(new Set());
 	const callSets = $derived(
 		(sample?.vcf?.sets ?? []).map((c, index) => ({ index, name: c.name })).filter((c) => !hiddenSets.has(c.index))
 	);
@@ -629,9 +631,24 @@
 		for (const v of sample?.vcf?.variants ?? []) {
 			if (hiddenSets.has(v.set ?? 0)) continue;
 			const c = v.at
-				? vcfExactCall(v, origBase)
+				? vcfExactCall(v, origBase, isAltContig(v.contig) ? undefined : refAt)
 				: v.graph
-				? vcfGraphCall(v, origBase, origLen)
+				? v.id.startsWith('op')
+					? // vg call's off-panel record: its walks are the reference's for
+						// every allele. On the reference contig POS, REF and ALT say what it
+						// is (the offset in its ID is where the reads have the change, which
+						// in a repeat is not where the left-aligned record is written); inside
+						// an insertion it goes where its ID says.
+						isAltContig(v.contig)
+						? vcfOffPanelCall(v, origBase, origLen)
+						: (vcfPositionCall(v, refAt) ?? vcfOffPanelCall(v, origBase, origLen, refAt))
+					: /_\d+$/.test(v.id) && !isAltContig(v.contig)
+						? // One difference block of a snarl vg call wrote as several records
+							// (INFO SB; the ID is the snarl's with _n): its walks are the block's
+							// own nodes, with no shared node either side, and its ID names the
+							// whole snarl. REF and ALT at POS say what it is.
+							vcfPositionCall(v, refAt)
+						: vcfGraphCall(v, origBase, origLen)
 				: byPosition && !isAltContig(v.contig)
 					? vcfPositionCall(v, refAt)
 					: null;
@@ -763,6 +780,14 @@
 			: { kind: 'node', seg: c.call.startNode };
 	/** Where the pileup opens, from what is in view and selected now. */
 	function pileupAnchorNow(): PileAnchor | null {
+		// Until the graph view is zoomed or panned, the stretch asked for: the graph
+		// shows more than that (its context, and whole variant sites), and which of
+		// the two was known first when the page loaded must not decide.
+		const asked =
+			askedRange && askedRange.end - askedRange.start <= limits.maxMsaColumns
+				? rangeAnchor(askedRange.start, askedRange.end)
+				: null;
+		if (asked && !viewMoved && !selectedCall && !selectedVariantSpan && !msaSelected) return asked;
 		if (viewRange && viewFitsMsa) return rangeAnchor(viewRange.start, viewRange.end);
 		if (selectedCall) return callAnchor(selectedCall);
 		if (selectedVariantSpan) return rangeAnchor(selectedVariantSpan.start - 200, selectedVariantSpan.end + 200);

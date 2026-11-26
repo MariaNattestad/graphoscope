@@ -38,6 +38,10 @@ export interface Example {
 	blurb: string;
 	/** What the calls cover, when not the whole genome. */
 	scope?: string;
+	/** The call sets of an example that loads several side by side, in the
+	 * manifest's order: the query menu shows each as an input that can be
+	 * switched off. */
+	callers?: { name: string; scope: string }[];
 	/** Manifest file under EXAMPLES_BASE. */
 	manifest: string;
 	graph: GraphId;
@@ -158,7 +162,12 @@ export const EXAMPLES: Example[] = [
 		caller: { name: 'vg call, pangenome-aware DeepVariant, our variant caller prototype' },
 		blurb:
 			'Three ways of calling variants with a pangenome, on the same reads. vg call genotypes the graph’s own sites and writes a gRef VCF. Pangenome-aware DeepVariant reads alignments surjected to GRCh38, with the pangenome as extra evidence, and reports on GRCh38 only. Our prototype calls from the reads on the graph, including alleles no haplotype has. Each caller has its own row in the read pileup.',
-		scope: 'chr20 only',
+		scope: 'vg call and DeepVariant calls on chr20 only',
+		callers: [
+			{ name: 'vg call', scope: 'chr20 only' },
+			{ name: 'pangenome-aware DeepVariant', scope: 'chr20 only · GRCh38 positions' },
+			{ name: 'our variant caller prototype', scope: 'whole genome' }
+		],
 		manifest: 'hg003/dataset-three.json',
 		graph: 'grch38',
 		graphLabel: 'HPRC v2.1, GRCh38-based: the graph on the main page',
@@ -181,6 +190,30 @@ export const EXAMPLES: Example[] = [
 				locus: 'chr20:2241100-2241500',
 				shows: 'nested',
 				note: 'vg call’s three heterozygous calls on sequence GRCh38 does not have, beside what the other two callers report there.'
+			},
+			{
+				label: 'A dense stretch',
+				locus: 'chr20:63731400-63731600',
+				shows: 'dense',
+				note: 'Twenty calls in 2 kb around ZGPAT, some shared with hundreds of haplotypes and some new.'
+			},
+			{
+				label: 'A new 1 bp insertion',
+				locus: 'chr20:5749480-5749650',
+				shows: 'novel',
+				note: 'A>AT at chr20:5,749,565: an insertion the reads carry and no pangenome haplotype does. Which callers report it?'
+			},
+			{
+				label: 'A new SNV in CFTR',
+				locus: 'chr7:117637370-117637570',
+				shows: 'novel',
+				note: 'G>A at chr7:117,637,467, within CFTR. Off chr20, so only our prototype has calls here.'
+			},
+			{
+				label: 'HLA-DRB1: calls inside an insertion',
+				locus: 'chr6:32584800-32585150',
+				shows: 'nested',
+				note: 'A hard region: calls on chr6_460_alt, sequence in the HLA-DRB cluster that GRCh38 does not have. Off chr20, so only our prototype has calls here.'
 			}
 		],
 		about: '/experimental/hg003'
