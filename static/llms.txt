@@ -12,6 +12,7 @@ Base URL: https://graphoscope.omgenomics.com/
 - [Reads and variant calls guide](https://graphoscope.omgenomics.com/experimental/guide): the supported formats and the software used to make them: what to bring to lay a sample's reads and calls over a graph (diagram, which files are optional, how to build and host them, and why the reads must be aligned to the graph you view). Static text, no parameters.
 - [Example datasets](https://graphoscope.omgenomics.com/experimental/examples): the hosted whole-genome examples for /experimental (HG003 called with vg call, with pangenome-aware DeepVariant and with our variant caller prototype on the main page's HPRC v2.1 GRCh38 graph; the query menu loads the three call sets side by side, each with a switch), each with loci picked to show calls inside insertions, structural variants and variants the pangenome does not have. Every card and locus is a plain `/experimental?dataset=…&locus=…` link.
 - [How the HG003 example was made](https://graphoscope.omgenomics.com/experimental/hg003): the pipeline (haplotype sampling from the full gRef graph, Giraffe to GAF, vg call and our variant caller prototype), what gRef coordinates are, the VCF tags each caller writes (vg call: ID, AT, LV, CH, PS, OP; pgcall: GRAPH, PH, NOVEL), and links to the work it rests on.
+- [gfaidx browser](https://graphoscope.omgenomics.com/gfaidx?index=chr21&locus=SOD1) (experimental): the locus browser over a [gfaidx](https://github.com/fawaz-dabbaghieh/gfaidx) index, with haplotypes named but queries much slower. See [/gfaidx-docs](https://graphoscope.omgenomics.com/gfaidx-docs).
 - [JSON endpoint](https://graphoscope.omgenomics.com/api?ref=grch38&locus=SMN1): the same query as numbers (node/link/walk counts, variant sites, fetch cost) without drawing anything. `/api` with no locus lists its parameters.
 
 ## Waiting for a page to finish
@@ -104,14 +105,25 @@ To check what loaded without reading the picture, wait for `done` and read `wind
 - `example`: `mlph` (bundled), `fly` (bundled), `gref` (bundled: a made-up insertion carried by some haplotypes, with nested variants and vg's `gref_` paths), `drb1`, `mt`, `plasmids`, `tiny`.
 - `url`: an http(s) URL of a GFA file. The server must send CORS headers.
 
-## View parameters (both pages)
+## gfaidx browser parameters (`/gfaidx`, experimental)
+
+Experimental, and about ten times slower than the locus browser: prefer the locus browser unless you need haplotype names. Building and hosting an index: https://graphoscope.omgenomics.com/gfaidx-docs
+
+- `index`: `chr21` (HPRC v2 PGGB chromosome 21, 242 named haplotypes, hosted; opens on SOD1), or the http(s) URL of a gfaidx-indexed graph with its sidecars beside it.
+- `path`: the path or walk whose coordinates `locus` is in, as `sample#haplotype#contig` (`CHM13#0#chr21`) or a sample. Default: a reference path.
+- `locus`: `contig:start-end` on that path, or a gene symbol on a CHM13 or GRCh38 path. At most 2 Mb. Each haplotype comes back as the stretch it has between the two ends.
+- `simplify`: as on the locus browser.
+
+`window.graphoscope.complexity.namedWalks` is the number of named haplotypes returned. `pin` takes their names.
+
+## View parameters (all pages)
 
 - `layout`: `stacked` (shown as Strands, the default), `classic` (Skyline), `assembly`, `fm3` (Untangled), `simple-force`, `flow`, `layered` (DAG), `radial`. The shown names work too.
 - `theme`: `dark` (default) | `light`. Light is for figures.
 - `color`: what node colour encodes: `coverage` (walks through the node; default), `bubbleSize`, `bubble`, `node`, `length`.
 - `genes`: `1` | `0`. Draw the gene track. Default `1`.
-- `labels`: `1` | `100` | `1kb` | `10kb` | `none`. Label nodes at least this long with their length (the sidebar's Length labels slider). Where labels would overlap, the longer node wins; zoom in with `range` to see more. Default `1kb`.
-- `exits`: `1` | `0`. Locus browser only: cues on haplotypes cut off at the window edge. Default `1`.
+- `labels`: `1` | `100` | `1kb` | `10kb` | `none`. Label nodes at least this long with their length (the sidebar's Length labels slider). Where labels would overlap, the longer node wins; zoom in with `range` to see more. Default `100`.
+- `exits`: `1` | `0`. Locus browser and `/gfaidx` only: cues on haplotypes cut off at the window edge. Default `1`.
 - `range`: `contig:start-end`. Zoom to this stretch of reference after layout.
 - `select`: a node id, as drawn or as in the graph that was queried (a node drawn inside a merged or folded one selects that one). Select it and open its inspector. The inspector gives a reference node its reference coordinates. A node off the reference has none, but gets a gRef coordinate (`chr1_1_alt:112–171`: its place on the gRef contig covering that inserted sequence, and where that contig branches off the reference) when one is known: from the graph's own `gref_` paths (a GFA exported from a gRef graph, e.g. `/gfa?example=gref&select=11`), or, on the hosted graphs, from a nested gRef VCF loaded with `calls` (nodes of its records, and invariant nodes between two records when exactly one walk fits between them). A drawn node standing for several original nodes lists them.
 - `pin`: a walk to trace: a sample name (pins all its haplotypes), `sample#haplotype`, a full `sample#haplotype#sequence` key, or `Walk 3` for the locus browser's anonymous walks. Repeat it to trace several.
@@ -130,6 +142,8 @@ As you change the view, the address bar is rewritten to match (defaults left out
 - Two layouts of the same locus: https://graphoscope.omgenomics.com/?ref=chm13&locus=LPA&layout=fm3
 - Zoomed in, with the alignment open: https://graphoscope.omgenomics.com/?ref=grch38&locus=HLA-A&range=chr6:29,942,000-29,943,500&msa=1
 - A haplotype traced on a bundled GFA: https://graphoscope.omgenomics.com/gfa?example=mlph&layout=strands&pin=HG00438#1
+- The same SOD1 region on a sample haplotype's own coordinates, that haplotype as the backbone (gfaidx, experimental): https://graphoscope.omgenomics.com/gfaidx?index=chr21&path=HG02486%231%23CM088205.1&locus=CM088205.1:29,322,146-29,342,901&pin=CHM13
+- Two named haplotypes through an insertion in SOD1, from a gfaidx index (experimental): https://graphoscope.omgenomics.com/gfaidx?index=chr21&locus=SOD1&pin=HG02486%231&pin=HG00321%231
 - Complexity numbers only: https://graphoscope.omgenomics.com/api?ref=grch38&locus=SMN1
 - A sample's reads, coverage and calls, with the pileup open: https://graphoscope.omgenomics.com/experimental?dataset=https://graphoscope-data.s3.us-west-2.amazonaws.com/hprc-v2.1/dataset.json&sample=HG002&locus=chr20:1559000-1562000&pileup=1
 - The same reads with a VCF's variants in the band above the genes: https://graphoscope.omgenomics.com/experimental?dataset=https://graphoscope-data.s3.us-west-2.amazonaws.com/hprc-v2.1/dataset-deepvariant.json&sample=HG002&locus=chr20:1559000-1562000&pileup=1
