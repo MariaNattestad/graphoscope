@@ -157,7 +157,7 @@ export const EXAMPLES: Example[] = [
 		sampleName: 'HG003',
 		caller: { name: 'vg call, pangenome-aware DeepVariant, our variant caller prototype' },
 		blurb:
-			'Three ways of calling variants with a pangenome, on the same reads. vg call genotypes the graph’s own sites and writes a gRef VCF. Pangenome-aware DeepVariant reads alignments surjected to GRCh38, with the pangenome as extra evidence, and reports on GRCh38 only. Our prototype calls from the reads on the graph, including alleles no haplotype has. Each caller has its own pair of rows in the read pileup.',
+			'Three ways of calling variants with a pangenome, on the same reads. vg call genotypes the graph’s own sites and writes a gRef VCF. Pangenome-aware DeepVariant reads alignments surjected to GRCh38, with the pangenome as extra evidence, and reports on GRCh38 only. Our prototype calls from the reads on the graph, including alleles no haplotype has. Each caller has its own row in the read pileup.',
 		scope: 'chr20 only',
 		manifest: 'hg003/dataset-three.json',
 		graph: 'grch38',
@@ -168,7 +168,7 @@ export const EXAMPLES: Example[] = [
 				label: 'A deletion and an insertion',
 				locus: 'chr20:63732300-63732400',
 				shows: 'dense',
-				note: 'A 3 bp deletion at chr20:63,732,344 and a 30 bp insertion beside it, with every caller’s two copies drawn above the reads.'
+				note: 'A 3 bp deletion at chr20:63,732,344 and a 30 bp insertion beside it, with every caller’s calls drawn above the reads.'
 			},
 			{
 				label: 'A 1.6 kb insertion',

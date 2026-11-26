@@ -17,7 +17,7 @@
 //
 // `calls` may instead be a list, to lay several callers' VCFs of one sample
 // side by side: `"calls": [{ "name": "vg call", "url": "a.vcf.gz" }, ...]`.
-// The first is the main one; each gets its own pair of rows in the pileup.
+// The first is the main one; each gets its own row in the pileup.
 //
 // URLs are relative to the manifest. `{contig}` in `reads` is replaced with the
 // queried contig, so alignments can be one file per chromosome; `readsContigs`

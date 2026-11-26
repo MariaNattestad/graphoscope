@@ -8,7 +8,7 @@ import { parseGfa } from '../gfa';
 import { buildMsaGrid } from '../graph/msa';
 import { parseCs, parseGaf, parseGafLine, type ReadAln } from './gaf';
 import { buildReadTrack, placeRead } from './model';
-import { callPosition, describeAllele, parseCalls, placeCalls } from './calls';
+import { callPosition, describeAllele, parseCalls, placeCalls, vcfGraphCall } from './calls';
 import { buildPileup, findDifferences } from './pileup';
 
 const gaf = (walk: string, start: number, end: number, cs: string, extra = '') =>
@@ -380,5 +380,69 @@ describe('query.wasm --reads', () => {
 	it('leaves base qualities out when asked', () => {
 		const parsed = parseGaf(query(['--reads', '/data/reads.db', '--no-quality']));
 		expect(parsed.reads[0].qual).toBe('');
+	});
+});
+
+describe('split reads and graph-call spelling', () => {
+	it('gives a read to the haplotype it fits best, or to neither on a tie', async () => {
+		const { assignReads, readDistance } = await import('./pileup');
+		const read = (spans: [number, number][]) =>
+			({ spans: spans.map(([c0, c1]) => ({ c0, c1, alt: false })) }) as unknown as import('./pileup').PileRead;
+		// Columns 0-3 shared, 4-6 only on path A, 7-9 shared; B goes round 4-6.
+		const a = Uint8Array.from([1, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
+		const b = Uint8Array.from([1, 1, 1, 1, 0, 0, 0, 1, 1, 1]);
+		const through = read([[2, 9]]);
+		const round = read([
+			[2, 4],
+			[7, 9]
+		]);
+		const short = read([[0, 3]]);
+		expect(readDistance(through, b)).toBe(3);
+		expect(readDistance(round, a)).toBe(3);
+		expect(assignReads(through, [a, b])).toBe(0);
+		expect(assignReads(round, [a, b])).toBe(1);
+		expect(assignReads(short, [a, b])).toBe(2);
+	});
+
+	it('spells a graph record from its walks when the record was left-aligned', () => {
+		// Nodes: s = ACGC, x = ATAC (the deleted one), e = GT. Reference s>x>e.
+		const seq: Record<string, string> = { s: 'ACGC', x: 'ATAC', e: 'GT' };
+		const call = vcfGraphCall(
+			{
+				key: 'k',
+				contig: 'chr1',
+				pos: 2,
+				id: '>s>e',
+				// Left-aligned by two bases: the text no longer starts at the last base of s.
+				ref: 'CGCAT',
+				alts: ['C'],
+				gt: [1, 0],
+				phased: true,
+				qual: 30,
+				gq: 30,
+				dp: 20,
+				graph: {
+					start: { id: 's', orient: '+' },
+					end: { id: 'e', orient: '+' },
+					walks: [
+						[
+							{ id: 's', orient: '+' },
+							{ id: 'x', orient: '+' },
+							{ id: 'e', orient: '+' }
+						],
+						[
+							{ id: 's', orient: '+' },
+							{ id: 'e', orient: '+' }
+						]
+					],
+					nest: null
+				}
+			},
+			(node, _o, off) => seq[node]?.[off] ?? null,
+			(node) => seq[node]?.length
+		);
+		expect(call?.alleles).toEqual(['CG', 'CATACG']);
+		expect(call?.vcf?.ref).toBe('CATACG');
+		expect(call?.phased).toBe(true);
 	});
 });

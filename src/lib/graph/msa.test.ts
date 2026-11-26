@@ -323,3 +323,13 @@ describe('buildMsaGrid — degenerate inputs', () => {
 		expect(a.blocks.length).toBe(0);
 	});
 });
+
+describe('groupGapAlts', () => {
+	it('keeps the nodes of one drawn node side by side', async () => {
+		const { groupGapAlts } = await import('./msa');
+		const group: Record<string, string> = { i1: 'X', i2: 'X', y: 'Y' };
+		// s is a small variant the drawing folds away: it stays with the node before it.
+		expect(groupGapAlts(['i1', 'y', 's', 'i2'], (id) => group[id] ?? null)).toEqual(['i1', 'i2', 'y', 's']);
+		expect(groupGapAlts(['i1', 's', 'y', 'i2'], (id) => group[id] ?? null)).toEqual(['i1', 's', 'i2', 'y']);
+	});
+});

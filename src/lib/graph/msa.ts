@@ -32,6 +32,9 @@ export interface MsaBlock {
 	colStart: number;
 	/** On the reference/backbone walk (vs. an alt/insertion node). */
 	isBackbone: boolean;
+	/** The node of the simplified graph on screen that holds this one, when
+	 * `groupOf` was given: consecutive blocks of one group are one drawn node. */
+	group?: string;
 	/** The clicked node — highlighted across every row. */
 	isSelected: boolean;
 	/** Reference coordinate at the block's left edge (backbone blocks only). */
@@ -102,6 +105,35 @@ export interface BuildOptions {
 	maxAltsPerGap?: number;
 	/** Alt nodes that are shown whatever the cap: the ones reads lie on. */
 	keepSegs?: ReadonlySet<string>;
+	/** The node drawn on screen that stands for a node of this graph (a merged or
+	 * folded one holds several), or null for a node the drawing leaves out. The
+	 * alt nodes of one drawn node are then kept side by side, in the place of the
+	 * first of them, and every block is tagged with its `group`. */
+	groupOf?: (segId: string) => string | null | undefined;
+}
+
+/**
+ * Keep the alt nodes that one drawn node holds together: each group goes where
+ * its first node is, with its nodes in the order they had. A node the drawing
+ * leaves out (a small variant folded into its neighbour) stays with the node
+ * before it.
+ */
+export function groupGapAlts(alts: string[], groupOf: (segId: string) => string | null | undefined): string[] {
+	if (alts.length < 3) return alts;
+	const order: string[] = [];
+	const members = new Map<string, string[]>();
+	let last: string | null = null;
+	for (const id of alts) {
+		const g: string = groupOf(id) ?? last ?? `:${id}`;
+		last = g;
+		let list = members.get(g);
+		if (!list) {
+			members.set(g, (list = []));
+			order.push(g);
+		}
+		list.push(id);
+	}
+	return order.flatMap((g) => members.get(g)!);
 }
 
 const COMPLEMENT: Record<string, string> = {
@@ -248,7 +280,8 @@ export function buildMsaGrid(gfa: Gfa, opts: BuildOptions): MsaGrid {
 		maxColumns = 6000,
 		maxRows = 300,
 		maxAltsPerGap = 24,
-		keepSegs
+		keepSegs,
+		groupOf
 	} = opts;
 
 	const empty = (note: string): MsaGrid => ({
@@ -429,7 +462,10 @@ export function buildMsaGrid(gfa: Gfa, opts: BuildOptions): MsaGrid {
 			}
 		}
 	}
-	for (let i = 0; i < gapAlts.length; i++) gapAlts[i] = orderGapAlts(gapAlts[i], gapRuns[i]);
+	for (let i = 0; i < gapAlts.length; i++) {
+		gapAlts[i] = orderGapAlts(gapAlts[i], gapRuns[i]);
+		if (groupOf) gapAlts[i] = groupGapAlts(gapAlts[i], groupOf);
+	}
 	// Ensure the selected alt node is always present, even if capped out (a fixed
 	// window shows only what's inside it).
 	if (selected && !fixedWindow && !selectedOnBackbone && !altSeen.has(selected)) {
@@ -446,6 +482,7 @@ export function buildMsaGrid(gfa: Gfa, opts: BuildOptions): MsaGrid {
 	let hasSequence = false;
 	let refCount = 0;
 	let altCount = 0;
+	let lastGroup: string | undefined;
 	const pushBlock = (segId: string, isBackbone: boolean, bb?: BackboneNode) => {
 		const seg = gfa.segments.get(segId);
 		const bpLen = seg?.length ?? 0;
@@ -453,9 +490,12 @@ export function buildMsaGrid(gfa: Gfa, opts: BuildOptions): MsaGrid {
 		if (seg?.seq && seg.seq.length > 0) hasSequence = true;
 		const simpleName = isBackbone ? `R${++refCount}` : `A${++altCount}`;
 		nameBySeg.set(segId, simpleName);
+		// A node the drawing leaves out belongs with the block before it.
+		const group = groupOf ? (groupOf(segId) ?? lastGroup ?? segId) : undefined;
+		lastGroup = group;
 		blocks.push({
 			segId, simpleName, bpLen, colStart: col,
-			isBackbone, isSelected: segId === selected,
+			isBackbone, isSelected: segId === selected, group,
 			refStart: bb?.refStart, contig: isBackbone ? contig ?? undefined : undefined
 		});
 		col += bpLen;

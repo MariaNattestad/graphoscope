@@ -154,6 +154,13 @@ export const PARAMS: ParamDoc[] = [
 			'How the pileup colours reads. `ref` (default): grey where a read matches the reference, base colours where it does not. `strand`: blue forward, pink reverse, gold on a pangenome allele.'
 	},
 	{
+		name: 'columns',
+		pages: ['experimental'],
+		values: 'graph | reference',
+		description:
+			'What gets columns in the pileup. `graph` (default): every node of the graph, so each allele has columns of its own. `reference`: reference-centric, alleles of up to 10 bp are drawn as marks on the reference columns (a coloured base, a deletion line, an insertion tick) and longer alleles keep their columns.'
+	},
+	{
 		name: 'mark',
 		pages: ['locus', 'gfa'],
 		values: 'contig:start-end,label (repeatable)',
@@ -277,6 +284,8 @@ export interface GraphViewParams {
 	squish?: boolean;
 	/** How the pileup colours reads. */
 	readcolor?: 'strand' | 'ref';
+	/** What gets columns in the pileup. */
+	columns?: 'graph' | 'reference';
 	marks: Mark[];
 }
 
@@ -351,6 +360,11 @@ export function parseParams(p: URLSearchParams, page: ParamPage): ParsedParams {
 		const c = v.toLowerCase();
 		if (c === 'strand' || c === 'ref') graph.readcolor = c;
 		else bad('readcolor', v, 'ref or strand');
+	}
+	if (known.has('columns') && (v = one('columns'))) {
+		const c = v.toLowerCase();
+		if (c === 'graph' || c === 'reference') graph.columns = c;
+		else bad('columns', v, 'graph or reference');
 	}
 	if ((v = one('labels'))) {
 		const min = parseLengthLabels(v);

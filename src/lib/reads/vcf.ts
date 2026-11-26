@@ -46,6 +46,8 @@ export interface VcfVariant {
 	/** The sample's allele indices (0 = REF, -1 missing); null with no sample column. */
 	gt: number[] | null;
 	phased: boolean;
+	/** The record's phase set (FORMAT/PS), when it has one. */
+	ps?: string;
 	/** The ALT alleles the sample carries (every ALT for a sites-only VCF). */
 	alleles: VcfAllele[];
 	zygosity: VcfZygosity;
@@ -246,6 +248,7 @@ export function parseVcfLine(line: string, sample: number): VcfVariant | null {
 
 	let gt: number[] | null = null;
 	let phased = false;
+	let ps: string | undefined;
 	let gq: number | null = null;
 	let dp: number | null = null;
 	if (sample >= 0 && f.length > 9 + sample) {
@@ -258,6 +261,7 @@ export function parseVcfLine(line: string, sample: number): VcfVariant | null {
 		const g = get('GT');
 		if (g == null) return null;
 		phased = g.includes('|');
+		ps = get('PS') ?? undefined;
 		gt = g.split(/[/|]/).map((a) => (a === '.' ? -1 : Number(a)));
 		const q = Number(get('GQ'));
 		gq = get('GQ') != null && Number.isFinite(q) ? q : null;
@@ -299,6 +303,7 @@ export function parseVcfLine(line: string, sample: number): VcfVariant | null {
 		filter,
 		gt,
 		phased,
+		ps,
 		alleles,
 		zygosity,
 		gq,

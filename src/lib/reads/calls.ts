@@ -33,6 +33,10 @@ export interface GraphCall {
 	depth: number;
 	/** Which of several call sets laid side by side the call is from. */
 	set?: number;
+	/** The record is phased (GT `0|1`): `alleles` are in haplotype order. `ps` is
+	 * its phase set, when the record names one. */
+	phased?: boolean;
+	ps?: string;
 	/** Set for a call read from a vg VCF record (placed by its graph coordinates):
 	 * the record's own CHROM:POS, its ID, and gRef nesting. */
 	vcf?: {
@@ -93,6 +97,8 @@ export function vcfGraphCall(
 		ref: string;
 		alts: string[];
 		gt: number[] | null;
+		phased?: boolean;
+		ps?: string;
 		qual: number | null;
 		gq: number | null;
 		dp: number | null;
@@ -134,12 +140,35 @@ export function vcfGraphCall(
 	}
 	if (inner != null) padded = v.ref.length === inner + 1;
 	else padded = new Set(seqs.map((a) => a.length)).size > 1 && seqs.every((a) => a[0] === lastA);
-	const spellAllele = (a: string) => (padded ? a : lastA + a) + firstB;
+	const spellText = (a: string) => (padded ? a : lastA + a) + firstB;
 	const present = v.gt.filter((i) => i >= 0);
 	if (present.length === 0) return null;
 	const oneCopy = present.length === 1;
 	const pick = oneCopy ? [present[0], present[0]] : [present[0], present[1]];
 	if (pick.every((i) => i === 0)) return null;
+	// The record's walks say what each allele is on the graph, so an allele is
+	// spelled from its walk's nodes when they can all be read. REF and ALT are
+	// the same bases unless the record was left-aligned afterwards: a deletion in
+	// a repeat is then written a few bases left of the site its walks name, and
+	// its text no longer lines up with that site.
+	const walkSeq = (i: number): string | null => {
+		const w = g.walks?.[i];
+		if (!w || w.length < 2) return null;
+		let q = '';
+		for (let k = 1; k < w.length - 1; k++) {
+			const len = nodeLen(w[k].id);
+			if (len == null) return null;
+			for (let o = 0; o < len; o++) {
+				const b = base(w[k].id, w[k].orient, o);
+				if (!b) return null;
+				q += b;
+			}
+		}
+		return lastA + q + firstB;
+	};
+	const fromWalks = new Map<number, string | null>([0, pick[0], pick[1]].map((i) => [i, walkSeq(i)]));
+	const useWalks = [...fromWalks.values()].every((q) => q != null);
+	const spellAllele = (i: number) => (useWalks ? fromWalks.get(i)! : spellText(seqs[i] ?? v.ref));
 	const nest = g.nest;
 	return {
 		key: `vcf:${v.key}`,
@@ -149,15 +178,17 @@ export function vcfGraphCall(
 		endNode: g.end.id,
 		endOrient: g.end.orient,
 		endOffset: 0,
-		alleles: [spellAllele(seqs[pick[0]] ?? v.ref), spellAllele(seqs[pick[1]] ?? v.ref)],
+		alleles: [spellAllele(pick[0]), spellAllele(pick[1])],
 		gq: v.gq ?? 0,
 		qual: v.qual ?? 0,
 		depth: v.dp ?? 0,
+		phased: !!v.phased && !oneCopy,
+		ps: v.ps,
 		vcf: {
 			contig: v.contig,
 			pos: v.pos,
 			id: v.id,
-			ref: spellAllele(v.ref),
+			ref: spellAllele(0),
 			oneCopy,
 			ch: nest ? nest.ch : null,
 			anchor:
@@ -194,6 +225,8 @@ export function vcfPositionCall(
 		ref: string;
 		alts: string[];
 		gt: number[] | null;
+		phased?: boolean;
+		ps?: string;
 		qual: number | null;
 		gq: number | null;
 		dp: number | null;
@@ -226,6 +259,8 @@ export function vcfPositionCall(
 		gq: v.gq ?? 0,
 		qual: v.qual ?? 0,
 		depth: v.dp ?? 0,
+		phased: !!v.phased && !oneCopy,
+		ps: v.ps,
 		vcf: { contig: v.contig, pos: v.pos, id: v.id, ref: spell(seqs[0]), oneCopy, ch: null, anchor: null }
 	};
 }
@@ -247,6 +282,8 @@ export function vcfExactCall(
 		ref: string;
 		alts: string[];
 		gt: number[] | null;
+		phased?: boolean;
+		ps?: string;
 		qual: number | null;
 		gq: number | null;
 		dp: number | null;
@@ -278,6 +315,8 @@ export function vcfExactCall(
 		gq: v.gq ?? 0,
 		qual: v.qual ?? 0,
 		depth: v.dp ?? 0,
+		phased: !!v.phased && !oneCopy,
+		ps: v.ps,
 		vcf: { contig: v.contig, pos: v.pos, id: v.id, ref: spell(seqs[0]), oneCopy, ch: null, anchor: null }
 	};
 }

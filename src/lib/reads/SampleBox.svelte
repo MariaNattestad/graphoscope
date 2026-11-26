@@ -208,7 +208,7 @@
 					{/each}
 				</ul>
 				<p class="hint">
-					Each caller's calls have their own pair of rows in the read pileup, and a tag in the list below.
+					Each caller's calls have their own row in the read pileup, and a tag in the list below.
 				</p>
 			{/if}
 			{#if onGraph.length > 0}

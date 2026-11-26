@@ -149,6 +149,8 @@ describe('parseParams', () => {
 		expect(pile.graph.squish).toBe(true);
 		expect(pile.graph.readcolor).toBe('strand');
 		expect(parse('readcolor=rainbow', 'experimental').warnings[0]).toMatch(/ref or strand/);
+		expect(parse('columns=reference', 'experimental').graph.columns).toBe('reference');
+		expect(parse('columns=igv', 'experimental').warnings[0]).toMatch(/graph or reference/);
 		expect(parse('layout=strands&gene=SMN1', 'experimental').warnings).toEqual([]);
 		expect(parse('dataset=https://h/d.json').warnings[0]).toMatch(/only applies to the \/experimental page/);
 	});

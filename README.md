@@ -79,7 +79,20 @@ onto the linear reference first, so what the graph knows is kept:
   reference and base-coloured where it does not, so a read on an alternate allele shows
   that allele's bases. Right-click a haplotype row and choose "Compare reads to this
   haplotype" to grey the reads along that haplotype instead; right-click the reference
-  row to go back. The gear at the panel's top right squishes the rows until every read
+  row to go back. Shift-click two or more haplotype rows to split the reads between
+  them: each read goes with the haplotype it fits best, and a strip above the reads
+  gives each group's share. The pileup opens on what the graph shows and then stays
+  put while the graph is panned or zoomed; hovering a node or a call in either view
+  marks it in the other, and a click in the graph moves the pileup only to something
+  that is not on screen there. Above the reads each caller has a row with two
+  halves, one per copy of the genome: a heterozygous call fills half the row's height, a
+  homozygous one all of it, a copy called as the reference is left empty, and phased
+  calls are joined along each half. The haplotype rows are the paths the reads fit best
+  (a dot before the count) and the most common ones. The **Reference-centric** button
+  (`columns=reference`) folds alleles of up to 10 bp onto the reference columns as
+  marks (a coloured base, a deletion line, an insertion tick), as a genome browser
+  draws them; longer alleles keep columns of their own. The
+  panel can go full screen. The gear at the panel's top right squishes the rows until every read
   is in view (`squish=1`) and switches to strand colours (`readcolor=strand`: blue
   forward, pink reverse, gold on a known alternate allele, a base coloured only where it
   differs from the graph walk the read was aligned to; the screenshots below use it).
@@ -232,7 +245,7 @@ A manifest names a dataset in one URL:
 
 `calls` can also be a list, to lay several callers' VCFs of one sample side by side:
 `"calls": [{ "name": "vg call", "url": "a.vcf.gz" }, { "name": "DeepVariant", "url": "b.vcf.gz" }]`.
-Each call set gets its own pair of rows in the read pileup and a switch in the Sample tab.
+Each call set gets its own row in the read pileup and a switch in the Sample tab.
 
 Reads are standard [GAF](https://github.com/vgteam/vg/blob/master/doc/static/GAF.md), and
 GAF-base is GBZ-base's own index for them, so the query stays what it was: a few range
@@ -522,7 +535,7 @@ copy.
 
 The view is in the link too: `layout`, `theme`, `color`, `genes`, `labels`, `exits`,
 `simplify`, `view`, `range` (zoom), `select`, `pin`, `msa`, `mark`, `chrome` and
-`size`, and on `/experimental` also `depth`, `pileup`, `squish` and `readcolor`. The address bar is rewritten as you change the view, the **Copy link**
+`size`, and on `/experimental` also `depth`, `pileup`, `squish`, `readcolor` and `columns`. The address bar is rewritten as you change the view, the **Copy link**
 button copies it, and exported PNGs embed it as a `Source` text chunk. The full
 reference, written for AI agents, is [`static/llms.txt`](static/llms.txt) (served at
 `/llms.txt`); the parameters themselves are defined in `src/lib/urlState.ts`.

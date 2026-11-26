@@ -146,6 +146,9 @@
 		sampleBaseline = 0,
 		calls = [],
 		activeCallKey = null,
+		hoverCallKey = null,
+		onHoverCall,
+		callHint,
 		onSelectCall,
 		refVariants = null,
 		refVariantsLabel = 'VCF',
@@ -257,6 +260,12 @@
 		/** Variant calls to mark on their nodes. */
 		calls?: CanvasCall[];
 		activeCallKey?: string | null;
+		/** A call to mark as under the pointer in another view. */
+		hoverCallKey?: string | null;
+		/** The call under the pointer here. */
+		onHoverCall?: (key: string | null) => void;
+		/** More to say in a call's tooltip. */
+		callHint?: (key: string) => string;
 		onSelectCall?: (key: string | null) => void;
 		/** Variants from a VCF, in reference coordinates: drawn in a band of their own
 		 * between the reference axis and the gene track. Null draws no band; empty
@@ -1316,7 +1325,16 @@
 			if (group.length === 1) {
 				const c = group[0].c;
 				const isActive = c.key === activeCallKey;
-				const r = isActive ? R + 2 : R;
+				const isHot = c.key === hoverCallKey;
+				const r = isActive || isHot ? R + 2 : R;
+				if (isHot) {
+					ctx.beginPath();
+					ctx.arc(x, y, r + 3.5, 0, Math.PI * 2);
+					ctx.strokeStyle = '#7dd3fc';
+					ctx.lineWidth = 2;
+					ctx.stroke();
+					ctx.lineWidth = 1.5;
+				}
 				ctx.beginPath();
 				ctx.arc(x, y, r, 0, Math.PI * 2);
 				ctx.fillStyle = lightMode ? '#ffffff' : '#0b0d12';
@@ -2497,6 +2515,7 @@
 		sampleBaseline;
 		calls;
 		activeCallKey;
+		hoverCallKey;
 		refVariants;
 		activeRefVariantKey;
 		untrack(() => draw());
@@ -2648,6 +2667,7 @@
 			onSelectSkip?.(skip);
 			onSelectExit?.(exit);
 		}
+		let hoveredCall: string | null = null;
 		function onPointerMove(e: PointerEvent) {
 			const rect = canvasEl!.getBoundingClientRect();
 			const px = e.clientX - rect.left;
@@ -2678,12 +2698,16 @@
 
 			// A call's dot sits on its strand, so it is probed before the strand.
 			const callHit = findCallAt(px, py);
+			if ((callHit?.key ?? null) !== hoveredCall) {
+				hoveredCall = callHit?.key ?? null;
+				onHoverCall?.(hoveredCall);
+			}
 			if (callHit) {
 				if (hoveredSegment !== null) {
 					setHovered(null);
 					draw();
 				}
-				hoverLabel = callHit.label;
+				hoverLabel = callHit.label + (callHint?.(callHit.key) ?? '');
 				canvasEl!.style.cursor = 'pointer';
 				return;
 			}
@@ -2744,6 +2768,10 @@
 			}
 		}
 		function onPointerLeave() {
+			if (hoveredCall !== null) {
+				hoveredCall = null;
+				onHoverCall?.(null);
+			}
 			const wasEmph = hoveredSegment !== null;
 			setHovered(null); // also clears hoverLabel
 			if (lastSkipKey !== null) {

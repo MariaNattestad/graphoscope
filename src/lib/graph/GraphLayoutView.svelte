@@ -498,6 +498,7 @@
 	// The pileup's own settings (its gear menu).
 	let pileupSquish = $state(untrack(() => initialView.squish) ?? false);
 	let pileupReadColor = $state<'strand' | 'ref'>(untrack(() => initialView.readcolor) ?? 'ref');
+	let pileupColumns = $state<'graph' | 'reference'>(untrack(() => initialView.columns) ?? 'graph');
 	const foldBp = $derived(showingAllNodes ? 0 : Math.max(50, sitesThreshold));
 	const readsTrack = $derived(
 		sample?.reads
@@ -723,6 +724,106 @@
 	/** Why the pileup shows less than the stretch it was pointed at, if it does. */
 	let pileupNote = $state('');
 	let pileupTimer: ReturnType<typeof setTimeout> | null = null;
+	// Where the pileup is: a stretch of reference, or a window around a node. It
+	// is set when the pileup opens and moves only when asked to: by a click on a
+	// node or a call that is not on screen in the pileup, by "Show reads", by the
+	// pileup's own "Graph view" button, or by a new locus. Panning or zooming
+	// the graph leaves it where it is.
+	type PileAnchor = { kind: 'range'; start: number; end: number } | { kind: 'node'; seg: string };
+	let pileupAnchor = $state<PileAnchor | null>(null);
+	/** A node or a call the pileup is asked to bring on screen. */
+	let pileFocus = $state<{ segIds?: string[]; callKey?: string; nonce: number } | null>(null);
+	let pileNonce = 0;
+	/** What the pileup has on screen, and in its window off screen. */
+	let pileVisible = $state.raw<{
+		segs: Set<string>;
+		calls: Set<string>;
+		windowSegs: Set<string>;
+		windowCalls: Set<string>;
+	} | null>(null);
+	// The node and the call under the pointer in the pileup, and the call under
+	// the pointer in the graph: each is marked in the other view.
+	let pileHoverSeg = $state<string | null>(null);
+	let pileHoverCall = $state<string | null>(null);
+	let graphHoverCall = $state<string | null>(null);
+	const fullIdsOf = (shown: string) => gfa.segments.get(shown)?.members ?? [shown];
+	const pileHoverShown = $derived.by(() => {
+		if (!pileHoverSeg) return null;
+		const shown = gfa.segments.has(pileHoverSeg) ? pileHoverSeg : fullToShown.get(pileHoverSeg);
+		return shown ? new Set([shown]) : null;
+	});
+	const pileGroupOf = $derived.by(() => {
+		const m = fullToShown;
+		return (id: string) => m.get(id) ?? null;
+	});
+	const rangeAnchor = (start: number, end: number): PileAnchor => ({ kind: 'range', start, end });
+	const callAnchor = (c: { refStart: number | null; refEnd: number | null; call: { startNode: string } }): PileAnchor =>
+		c.refStart != null
+			? rangeAnchor(c.refStart - 200, (c.refEnd ?? c.refStart + 1) + 200)
+			: { kind: 'node', seg: c.call.startNode };
+	/** Where the pileup opens, from what is in view and selected now. */
+	function pileupAnchorNow(): PileAnchor | null {
+		if (viewRange && viewFitsMsa) return rangeAnchor(viewRange.start, viewRange.end);
+		if (selectedCall) return callAnchor(selectedCall);
+		if (selectedVariantSpan) return rangeAnchor(selectedVariantSpan.start - 200, selectedVariantSpan.end + 200);
+		if (msaSelected) return { kind: 'node', seg: msaSelected };
+		if (askedRange && askedRange.end - askedRange.start <= limits.maxMsaColumns)
+			return rangeAnchor(askedRange.start, askedRange.end);
+		return null;
+	}
+	/** The selection changed: move the pileup only when what was picked is not on
+	 * screen there. In its window but off screen, it is panned to. */
+	function pileupGoTo() {
+		const vis = pileVisible;
+		if (selectedCall) {
+			const key = selectedCall.call.key;
+			if (vis?.calls.has(key)) return;
+			pileFocus = { callKey: key, nonce: ++pileNonce };
+			if (!vis?.windowCalls.has(key)) pileupAnchor = callAnchor(selectedCall);
+		} else if (selectedVariantSpan) {
+			const { start, end } = selectedVariantSpan;
+			if (!pileupRegion || start < pileupRegion.start || end > pileupRegion.end)
+				pileupAnchor = rangeAnchor(start - 200, end + 200);
+		} else if (selected) {
+			const ids = fullIdsOf(selected);
+			if (ids.some((id) => vis?.segs.has(id))) return;
+			pileFocus = { segIds: [...ids], nonce: ++pileNonce };
+			if (!ids.some((id) => vis?.windowSegs.has(id)) && msaSelected) pileupAnchor = { kind: 'node', seg: msaSelected };
+		}
+	}
+	let lastPileSel = '';
+	$effect(() => {
+		const sig = `${selectedCallKey}|${selected}|${selectedVariantKey}`;
+		untrack(() => {
+			if (sig === lastPileSel) return;
+			lastPileSel = sig;
+			if (pileupOpen) pileupGoTo();
+		});
+	});
+	// A new locus: the pileup goes with it.
+	let lastAsked = '';
+	$effect(() => {
+		const sig = askedRange ? `${askedRange.start}-${askedRange.end}` : '';
+		untrack(() => {
+			if (sig === lastAsked) return;
+			const first = lastAsked === '';
+			lastAsked = sig;
+			if (!pileupOpen || first) return;
+			pileFocus = null;
+			pileupAnchor =
+				askedRange && askedRange.end - askedRange.start <= limits.maxMsaColumns
+					? rangeAnchor(askedRange.start, askedRange.end)
+					: null;
+		});
+	});
+	/** Move the pileup to what the graph shows (the middle of it, when that is too wide). */
+	function pileupMatchGraph() {
+		if (!viewRange) return;
+		const mid = (viewRange.start + viewRange.end) / 2;
+		const half = Math.min(viewRange.end - viewRange.start, limits.maxMsaColumns) / 2;
+		pileFocus = null;
+		pileupAnchor = rangeAnchor(Math.round(mid - half), Math.round(mid + half));
+	}
 	/** A new stretch is about to be given to the pileup: the page is not done. */
 	let pileupPending = $state(false);
 	/** Reads the pileup is given at most. Past this the stretch is narrowed: at the
@@ -731,24 +832,25 @@
 	const PILEUP_READ_BP = 150;
 	$effect(() => {
 		if (!pileupOpen) return;
+		const anchor = pileupAnchor;
+		if (!anchor) {
+			// Opened before there was anything to open on: take the first there is.
+			const now = pileupAnchorNow();
+			if (now) pileupAnchor = now;
+			return;
+		}
 		// The depth decides how wide a stretch can be loaded: wait for it, or a
 		// 25,000× stretch is asked for in full before anything says to narrow it.
 		if (sample?.coverageStatus === 'loading') return;
-		const call = selectedCall ?? (selectedVariantSpan ? { refStart: selectedVariantSpan.start, refEnd: selectedVariantSpan.end } : null);
-		const asked =
-			askedRange && !msaSelected && askedRange.end - askedRange.start <= limits.maxMsaColumns ? askedRange : null;
-		const node = pileupNodeWindow && pileupNodeWindow.seg === msaSelected ? pileupNodeWindow : null;
-		const onView = !!viewRange && viewFitsMsa;
-		let next = onView
-			? { start: viewRange!.start, end: viewRange!.end }
-			: call?.refStart != null
-				? { start: call.refStart - 200, end: (call.refEnd ?? call.refStart + 1) + 200 }
+		const node =
+			anchor.kind === 'node' && pileupNodeWindow && pileupNodeWindow.seg === anchor.seg ? pileupNodeWindow : null;
+		let next =
+			anchor.kind === 'range'
+				? { start: anchor.start, end: anchor.end }
 				: node
 					? { start: node.start, end: node.end }
-					: asked
-						? { start: asked.start, end: asked.end }
-						: null;
-		const onNode = !onView && call?.refStart == null && !!node;
+					: null;
+		const onNode = anchor.kind === 'node';
 		let note = '';
 		const depth = coverageTrack?.baseline ?? 0;
 		if (next && depth > 0) {
@@ -774,10 +876,16 @@
 			pileupPending = false;
 		}, 180);
 	});
-	function openPileup() {
+	function openPileup(at?: PileAnchor) {
 		msaOpen = false;
 		msaRegion = null;
 		pileupOpen = true;
+		pileupAnchor = at ?? pileupAnchorNow();
+		pileFocus = selectedCall
+			? { callKey: selectedCall.call.key, nonce: ++pileNonce }
+			: selected && !(viewRange && viewFitsMsa)
+				? { segIds: [...fullIdsOf(selected)], nonce: ++pileNonce }
+				: null;
 		// Reads need more rows than the alignment view's haplotypes.
 		msaHeight = Math.max(msaHeight, 440);
 		if (!msaGfa && discoAvailable && !discoLoading) onRequestDiscoGraph?.();
@@ -1982,6 +2090,7 @@
 			pileup: pileupOpen ? '1' : null,
 			squish: pileupSquish ? '1' : null,
 			readcolor: pileupReadColor === 'ref' ? null : pileupReadColor,
+			columns: pileupColumns === 'graph' ? null : pileupColumns,
 			depth: showDepth ? null : '0',
 			select: selected,
 			pin: pinsApplied ? (pinnedKeys.length ? pinnedKeys.map(pinName) : null) : (initialView.pin ?? null),
@@ -2190,6 +2299,9 @@
 		if (showSequence && seg?.seq) {
 			parts.push(seg.seq.length > 40 ? `${seg.seq.slice(0, 40)}…` : seg.seq);
 		}
+		// With the pileup open: what a click on this node would do there.
+		if (pileupOpen && pileVisible && !fullIdsOf(segId).some((id) => pileVisible!.segs.has(id)))
+			parts.push('click to show it in the reads');
 		return parts.join(' · ') || segId;
 	}
 
@@ -2845,8 +2957,11 @@
 						nodeLabels={msaNames}
 						{flashSegment}
 						{flashNonce}
-						{glowSegments}
+						glowSegments={pileHoverShown ?? glowSegments}
 						{glowGreenSegments}
+						hoverCallKey={pileHoverCall}
+						onHoverCall={(k) => (graphHoverCall = k)}
+						callHint={(k) => (pileupOpen && pileVisible && !pileVisible.calls.has(k) ? ' · click to show it in the reads' : '')}
 						discoActive={traceActive}
 						onReady={(api) => (canvasApi = api)}
 						showResetButton={bare}
@@ -3043,8 +3158,16 @@
 							calls={siteCalls}
 							{callSets}
 							activeCallKey={selectedCallKey}
-							selectedSegId={msaSelected}
-							selectedSegIds={msaSelected && selected ? (gfa.segments.get(selected)?.members ?? null) : null}
+							anchorSegId={pileupAnchor?.kind === 'node' ? pileupAnchor.seg : null}
+							selectedSegIds={selected ? fullIdsOf(selected) : null}
+							groupOf={pileGroupOf}
+							focus={pileFocus}
+							hoverSegIds={hoveredNode ? fullIdsOf(hoveredNode) : null}
+							hoverCallKey={graphHoverCall}
+							onHoverNode={(id) => (pileHoverSeg = id)}
+							onHoverCall={(k) => (pileHoverCall = k)}
+							onVisible={(v) => (pileVisible = v)}
+							onMatchGraph={pileupMatchGraph}
 							region={pileupRegion}
 							regionNote={pileupNote}
 							readsLoading={sample.readsStatus === 'loading' || (readsOnDemand && pileupPending)}
@@ -3054,11 +3177,16 @@
 							fullGraphBlocked={!msaGfa && !discoAvailable}
 							bind:squish={pileupSquish}
 							bind:readColor={pileupReadColor}
+							bind:columns={pileupColumns}
 							onClose={() => {
 								pileupOpen = false;
 								pileupRegion = null;
 								pileupReadsRegion = null;
 								pileupNodeWindow = null;
+								pileupAnchor = null;
+								pileVisible = null;
+								pileHoverSeg = null;
+								pileHoverCall = null;
 							}}
 							onNodeFlash={flashGraphNode}
 							onReadSelect={(r) => (tracedRead = r)}
@@ -3087,7 +3215,7 @@
 							walksUnavailable={!msaGfa && !discoAvailable}
 							onShowReads={() => {
 								focusCall(selectedCall.call.key, true);
-								openPileup();
+								openPileup(callAnchor(selectedCall));
 							}}
 						/>
 					</div>
@@ -3111,7 +3239,9 @@
 							hasReads={!!sample && sample.readsStatus !== 'none'}
 							onShowReads={() => {
 								focusVariant(selectedVariant.key, true);
-								openPileup();
+								if (selectedVariantSpan)
+									openPileup(rangeAnchor(selectedVariantSpan.start - 200, selectedVariantSpan.end + 200));
+								else openPileup();
 							}}
 						/>
 					</div>
