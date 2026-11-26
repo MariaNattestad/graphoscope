@@ -91,7 +91,13 @@ onto the linear reference first, so what the graph knows is kept:
   (a dot before the count) and the most common ones. The **Reference-centric** button
   (`columns=reference`) folds alleles of up to 10 bp onto the reference columns as
   marks (a coloured base, a deletion line, an insertion tick), as a genome browser
-  draws them; longer alleles keep columns of their own. The
+  draws them; longer alleles keep columns of their own, and so does a short node
+  that cannot be read left to right on the reference columns (in a repeat, one node
+  may both stand in for a reference base and begin an insertion beside it). Folding
+  never changes the bases a read or a call spells. A node off the reference is shown
+  on the strand the haplotypes read it on, and one insertion is drawn on the graph's
+  node for it whichever caller stated it, when its record puts it within 48 reference
+  nodes of that node along a repeat. The
   panel can go full screen. The gear at the panel's top right squishes the rows until every read
   is in view (`squish=1`) and switches to strand colours (`readcolor=strand`: blue
   forward, pink reverse, gold on a known alternate allele, a base coloured only where it

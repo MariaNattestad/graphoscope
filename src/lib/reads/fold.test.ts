@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { parseGfa } from '../gfa';
 import { buildMsaGrid, type MsaGrid } from '../graph/msa';
-import { foldSmallAlleles } from './fold';
+import { foldPlacement, foldSmallAlleles, spellOnColumns } from './fold';
 import { buildPileup, relevantRows, type PileRead } from './pileup';
 import type { PlacedRead } from './model';
 
@@ -110,6 +110,106 @@ describe('foldSmallAlleles', () => {
 		// One unbroken run: the SNV's column is covered.
 		expect(pile.depth[colOf('r1')]).toBe(1);
 		expect(pile.mismatch[2][colOf('r1')]).toBe(1);
+	});
+});
+
+/** A grid from `R:id:SEQ` / `A:id:SEQ` in column order, for folding without a GFA. */
+function bare(spec: string[], links: [string, string][]) {
+	let col = 0;
+	const seqs: string[] = [];
+	const blocks = spec.map((s) => {
+		const [kind, segId, seq] = s.split(':');
+		const b = { segId, simpleName: segId, bpLen: seq.length, colStart: col, isBackbone: kind === 'R', isSelected: false };
+		col += seq.length;
+		seqs.push(seq);
+		return b;
+	});
+	const grid = { blocks, rows: [], totalBp: col } as unknown as MsaGrid;
+	return { grid, seqs, links: links.map(([from, to]) => ({ from, to, fromOrient: '+', toOrient: '+' })), colSeq: seqs.join('') };
+}
+const folded = (g: ReturnType<typeof bare>) => {
+	const f = foldSmallAlleles(g.grid, g.seqs, g.links, { maxBp: 10 });
+	const at = new Map(g.grid.blocks.map((b, i) => [b.segId, g.seqs[i]]));
+	return { f, colSeq: f.grid.blocks.map((b) => at.get(b.segId)).join(''), col: (id: string) => f.grid.blocks.find((b) => b.segId === id)!.colStart };
+};
+
+describe('folding in a repeat', () => {
+	it('puts a folded piece of an insertion before the pieces that keep their columns', () => {
+		// AC [T][GGGGGGGGGGGG] CA: the insertion T + 12 G in two nodes; only T is short
+		// enough to fold. chr20:63,101,701 C>CCCTCTCTCTC in HPRC v2.1.
+		const g = bare(['R:a:AC', 'A:x:T', 'A:y:GGGGGGGGGGGG', 'R:b:CA'], [['a', 'x'], ['x', 'y'], ['y', 'b'], ['x', 'b'], ['a', 'b']]);
+		const { f, colSeq, col } = folded(g);
+		expect([...f.folds.keys()]).toEqual(['x']);
+		// T goes in before y's columns, not after them at the start of b.
+		expect(f.folds.get('x')!.ins).toEqual({ col: col('y'), from: 0, to: 1 });
+		const whole = { spans: [[0, g.grid.totalBp]] as [number, number][], subs: [], dels: [], ins: [] };
+		expect(spellOnColumns(whole, g.colSeq)).toBe('ACTGGGGGGGGGGGGCA');
+		expect(spellOnColumns(foldPlacement(f, whole), colSeq)).toBe('ACTGGGGGGGGGGGGCA');
+	});
+
+	it('leaves a node on its own columns when it cannot read left to right on the reference', () => {
+		// C [A] [CCCCCCCCCCCC] T G: A stands in for T (it leads on to G) and is also the
+		// first base of an insertion before T. chr20:63,693,719 C>CACC in HPRC v2.1.
+		const g = bare(
+			['R:c:C', 'A:A:A', 'A:k:CCCCCCCCCCCC', 'R:t:T', 'R:g:G'],
+			[['c', 'A'], ['A', 'g'], ['A', 'k'], ['k', 't'], ['c', 't'], ['t', 'g']]
+		);
+		const { f, colSeq } = folded(g);
+		expect(f.folds.has('A')).toBe(false);
+		const path = { spans: [[0, 15]] as [number, number][], subs: [], dels: [], ins: [] };
+		expect(spellOnColumns(foldPlacement(f, path), colSeq)).toBe(spellOnColumns(path, g.colSeq));
+	});
+
+	it('folds only the inserted bases a placement runs through', () => {
+		// A site that begins on the last base of an inserted node.
+		const g = bare(['R:a:AC', 'A:i:TT', 'R:b:GG'], [['a', 'i'], ['i', 'b'], ['a', 'b']]);
+		const { f } = folded(g);
+		const q = foldPlacement(f, { spans: [[3, 6]] as [number, number][], subs: [], dels: [], ins: [] });
+		expect(q.ins).toEqual([{ col: 2, seq: 'T' }]);
+		expect(q.spans).toEqual([[2, 4]]);
+	});
+
+	const read = (pieces: [string, number, number][], orient: '+' | '-', extra: Partial<PlacedRead> = {}): PlacedRead =>
+		({
+			aln: { name: 'r', mapq: 60, len: 10 },
+			pieces: pieces.map(([id, start, end]) => ({ id, orient, start, end })),
+			subs: [],
+			ins: [],
+			dels: [],
+			...extra
+		}) as unknown as PlacedRead;
+
+	it("keeps a read's own changes on folded inserted bases", () => {
+		const g = bare(['R:a:AC', 'A:i:TTT', 'R:b:GG'], [['a', 'i'], ['i', 'b'], ['a', 'b']]);
+		const { f } = folded(g);
+		const pile = buildPileup(
+			f.grid.blocks,
+			new Set(),
+			[
+				read([['a', 0, 2], ['i', 0, 3], ['b', 0, 2]], '+', {
+					subs: [{ id: 'i', pos: 1, ref: 'T', alt: 'G', q: 30 }],
+					dels: [{ id: 'i', start: 2, end: 3 }],
+					ins: [{ id: 'i', pos: 1, seq: 'AA', clip: false }]
+				} as unknown as Partial<PlacedRead>)
+			],
+			400,
+			undefined,
+			f.folds
+		);
+		// T, its own AA, G for the second T, and the third T deleted.
+		expect(pile.reads[0].ins).toEqual([{ col: 2, seq: 'TAAG', clip: false }]);
+	});
+
+	it('lists the folded pieces of an insertion left to right for a reverse-strand read', () => {
+		// AC [TA][CA] GG, both pieces folded onto the boundary before GG.
+		const g = bare(
+			['R:a:AC', 'A:i1:TA', 'A:i2:CA', 'R:b:GG'],
+			[['a', 'i1'], ['i1', 'i2'], ['i2', 'b'], ['a', 'i2'], ['i1', 'b'], ['a', 'b']]
+		);
+		const { f } = folded(g);
+		expect([...f.folds.keys()].sort()).toEqual(['i1', 'i2']);
+		const pile = buildPileup(f.grid.blocks, new Set(), [read([['b', 0, 2], ['i2', 0, 2], ['i1', 0, 2], ['a', 0, 2]], '-')], 400, undefined, f.folds);
+		expect(pile.reads[0].ins.map((q) => q.seq)).toEqual(['TA', 'CA']);
 	});
 });
 

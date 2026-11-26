@@ -444,5 +444,7 @@ describe('split reads and graph-call spelling', () => {
 		expect(call?.alleles).toEqual(['CG', 'CATACG']);
 		expect(call?.vcf?.ref).toBe('CATACG');
 		expect(call?.phased).toBe(true);
+		// The walks' nodes, for the pileup to keep columns for.
+		expect([...(call?.nodes ?? [])].sort()).toEqual(['e', 's', 'x']);
 	});
 });

@@ -92,6 +92,7 @@ export function buildPileup(
 		const subs: PileRead['subs'] = [];
 		const ins: PileRead['ins'] = [];
 		const dels: PileRead['dels'] = [];
+		const loosed: PileRead['ins'] = [];
 		for (const p of read.pieces) {
 			const f = fold?.get(p.id);
 			if (f) {
@@ -100,10 +101,31 @@ export function buildPileup(
 				for (const s of read.subs) if (s.id === p.id) own.set(s.pos, s.alt);
 				const gone = new Uint8Array(f.seq.length);
 				for (const d of read.dels) if (d.id === p.id) gone.fill(1, d.start, d.end);
+				// The read's own insertions, by the base of the node they come before.
+				const added = new Map<number, string>();
+				for (const s of read.ins) {
+					if (s.id !== p.id) continue;
+					if (s.clip) {
+						const c = s.pos < f.cols.length ? f.cols[s.pos] : -1;
+						ins.push({ col: c >= 0 ? c : (f.ins?.col ?? f.c1), seq: s.seq, clip: true });
+					} else added.set(s.pos, (added.get(s.pos) ?? '') + s.seq);
+				}
 				let any = false;
-				for (let j = p.start; j < p.end; j++) {
+				// The allele's bases with no column, as this read has them: with its own
+				// substitutions, deletions and insertions among them.
+				let loose = '';
+				for (let j = p.start; j <= p.end; j++) {
+					const more = added.get(j);
+					if (more) {
+						if (f.ins && j >= f.ins.from && j <= f.ins.to) loose += more;
+						else ins.push({ col: j < f.cols.length ? f.cols[j] : f.c1, seq: more, clip: false });
+					}
+					if (j === p.end) break;
 					const c = f.cols[j];
-					if (c < 0) continue;
+					if (c < 0) {
+						if (!gone[j]) loose += own.get(j) ?? f.seq[j];
+						continue;
+					}
 					any = true;
 					const last = spans[spans.length - 1];
 					if (last && last.c1 === c && !last.alt) last.c1 = c + 1;
@@ -118,16 +140,7 @@ export function buildPileup(
 					if (base !== f.refAt[j]) subs.push({ col: c, base, q: -1 });
 				}
 				if (f.dels.length && p.start <= f.delAt && p.end >= f.delAt) for (const [c0, c1] of f.dels) dels.push({ c0, c1 });
-				if (f.ins) {
-					const a = Math.max(p.start, f.ins.from);
-					const b = Math.min(p.end, f.ins.to);
-					if (b > a) ins.push({ col: f.ins.col, seq: f.seq.slice(a, b), clip: false });
-				}
-				for (const s of read.ins)
-					if (s.id === p.id) {
-						const c = s.pos < f.cols.length ? f.cols[s.pos] : -1;
-						ins.push({ col: c >= 0 ? c : (f.ins?.col ?? f.c1), seq: s.seq, clip: s.clip });
-					}
+				if (loose && f.ins) loosed.push({ col: f.ins.col, seq: loose, clip: false });
 				if (first && any) {
 					reverse = p.orient === '-';
 					first = false;
@@ -147,6 +160,10 @@ export function buildPileup(
 			}
 		}
 		if (spans.length === 0) continue;
+		// Folded insertions that go in at one place (an insertion the graph spells
+		// in several nodes) are listed left to right; a read on the reverse strand
+		// meets its nodes right to left.
+		ins.push(...(reverse ? loosed.reverse() : loosed));
 		spans.sort((a, b) => a.c0 - b.c0);
 		for (const s of read.subs) {
 			const b = byId.get(s.id);

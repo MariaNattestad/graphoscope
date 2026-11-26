@@ -10,7 +10,7 @@
 	import { baseThemeDark, baseThemeLight, baseFill } from '../graph/colors';
 	import { limits } from '../limits.svelte';
 	import { findDifferences, buildPileup, assignReads, relevantRows, type PileRead } from './pileup';
-	import { foldSmallAlleles, foldPlacement, foldCol, foldRun } from './fold';
+	import { foldSmallAlleles, foldPlacement, foldCol, foldRun, spellOnColumns } from './fold';
 	import type { PlacedRead } from './model';
 	import type { SiteCall } from './calls';
 	import { callSetColor } from './sample';
@@ -117,11 +117,13 @@
 	const hasTarget = $derived(!!region || !!anchorSegId);
 	const usable = $derived(!!gfa && gfa.reduced === undefined);
 
-	/** Nodes the reads lie on: an allele with reads is shown even where a site
-	 * has more alleles than the layout otherwise keeps. */
+	/** Nodes the reads lie on, and those the calls name: an allele with reads or a
+	 * call is shown even where a site has more alleles than the layout otherwise keeps. */
 	const readSegs = $derived.by(() => {
 		const set = new Set<string>();
 		for (const r of placed) for (const p of r.pieces) set.add(p.id);
+		// And the nodes a call's own walks name: its alleles are drawn on them.
+		for (const c of calls) for (const n of c.call.nodes ?? []) set.add(n);
 		if (anchorSegId) set.add(anchorSegId);
 		return set;
 	});
@@ -140,22 +142,43 @@
 			: null
 	);
 	const fullOk = $derived(!!fullGrid && !fullGrid.note && fullGrid.blocks.length > 0);
-	/** Blocks whose reference row reads the node's reverse strand. */
-	function reversedOf(g: MsaGrid): Set<string> {
+	/**
+	 * The bases each block's columns hold: the node as the reference reads it, and
+	 * for a node off the reference as the haplotypes through it do (most of them,
+	 * when they disagree). An insertion the graph stores on its reverse strand is
+	 * then shown, and matched with calls, as the bases it adds to the reference.
+	 */
+	function seqsOf(g: MsaGrid): string[] {
+		const ref = g.rows.find((r) => r.isReference) ?? g.rows[0];
+		return g.blocks.map((b, i) => {
+			const fwd = (gfa?.segments.get(b.segId)?.seq ?? '').toUpperCase();
+			if (ref?.cells[i]) return ref.cells[i]!;
+			const votes = new Map<string, number>();
+			for (const r of g.rows) {
+				const cell = r.cells[i];
+				if (cell) votes.set(cell, (votes.get(cell) ?? 0) + r.multiplicity);
+			}
+			let best = fwd;
+			let n = votes.get(fwd) ?? 0;
+			for (const [cell, v] of votes)
+				if (v > n) {
+					best = cell;
+					n = v;
+				}
+			return best;
+		});
+	}
+	/** Blocks whose columns read the node's reverse strand. */
+	function reversedOf(g: MsaGrid, seqs: string[]): Set<string> {
 		const set = new Set<string>();
-		const ref = g.rows[0];
 		g.blocks.forEach((b, i) => {
-			const cell = ref?.cells[i];
 			const seq = gfa?.segments.get(b.segId)?.seq;
-			if (cell && seq && cell !== seq.toUpperCase()) set.add(b.segId);
+			if (seqs[i] && seq && seqs[i] !== seq.toUpperCase()) set.add(b.segId);
 		});
 		return set;
 	}
-	/** The bases each block's columns hold. */
-	const seqsOf = (g: MsaGrid): string[] =>
-		g.blocks.map((b, i) => g.rows[0]?.cells[i] || (gfa?.segments.get(b.segId)?.seq ?? '').toUpperCase());
-	const fullReversed = $derived(fullGrid && fullOk && gfa ? reversedOf(fullGrid) : new Set<string>());
 	const fullSeqs = $derived(fullGrid && fullOk && gfa ? seqsOf(fullGrid) : ([] as string[]));
+	const fullReversed = $derived(fullGrid && fullOk && gfa ? reversedOf(fullGrid, fullSeqs) : new Set<string>());
 	// Reference-centric columns: alleles this short, replacing this little of the
 	// reference, are marks on the reference columns. Longer ones keep their columns.
 	const FOLD_MAX_BP = 10;
@@ -173,8 +196,13 @@
 		untrack(() => onNodeWindow?.(w && seg ? { seg, start: w.start, end: w.end } : null));
 	});
 
-	const reversed = $derived(folded && grid && gfa ? reversedOf(grid) : fullReversed);
-	const blockSeqs = $derived(folded && grid && gfa ? seqsOf(grid) : fullSeqs);
+	// The columns kept hold what they held before the folding.
+	const blockSeqs = $derived.by(() => {
+		if (!folded || !grid || !fullGrid) return fullSeqs;
+		const at = new Map(fullGrid.blocks.map((b, i) => [b.segId, i]));
+		return grid.blocks.map((b) => fullSeqs[at.get(b.segId) ?? -1] ?? '');
+	});
+	const reversed = $derived(fullReversed);
 	/** The base in every column, the blocks' sequences end to end. */
 	const colSeq = $derived(blockSeqs.map((q, i) => q.padEnd(grid?.blocks[i].bpLen ?? 0, 'N')).join(''));
 
@@ -464,7 +492,10 @@
 		if (!f || !grid) return fullBands;
 		return fullBands.map((band) => {
 			const c0 = foldCol(f, band.c0);
-			const c1 = Math.max(c0 + 1, foldRun(f, [band.c0, band.c1])[1]);
+			// The site's last column where it is kept; nodes folded inside the site
+			// may lie on reference columns past it.
+			const end = f.colMap[band.c1 - 1];
+			const c1 = Math.max(c0 + 1, end >= 0 ? end + 1 : foldRun(f, [band.c0, band.c1])[1]);
 			const runs: [number, number][] = [];
 			for (const blk of grid.blocks) {
 				if (!blk.isBackbone) continue;
@@ -504,6 +535,7 @@
 			}));
 			foldedTb = { tb: ftb, edges: blockEdges(ftb, gfa.links) };
 		}
+		const fullColSeq = tb.map((b) => b.seq).join('');
 		const bb = new Uint8Array(grid.totalBp);
 		for (const b of grid.blocks) if (b.isBackbone) bb.fill(1, b.colStart, b.colStart + b.bpLen);
 		const tracks = callBands.map((band, at) => {
@@ -515,14 +547,15 @@
 				// Reference-centric: through a folded node, along the reference with its marks.
 				if (!folded) return p;
 				const q = foldPlacement(folded, p);
-				// An allele through several folded nodes in a row (an insertion a tandem
-				// repeat spells in pieces) does not map onto the reference columns one
-				// node at a time: its spans come out overlapping. It is then drawn from
-				// the record itself, on the reference columns of its site.
-				const inOrder = q.spans.every((sp, i) => sp[1] > sp[0] && (i === 0 || sp[0] >= q.spans[i - 1][1]));
-				if (!inOrder && foldedTb) {
-					const fc0 = foldCol(folded, full.c0);
-					const fc1 = Math.max(fc0, foldRun(folded, [full.c0, full.c1])[1] - 1);
+				// The folded drawing has to spell the bases the unfolded one does. Where
+				// the graph is too tangled for that (a repeat whose nodes are not left
+				// to right on the columns), the allele is drawn from the record itself,
+				// on the reference columns of its site.
+				const same = spellOnColumns(q, colSeq) === spellOnColumns(p, fullColSeq);
+				if (!same && foldedTb && p.how !== 'unplaced') {
+					const fc0 = folded.colMap[full.c0] >= 0 ? folded.colMap[full.c0] : foldCol(folded, full.c0);
+					const last = folded.colMap[full.c1 - 1];
+					const fc1 = last >= 0 ? last : Math.max(fc0, foldRun(folded, [full.c0, full.c1])[1] - 1);
 					const r = placeAllele(foldedTb.tb, foldedTb.edges, { c0: fc0, c1: fc1, refSeq: site.refSeq }, turn(a.seq));
 					if (r.how !== 'unplaced') return r;
 				}
@@ -557,6 +590,9 @@
 			let hi = Math.max(...placed2.flatMap((p) => p.spans.map((q) => q[1])), band.c1);
 			let hotLo = lo;
 			let hotHi = hi;
+			// Each copy over what it changes itself: of a site with two alternate
+			// alleles, one copy does not reach as far as the other.
+			const own: ([number, number] | null)[] = placed2.map(() => null);
 			if (hot.length) {
 				hotLo = Math.min(...hot.map((h) => h[0]));
 				hotHi = Math.max(...hot.map((h) => h[1]));
@@ -566,27 +602,44 @@
 				// reference sits on the record's own site, which for a left-aligned
 				// record in a repeat is bases away from the nodes its allele is drawn on.
 				const refCopy = band.site.alleles.map((al) => al.change.kind === 'ref');
-				const drawnCopies = placed2.filter((_, i) => !refCopy[i]);
-				for (const p of drawnCopies.length ? drawnCopies : placed2) {
+				placed2.forEach((p, i) => {
+					if (refCopy[i] && refCopy.some((x) => !x)) return;
+					let a = hotLo;
+					let b = hotHi;
+					if (p.how === 'graph' || p.how === 'record') {
+						const mine: number[] = [];
+						for (const [x, y] of p.spans) for (let c = x; c < y; c++) if (!bb[c]) mine.push(c, c + 1);
+						for (let k = 0; k + 1 < p.spans.length; k++)
+							for (let c = p.spans[k][1]; c < p.spans[k + 1][0]; c++) if (bb[c]) mine.push(c, c + 1);
+						for (const q of p.subs) mine.push(q.col, q.col + 1);
+						for (const [x, y] of p.dels) mine.push(x, y);
+						for (const q of p.ins) mine.push(q.col);
+						if (mine.length) {
+							a = Math.min(...mine);
+							b = Math.max(...mine);
+						}
+					}
 					let left = -1;
 					let right = Infinity;
 					for (const [x, y] of p.spans) {
-						if (x < hotLo) left = Math.max(left, Math.min(y, hotLo) - 1);
-						if (y > hotHi) right = Math.min(right, Math.max(x, hotHi));
+						if (x < a) left = Math.max(left, Math.min(y, a) - 1);
+						if (y > b) right = Math.min(right, Math.max(x, b));
 					}
-					if (left >= 0) l = Math.min(l, left);
-					if (right < Infinity) r = Math.max(r, right + 1);
-				}
+					const range: [number, number] = [left >= 0 ? left : a, right < Infinity ? right + 1 : b];
+					own[i] = range;
+					l = Math.min(l, range[0]);
+					r = Math.max(r, range[1]);
+				});
 				lo = l;
 				hi = r;
 			}
-			const cut = (p: AllelePlacement): AllelePlacement =>
+			const cut = (p: AllelePlacement, i: number): AllelePlacement =>
 				p.how === 'unplaced'
 					? p
 					: {
 							...p,
 							spans: p.spans
-								.map(([x, y]) => [Math.max(x, lo), Math.min(y, hi)] as [number, number])
+								.map(([x, y]) => [Math.max(x, own[i]?.[0] ?? lo), Math.min(y, own[i]?.[1] ?? hi)] as [number, number])
 								.filter(([x, y]) => y > x)
 						};
 			// A caller's row has two halves, one per copy. A copy called as the
