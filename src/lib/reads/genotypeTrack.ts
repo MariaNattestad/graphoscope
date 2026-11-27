@@ -362,29 +362,58 @@ export function fitAllele(
 	// How each cell was reached: 0 match/sub from pred, 1 deleted from pred, 2 inserted base.
 	const op = new Uint8Array(cols * W);
 	const from = new Int32Array(cols * W).fill(-1);
+	// The rules (a call is drawn with exactly its own bases, in their order):
+	// - The reference bases added on either side (when widened) must be matched
+	//   exactly: no base changed, put in or dropped there. So a call only moves
+	//   where the move spells the very same haplotype (a shift in a repeat).
+	// - A base of the allele never goes on an alt node left of the record's
+	//   anchor: the graph's alt there is a different event, not this one.
+	// - Following the graph costs something (0.3 to enter an alt node or take a
+	//   deletion edge), less than a change of its own (1 for a base changed,
+	//   1.01 for a base put in or a column dropped). So a 1 bp insertion is not
+	//   drawn as a 2 bp alt node and a deletion.
 	// A base put in or a column deleted costs a hair more than a base changed, so
 	// an SNV is never drawn as a base elsewhere and a deletion.
-	const insCost = (i: number) => (flank(i) ? 1.011 : 1.01);
-	const delCost = (c: number) => (c < site.c0 || c > site.c1 ? 1.011 : 1.01) + (isBb(c) ? 0 : 0.0001);
-	// A base off the reference costs a hair more than the same base on it: an
-	// allele leaves the reference only where that saves a change.
-	const subCost = (c: number, i: number) => (baseAt(c) === T[i] ? 0 : 1) + (isBb(c) ? 0 : 0.0001);
+	const a0 = prefix.length;
+	const a1 = prefix.length + allele.length;
+	const insCost = (i: number) => (flank(i) ? INF : 1.01);
+	// Deleting column c with i bases spelled so far: only inside the allele or at its edges.
+	const delCost = (c: number, i: number) => (i < a0 || i > a1 ? INF : 1.01 + (isBb(c) ? 0 : 0.0001));
+	// A base off the reference costs a hair more than the same base on it.
+	const subCost = (c: number, i: number) => {
+		const same = baseAt(c) === T[i];
+		if (!same && flank(i)) return INF;
+		if (!isBb(c) && !flank(i) && c < site.c0) return INF;
+		return (same ? 0 : 1) + (isBb(c) ? 0 : 0.0001);
+	};
+	const FOLLOW = 0.3;
+	// Moving from column p to column c: entering an alt node, or jumping over
+	// reference columns on a deletion edge, costs FOLLOW.
+	const bbBefore = new Int32Array(total + 1); // reference columns left of each column
+	for (let c = 0; c < total; c++) bbBefore[c + 1] = bbBefore[c] + (isBb(c) ? 1 : 0);
+	const step = (p: number, c: number) => {
+		if (!isBb(c)) return c === blocks[blockOf[c]].colStart ? FOLLOW : 0;
+		if (isBb(p) && bbBefore[c] - bbBefore[p + 1] > 0) return FOLLOW;
+		return 0;
+	};
 	for (let c = lo; c <= hi; c++) {
 		if (blockOf[c] < 0) continue;
 		const row = (c - lo) * W;
 		if (c === lo) {
 			// The first column: some bases may go in before it (none, at best).
-			let ins = 0;
+			let insPrev = INF; // the cost of putting in the first i - 1 bases before it
+			let ins = 0; // ... the first i bases
 			for (let i = 0; i <= n; i++) {
-				if (i > 0) {
-					D[row + i] = ins + subCost(c, i - 1);
+				if (i > 0 && insPrev < INF) {
+					D[row + i] = insPrev + subCost(c, i - 1);
 					op[row + i] = 0;
 				}
-				if (ins + delCost(c) < D[row + i]) {
-					D[row + i] = ins + delCost(c);
+				if (ins < INF && ins + delCost(c, i) < D[row + i]) {
+					D[row + i] = ins + delCost(c, i);
 					op[row + i] = 1;
 				}
-				if (i < n) ins += insCost(i);
+				insPrev = ins;
+				if (i < n) ins = Math.min(INF, ins + insCost(i));
 			}
 		} else {
 			const ps = preds(c).filter((p) => p >= lo && p < c);
@@ -392,8 +421,9 @@ export function fitAllele(
 			for (let i = 0; i <= n; i++) {
 				for (const p of ps) {
 					const prow = (p - lo) * W;
+					const move = step(p, c);
 					if (i > 0 && D[prow + i - 1] < INF) {
-						const v = D[prow + i - 1] + subCost(c, i - 1);
+						const v = D[prow + i - 1] + subCost(c, i - 1) + move;
 						if (v < D[row + i]) {
 							D[row + i] = v;
 							op[row + i] = 0;
@@ -401,7 +431,7 @@ export function fitAllele(
 						}
 					}
 					if (D[prow + i] < INF) {
-						const v = D[prow + i] + delCost(c);
+						const v = D[prow + i] + delCost(c, i) + move;
 						if (v < D[row + i]) {
 							D[row + i] = v;
 							op[row + i] = 1;

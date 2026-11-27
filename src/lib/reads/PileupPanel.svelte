@@ -205,15 +205,20 @@
 		return () => window.removeEventListener('pointerdown', onDoc);
 	});
 
+	// Read options in the gear menu.
+	let minMapq = $state(0);
+	let shadeMapq = $state(true);
+	let shadeQual = $state(true);
+	let showClips = $state(true);
+	const shownReads = $derived(minMapq > 0 ? placed.filter((r) => r.aln.mapq >= minMapq) : placed);
 	const selSet = $derived(new Set(selectedSegIds ?? []));
 	// The pangenome's haplotypes over this window, most carried first: which of the
 	// blocks each group of haplotypes passes through.
 	const HAP_ROWS = 6;
-	const REST_KEY = '#rest';
 	const refRow = $derived(grid && ok ? (grid.rows.find((r) => r.isReference) ?? null) : null);
 	// The reads on the graph's own columns, whatever columns are shown: which
 	// haplotype a read fits is a matter of the nodes it lies on.
-	const basePile = $derived(fullGrid && fullOk ? buildPileup(fullGrid.blocks, fullReversed, placed, 4000) : null);
+	const basePile = $derived(fullGrid && fullOk ? buildPileup(fullGrid.blocks, fullReversed, shownReads, 4000) : null);
 	/** Which haplotype groups get a row: the paths the reads fit best, and the
 	 * most common ones (relevantRows). Keys of rows. */
 	const hapPick = $derived.by(() => {
@@ -232,19 +237,6 @@
 		if (!grid || !ok || !hapPick) return [];
 		const byKey = new Map(grid.rows.map((r) => [r.key, r]));
 		const haps = [...hapPick.common, ...hapPick.best].map((k) => byKey.get(k)).filter((r) => r != null);
-		const shown = new Set(haps.map((r) => r.key));
-		const rest = grid.rows.filter((r) => !r.isReference && !shown.has(r.key));
-		if (rest.length) {
-			// The haplotypes past the row cap, as one row: every node any of them
-			// visits, so no column is left without a haplotype over it.
-			haps.push({
-				...rest[0],
-				key: REST_KEY,
-				label: 'other haplotypes',
-				multiplicity: rest.reduce((n, r) => n + r.multiplicity, 0),
-				cells: grid.blocks.map((_, i) => (rest.some((r) => r.cells[i] != null) ? '' : null))
-			});
-		}
 		return refRow ? [refRow, ...haps] : haps;
 	});
 	/** The first row after the break between the most common paths and the ones
@@ -257,9 +249,14 @@
 	// each read with the one it fits best.
 	let picked = $state<string[]>([]);
 	const pickedRows = $derived(hapRows.filter((r) => picked.includes(r.key)));
-	const compareRow = $derived(pickedRows.length === 1 ? pickedRows[0] : refRow);
-	const splitRows = $derived(pickedRows.length >= 2 ? pickedRows : []);
-	const SPLIT_COLORS = ['#22d3ee', '#e879f9', '#facc15', '#4ade80'];
+	// Picking a haplotype groups the reads at once: with one picked, between it and
+	// the reference. There is no state of one row picked alone.
+	const splitRows = $derived(
+		pickedRows.length >= 2 ? pickedRows : pickedRows.length === 1 && !pickedRows[0].isReference ? (refRow ? [refRow, pickedRows[0]] : pickedRows) : []
+	);
+	const compareRow = $derived(refRow);
+	// No yellow: gold is an allele the read's group does not have.
+	const SPLIT_COLORS = ['#22d3ee', '#e879f9', '#4ade80', '#fb7185'];
 	const SPLIT_TIE = '#64748b';
 	/** A picked row's colour: the reference stays grey, the others are colourful. */
 	const splitColor = (i: number) => (splitRows[i]?.isReference ? '#cbd5e1' : SPLIT_COLORS[i % SPLIT_COLORS.length]);
@@ -317,7 +314,7 @@
 			? buildPileup(
 					grid.blocks,
 					reversed,
-					placed,
+					shownReads,
 					squish ? 4000 : 400,
 					readGroup
 						? { groups: splitRows.length + 1, of: (r) => readGroup.get(r.read) ?? splitRows.length }
@@ -327,7 +324,6 @@
 			: null
 	);
 	function togglePick(row: (typeof hapRows)[number]) {
-		if (row.key === REST_KEY) return;
 		// The first pick joins the row the reads are already compared to.
 		const base = picked.length ? picked : compareRow ? [compareRow.key] : [];
 		picked = base.includes(row.key) ? base.filter((k) => k !== row.key) : [...base, row.key].slice(-SPLIT_COLORS.length);
@@ -354,7 +350,7 @@
 		return { byBlock, byCol, subs: new Map<number, string>() };
 	});
 	function compareTo(row: (typeof hapRows)[number]) {
-		picked = row.isReference || row.key === REST_KEY ? [] : [row.key];
+		picked = row.isReference ? [] : refRow ? [refRow.key, row.key] : [row.key];
 		readColor = 'ref';
 		menu = null;
 	}
@@ -668,7 +664,9 @@
 	/** Inserted columns before a column: column → how many. */
 	const slots = $derived.by(() => {
 		const m = new Map<number, number>();
-		if (!expandIns || !pile) return m;
+		// Reference-centric columns are a linear genome browser's: an insertion is a
+		// mark between two columns, as there, not columns of its own.
+		if (!expandIns || !pile || folded) return m;
 		const want = (col: number, len: number) => m.set(col, Math.max(m.get(col) ?? 0, Math.min(len, INS_MAX)));
 		for (const t of genoTracks)
 			t.copies.forEach((p, i) => {
@@ -1041,6 +1039,12 @@
 		}, 16);
 	});
 
+	/** Per column, whether it is the reference's. */
+	const bbCols = $derived.by(() => {
+		const m = new Uint8Array(grid && ok ? grid.totalBp : 0);
+		if (grid && ok) for (const b of grid.blocks) if (b.isBackbone) m.fill(1, b.colStart, b.colStart + b.bpLen);
+		return m;
+	});
 	const strand = $derived(
 		lightMode
 			? { fwd: '#9db4d6', rev: '#d3a9b8', line: '#94a3b8', del: '#0f172a', ins: '#7c3aed', clip: '#ea580c', alt: '#f59e0b', altText: '#422006' }
@@ -1074,18 +1078,36 @@
 		 * compared row (`on`; null: all of them), a deletion, dark with a bright
 		 * line; elsewhere (another allele's node it goes round), a faint hairline.
 		 */
-		const gapMarks = (a: number, b: number, y: number, h: number, on: Uint8Array | null, fill: string, alpha: number) => {
+		const gapMarks = (
+			a: number,
+			b: number,
+			y: number,
+			h: number,
+			on: Uint8Array | null,
+			fill: string,
+			alpha: number,
+			shared: string | null = null
+		) => {
+			// 0: a deletion from the compared row; 1: a reference base the compared row
+			// skips too (a deletion it shares, drawn in `shared`); 2: an allele's node
+			// it goes round.
+			const kind = (c: number) => (!on || on[c] ? 0 : shared && bbCols[c] ? 1 : 2);
 			for (let c = a; c < b; ) {
-				const del = !on || !!on[c];
+				const kd = kind(c);
 				let e = c + 1;
-				while (e < b && (!on || !!on[e]) === del) e++;
+				while (e < b && kind(e) === kd) e++;
 				const x0 = X(c);
 				const w = XE(e) - x0;
-				if (del) {
+				if (kd === 0) {
 					ctx.fillStyle = theme.background;
 					ctx.fillRect(x0, y, w, h);
 					ctx.fillStyle = strand.del;
 					ctx.fillRect(x0, y + h / 2 - 1, w, 2);
+				} else if (kd === 1) {
+					ctx.fillStyle = shared!;
+					ctx.globalAlpha = alpha;
+					ctx.fillRect(x0, y + h / 2 - 1, w, 2);
+					ctx.globalAlpha = 1;
 				} else {
 					ctx.fillStyle = fill;
 					ctx.globalAlpha = 0.3 * alpha;
@@ -1180,15 +1202,25 @@
 		// The variant a link points at: an arrow down onto its marker, and a
 		// hairline on through the callers' rows.
 		if (pointCallKeys?.size) {
-			const drawn = new Set<number>();
+			// One arrow, on the coordinate the link names (every record there is
+			// selected), not one per caller: their records may be drawn bases apart.
+			const xs: number[] = [];
 			for (const band of callBands) {
 				if (!pointCallKeys.has(band.key)) continue;
-				const hot = hotOf(band);
-				const a = hot.length ? Math.min(...hot.map((h) => h[0])) : band.c0;
-				const b = hot.length ? Math.max(...hot.map((h) => Math.max(h[1], h[0]))) : band.c1;
-				const x = Math.round((X(a) + X(Math.max(b, a))) / 2);
-				if (drawn.has(x) || x < GUTTER || x > GUTTER + matrixW) continue;
-				drawn.add(x);
+				const pos = band.site.call.vcf?.pos;
+				const blk = pos == null ? null : grid.blocks.find((b) => b.isBackbone && b.refStart != null && pos - 1 >= b.refStart && pos - 1 < b.refStart + b.bpLen);
+				if (blk && pos != null) {
+					const col = blk.colStart + (pos - 1 - blk.refStart!);
+					xs.push(Math.round((X(col) + XE(col + 1)) / 2));
+				} else {
+					const hot = hotOf(band);
+					const a = hot.length ? Math.min(...hot.map((h) => h[0])) : band.c0;
+					const b = hot.length ? Math.max(...hot.map((h) => Math.max(h[1], h[0]))) : band.c1;
+					xs.push(Math.round((X(a) + X(Math.max(b, a))) / 2));
+				}
+			}
+			for (const x of xs.length ? [Math.min(...xs)] : []) {
+				if (x < GUTTER || x > GUTTER + matrixW) continue;
 				const tip = MARK_Y - 9;
 				ctx.fillStyle = '#f59e0b';
 				ctx.strokeStyle = '#f59e0b';
@@ -1273,8 +1305,16 @@
 				const x0 = X(b.colStart);
 				const w = XE(b.colStart + b.bpLen) - x0;
 				if (row.cells[i] == null) {
-					ctx.fillStyle = theme.gap;
-					ctx.fillRect(x0, y + HAP_H / 2 - 0.5, w, 1);
+					if (b.isBackbone) {
+						// It skips reference bases: a deletion, as in the reads.
+						ctx.fillStyle = strand.del;
+						ctx.globalAlpha = 0.85;
+						ctx.fillRect(x0, y + HAP_H / 2 - 1, w, 2);
+						ctx.globalAlpha = 1;
+					} else {
+						ctx.fillStyle = theme.gap;
+						ctx.fillRect(x0, y + HAP_H / 2 - 0.5, w, 1);
+					}
 				} else {
 					// Gold where a row leaves the reference; when reads are compared to a
 					// row, that row is grey and gold is where another leaves it.
@@ -1505,9 +1545,27 @@
 						const active = t.band.key === activeCallKey;
 						const hot = t.band.key === hoverCallKey || t.band.key === ownHoverCall;
 						if ((!active && !hot) || t.hi < c0 || t.lo > c1) continue;
-						ctx.strokeStyle = active ? outline : lightMode ? '#0284c7' : '#7dd3fc';
-						ctx.lineWidth = active ? 1 : 1.5;
-						ctx.strokeRect(X(t.lo) - 2, yTop - 1.5, (XE(t.hi) - X(t.lo)) + 4, 2 * GH + 3);
+						const bx = X(t.lo) - 2;
+						const bw = XE(t.hi) - X(t.lo) + 4;
+						if (hot) {
+							// Under the pointer here or in the graph: a glow, also on the selected one.
+							const glow = lightMode ? '#0284c7' : '#7dd3fc';
+							ctx.save();
+							ctx.shadowColor = glow;
+							ctx.shadowBlur = 10;
+							ctx.strokeStyle = glow;
+							ctx.lineWidth = 2.5;
+							ctx.strokeRect(bx - 1, yTop - 2.5, bw + 2, 2 * GH + 5);
+							ctx.fillStyle = glow;
+							ctx.globalAlpha = 0.14;
+							ctx.fillRect(bx - 1, yTop - 2.5, bw + 2, 2 * GH + 5);
+							ctx.restore();
+						}
+						if (active) {
+							ctx.strokeStyle = outline;
+							ctx.lineWidth = 1;
+							ctx.strokeRect(bx, yTop - 1.5, bw, 2 * GH + 3);
+						}
 					}
 				}
 			});
@@ -1531,38 +1589,42 @@
 		// Split reads: a heading over each group, with how many reads fit that
 		// haplotype best and their share of the reads here.
 		if (splitRows.length) {
-			const all = Math.max(1, pile.groupReads.reduce((a, b) => a + b, 0));
 			ctx.textBaseline = 'middle';
 			pile.groupReads.forEach((n, g) => {
 				const y = READS_TOP + groupTops.tops[g] - GROUP_H - scrollY;
 				if (y + GROUP_H < READS_TOP || y > height) return;
 				const color = g < splitRows.length ? splitColor(g) : SPLIT_TIE;
 				ctx.fillStyle = color;
-				ctx.globalAlpha = 0.16;
+				ctx.globalAlpha = 0.1;
 				ctx.fillRect(GUTTER, y + 1, matrixW, GROUP_H - 3);
 				ctx.globalAlpha = 1;
-				ctx.fillRect(GUTTER, y + 1, matrixW, 1.5);
-				// The share, as a bar.
-				const barW = 110;
-				const bx = GUTTER + 8;
-				ctx.fillStyle = lightMode ? 'rgba(0,0,0,0.12)' : 'rgba(255,255,255,0.14)';
-				ctx.fillRect(bx, y + 6, barW, 6);
-				ctx.fillStyle = color;
-				ctx.fillRect(bx, y + 6, Math.max(n ? 2 : 0, (n / all) * barW), 6);
-				ctx.font = '600 10px ui-sans-serif, system-ui, sans-serif';
-				ctx.textAlign = 'left';
-				ctx.fillStyle = lightMode ? '#111827' : '#f1f5f9';
-				const share = `${Math.round((n / all) * 100)}%`;
-				// The count is over the whole stretch the pileup holds: say how many of
-				// them are in the part on screen, or the rows below look short of it.
-				let inView = 0;
-				for (const r of pile.reads) if (r.group === g && r.maxCol > c0 && r.minCol < c1) inView++;
-				const here = inView === n ? '' : inView === 0 ? ' · none of them in view here' : ` · ${inView.toLocaleString()} in view here`;
-				const text =
-					(g < splitRows.length
-						? `${n.toLocaleString()} read${n === 1 ? '' : 's'} (${share}) fit ${rowName(splitRows[g])} best`
-						: `${n.toLocaleString()} read${n === 1 ? '' : 's'} (${share}) fit the picked haplotypes equally: they do not reach a place where those part`) + here;
-				ctx.fillText(text, bx + barW + 8, y + GROUP_H / 2);
+				ctx.fillRect(GUTTER, y + 1, matrixW, 1);
+				const row = splitRows[g];
+				if (!row) {
+					ctx.font = '600 10px ui-sans-serif, system-ui, sans-serif';
+					ctx.textAlign = 'left';
+					ctx.fillStyle = lightMode ? '#111827' : '#f1f5f9';
+					ctx.fillText('fit the picked haplotypes equally here', GUTTER + 8, y + GROUP_H / 2);
+					return;
+				}
+				// The haplotype the group fits, in its colour, as in its row above:
+				// fainter along the reference, a deletion where it skips reference bases.
+				const hy = y + 4;
+				const hh = GROUP_H - 9;
+				grid.blocks.forEach((blk, i) => {
+					if (blk.colStart + blk.bpLen < c0 || blk.colStart > c1) return;
+					const x0 = X(blk.colStart);
+					const w = XE(blk.colStart + blk.bpLen) - x0;
+					if (row.cells[i] != null) {
+						ctx.fillStyle = color;
+						ctx.globalAlpha = blk.isBackbone && !row.isReference ? 0.45 : 1;
+						ctx.fillRect(x0, hy, Math.max(1, w), hh);
+						ctx.globalAlpha = 1;
+					} else if (blk.isBackbone) {
+						ctx.fillStyle = strand.del;
+						ctx.fillRect(x0, hy + hh / 2 - 1, w, 2);
+					}
+				});
 			});
 			if (letters) {
 				ctx.font = `${Math.min(8, Math.floor(k))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
@@ -1572,17 +1634,22 @@
 		for (const r of pile.reads) {
 			if (r.maxCol < c0 || r.minCol > c1) continue;
 			const y = READS_TOP + (groupTops.tops[r.group] ?? 0) + r.row * rowH - scrollY;
-			// Split reads are compared to the haplotype of their own group.
-			const own = cmp;
+			// Split reads are compared to the haplotype of their own group: where they
+			// follow it off the reference, its colour; an allele it does not have,
+			// gold; a deletion it shares, its colour; one it does not, a deletion.
+			// The reads that fit the picked rows equally are compared as before.
+			const grp = readGroup && groupCmp && r.group < splitRows.length ? r.group : -1;
+			const own = grp >= 0 ? groupCmp![grp] : cmp;
 			const mask = own.byCol;
+			const gFill = grp >= 0 && !splitRows[grp].isReference ? splitColor(grp) : null;
 			if (y + rowH < READS_TOP || y > height) continue;
 			const isSel = selectedRead?.read === r.read;
-			const lowMq = r.read.aln.mapq < 10;
+			const lowMq = shadeMapq && r.read.aln.mapq < 10;
 			// What the read skips between its pieces: a deletion where it skips bases
 			// of the compared row, and next to nothing where it only goes round
 			// another allele's node.
 			for (let i = 0; i + 1 < r.spans.length; i++)
-				gapMarks(r.spans[i].c1, r.spans[i + 1].c0, y, H, mask, byRef ? matchFill : r.reverse ? strand.rev : strand.fwd, lowMq ? 0.35 : 1);
+				gapMarks(r.spans[i].c1, r.spans[i + 1].c0, y, H, mask, byRef ? matchFill : r.reverse ? strand.rev : strand.fwd, lowMq ? 0.35 : 1, gFill);
 			ctx.fillStyle = r.reverse ? strand.rev : strand.fwd;
 			ctx.globalAlpha = lowMq ? 0.35 : 1;
 			for (const s of r.spans) {
@@ -1593,9 +1660,10 @@
 					const b = Math.min(s.c1, c1);
 					for (let c = a; c < b; ) {
 						if (mask[c]) {
+							const offRef = !!gFill && !bbCols[c];
 							let e = c + 1;
-							while (e < b && mask[e]) e++;
-							ctx.fillStyle = matchFill;
+							while (e < b && mask[e] && (!!gFill && !bbCols[e]) === offRef) e++;
+							ctx.fillStyle = offRef ? gFill! : matchFill;
 							ctx.fillRect(X(c), y, Math.max(1, (XE(e) - X(c))), H);
 							c = e;
 						} else {
@@ -1621,12 +1689,12 @@
 				if (s.col < c0 || s.col > c1) continue;
 				if (byRef && own.subs.get(s.col) === s.base) {
 					// The base the compared haplotype has here: a match.
-					ctx.fillStyle = matchFill;
+					ctx.fillStyle = gFill ?? matchFill;
 					ctx.fillRect(X(s.col), y, Math.max(1, k), H);
 					continue;
 				}
 				ctx.fillStyle = baseFill(s.base, theme);
-				ctx.globalAlpha = s.q >= 0 && s.q < 20 ? 0.4 : 1;
+				ctx.globalAlpha = shadeQual && s.q >= 0 && s.q < 20 ? 0.4 : 1;
 				ctx.fillRect(X(s.col), y, Math.max(1.5, k), H);
 				ctx.globalAlpha = 1;
 				if (readLetters) {
@@ -1635,7 +1703,7 @@
 				}
 			}
 			for (const s of r.ins) {
-				if (s.col < c0 - 1 || s.col > c1 + 1 || (!s.clip && slots.has(s.col))) continue;
+				if (s.col < c0 - 1 || s.col > c1 + 1 || (!s.clip && slots.has(s.col)) || (s.clip && !showClips)) continue;
 				ctx.fillStyle = s.clip ? strand.clip : strand.ins;
 				ctx.fillRect(X(s.col) - 1, y - pad, 2, H + 2 * pad);
 				if (!s.clip && k >= 4 && H >= 4) {
@@ -1654,7 +1722,10 @@
 		// Inserted columns: white, with the bases the calls and the reads put in
 		// there. Rows that pass without bases there get a hairline across.
 		if (slots.size) {
-			const slotBg = '#f8fafc';
+			// A shade lighter (dark mode) or darker (light mode) than the page, edged
+			// with dotted rules: columns the graph does not have, without a white gap.
+			const slotBg = lightMode ? '#e9edf3' : '#1d2431';
+			const slotEdge = lightMode ? 'rgba(15,23,42,0.28)' : 'rgba(226,232,240,0.28)';
 			const drawBases = (x: number, w: number, y: number, h: number, seq: string, withLetters: boolean) => {
 				if (seq.length * k > w + 0.5) {
 					// Longer than its columns: a bar with its length.
@@ -1688,8 +1759,13 @@
 				if (x > GUTTER + matrixW || x + w < GUTTER) continue;
 				ctx.fillStyle = slotBg;
 				ctx.fillRect(x, RULER_H, w, height - RULER_H);
+				ctx.fillStyle = slotEdge;
+				for (let yy = RULER_H; yy < height; yy += 4) {
+					ctx.fillRect(x, yy, 1, 2);
+					ctx.fillRect(x + w - 1, yy, 1, 2);
+				}
 				// Haplotype rows run across: none of them has these bases.
-				ctx.fillStyle = '#94a3b8';
+				ctx.fillStyle = slotEdge;
 				hapRows.forEach((_, r) => ctx.fillRect(x, yHap + hapY(r) + HAP_H / 2 - 0.5, w, 1));
 				// The calls.
 				if (showGeno) {
@@ -1704,7 +1780,10 @@
 								const y = genoY(yGeno, slot, t.lane, row);
 								const q = p.ins.find((i) => i.col === col);
 								if (q) drawBases(x, w, y, GENO_H, q.seq, letters);
-								else if (p.spans.some(([a, b]) => a < col && b >= col)) ctx.fillRect(x, y + GENO_H / 2 - 0.5, w, 1);
+								else if (p.spans.some(([a, b]) => a < col && b >= col)) {
+									ctx.fillStyle = slotEdge;
+									ctx.fillRect(x, y + GENO_H / 2 - 0.5, w, 1);
+								}
 							}
 						}
 					});
@@ -1722,7 +1801,7 @@
 					const q = r.ins.find((i) => i.col === col && !i.clip);
 					if (q) drawBases(x, w, y, H, q.seq, readLetters);
 					else if (r.minCol < col && r.maxCol >= col) {
-						ctx.fillStyle = '#94a3b8';
+						ctx.fillStyle = slotEdge;
 						ctx.fillRect(x, y + H / 2 - 0.5, w, 1);
 					}
 				}
@@ -1745,7 +1824,7 @@
 				const part = (n / all) * w;
 				ctx.fillStyle = g < splitRows.length ? splitColor(g) : SPLIT_TIE;
 				ctx.fillRect(x, y, Math.max(0, part - 2), SHARE_H - 6);
-				const text = `${g < splitRows.length ? rowName(splitRows[g]) : 'either'} · ${n.toLocaleString()}`;
+				const text = `${n.toLocaleString()} read${n === 1 ? '' : 's'}`;
 				if (ctx.measureText(text).width < part - 10) {
 					ctx.fillStyle = '#0b0d12';
 					ctx.fillText(text, x + 5, y + (SHARE_H - 6) / 2 + 0.5);
@@ -1770,7 +1849,7 @@
 			const on = byRef && (pick >= 0 || (!splitRows.length && row === compareRow));
 			ctx.font = `${on ? '700 ' : ''}9px ui-sans-serif, system-ui, sans-serif`;
 			ctx.fillStyle = on ? (lightMode ? '#111827' : '#ffffff') : theme.gutterText;
-			const text = row.isReference ? refName.slice(0, 10) : row.key === REST_KEY ? `+${row.multiplicity}` : `×${row.multiplicity}`;
+			const text = row.isReference ? refName.slice(0, 10) : `×${row.multiplicity}`;
 			const label = on && pick < 0 ? `▸ ${text}` : text;
 			const y = yHap + hapY(r);
 			ctx.fillText(label, GUTTER - 6, y + HAP_H / 2);
@@ -1838,7 +1917,8 @@
 				ctx.fillStyle = g < splitRows.length ? splitColor(g) : SPLIT_TIE;
 				ctx.fillRect(GUTTER - 4, y + 1, 3, GROUP_H + n * rowH);
 				ctx.fillStyle = theme.gutterText;
-				ctx.fillText(g < splitRows.length ? rowName(splitRows[g]).slice(0, 9) : 'either', GUTTER - 8, y + GROUP_H / 2);
+				// A group is named by its colour, matching its haplotype row above.
+				if (g >= splitRows.length) ctx.fillText('either', GUTTER - 8, y + GROUP_H / 2);
 			});
 			ctx.restore();
 		} else 		ctx.fillText('reads', GUTTER - 6, READS_TOP + 8);
@@ -1979,9 +2059,7 @@
 			lines.push(
 				hap.isReference
 					? `${refName}, the reference`
-					: hap.key === REST_KEY
-						? `${hap.multiplicity.toLocaleString()} more pangenome haplotypes, on paths too rare for a row of their own: every node any of them visits`
-						: hap.multiplicity === 1
+					: hap.multiplicity === 1
 							? `${hap.label}: one pangenome haplotype`
 						: `${hap.multiplicity.toLocaleString()} of ${hapTotal.toLocaleString()} pangenome haplotypes take this path`
 			);
@@ -1991,8 +2069,7 @@
 						? '● Shown because the reads here fit this path, though few haplotypes take it.'
 						: '● One of the paths the reads here fit best.'
 				);
-			if (hap.key !== REST_KEY)
-				lines.push(
+			lines.push(
 					splitRows.includes(hap)
 						? 'The reads that fit it best are grouped below. Shift-click to take it out.'
 						: readColor === 'ref' && hap === compareRow
@@ -2135,7 +2212,7 @@
 					<span class="key"><i style="background:{strand.fwd}"></i>forward</span>
 					<span class="key"><i style="background:{strand.rev}"></i>reverse</span>
 				{/if}
-				<span class="key"><i style="background:#f8fafc"></i>not in the graph</span>
+				<span class="key"><i class="slot-key"></i>not in the graph</span>
 				{#if diffs.length}
 					<span class="diffs" title="Places where at least 4 reads, and a quarter of the reads there, carry the same difference from the node they lie on">
 						<button onclick={() => stepDiff(-1)} title="Previous difference" aria-label="Previous difference">‹</button>
@@ -2184,73 +2261,106 @@
 					onclick={() => (settingsOpen = !settingsOpen)}>⚙</button
 				>
 				{#if settingsOpen}
-					<div class="settings-pop">
+					<div class="settings-pop" style="max-height:{Math.max(220, height - 8)}px">
 						<div class="settings-title">Pileup settings</div>
-						<div class="set-group">Read rows</div>
-						<label class="set-row">
-							<input type="radio" name="pile-rows" checked={!squish} onchange={() => (squish = false)} />
-							<span>Stacked<span class="set-sub">Rows of a readable height. Scroll down for the rest.</span></span>
-						</label>
-						<label class="set-row">
-							<input type="radio" name="pile-rows" checked={squish} onchange={() => ((squish = true), (scrollY = 0))} />
-							<span>Squished<span class="set-sub">Rows shrink until every read is in view.</span></span>
-						</label>
-						<div class="set-group">Columns</div>
-						<label class="set-row">
-							<input type="radio" name="pile-cols" checked={columns === 'graph'} onchange={() => (columns = 'graph')} />
-							<span>Graph nodes<span class="set-sub">Every node has columns of its own, so each allele of a site sits beside the others.</span></span>
-						</label>
-						<label class="set-row">
-							<input type="radio" name="pile-cols" checked={columns === 'reference'} onchange={() => (columns = 'reference')} />
-							<span
-								>Reference-centric<span class="set-sub"
-									>Alleles of up to {FOLD_MAX_BP} bp are marks on the reference columns: a coloured base, a deletion
-									line, an insertion tick. Longer alleles keep their columns.</span
-								></span
-							>
-						</label>
-						{#if simplifyOff}
-							<div class="set-group">Graph</div>
-							<label class="set-row">
-								<input type="checkbox" checked={simplifyOff.on} onchange={(e) => simplifyOff?.set(e.currentTarget.checked)} />
-								<span>Simplify off where the reads are{#if simplifyOff.on}<span class="set-sub">{simplifyOff.count.toLocaleString()} nodes in full</span>{/if}</span>
-							</label>
-							{#if simplifyOff.canForce}
-								<button class="set-force" onclick={simplifyOff.force}>Show every node ({simplifyOff.count.toLocaleString()})</button>
+						<div class="set-cols">
+							<div class="set-sec">
+								<div class="set-group">Read rows</div>
+								<label class="set-row">
+									<input type="radio" name="pile-rows" checked={!squish} onchange={() => (squish = false)} />
+									<span>Stacked<span class="set-sub">Rows of a readable height. Scroll down for the rest.</span></span>
+								</label>
+								<label class="set-row">
+									<input type="radio" name="pile-rows" checked={squish} onchange={() => ((squish = true), (scrollY = 0))} />
+									<span>Squished<span class="set-sub">Rows shrink until every read is in view.</span></span>
+								</label>
+							</div>
+							<div class="set-sec">
+								<div class="set-group">Columns</div>
+								<label class="set-row">
+									<input type="radio" name="pile-cols" checked={columns === 'graph'} onchange={() => (columns = 'graph')} />
+									<span>Graph nodes<span class="set-sub">Every node has columns of its own, so each allele of a site sits beside the others.</span></span>
+								</label>
+								<label class="set-row">
+									<input type="radio" name="pile-cols" checked={columns === 'reference'} onchange={() => (columns = 'reference')} />
+									<span
+										>Reference-centric<span class="set-sub"
+											>As in a linear genome browser: alleles of up to {FOLD_MAX_BP} bp are marks on the reference
+											columns (a coloured base, a deletion line, an insertion tick). Longer alleles keep their columns.</span
+										></span
+									>
+								</label>
+							</div>
+							{#if simplifyOff}
+								<div class="set-sec">
+									<div class="set-group">Graph</div>
+									<label class="set-row">
+										<input type="checkbox" checked={simplifyOff.on} onchange={(e) => simplifyOff?.set(e.currentTarget.checked)} />
+										<span>Show detailed graph where the reads are{#if simplifyOff.on}<span class="set-sub">{simplifyOff.count.toLocaleString()} nodes in full</span>{/if}</span>
+									</label>
+									{#if simplifyOff.canForce}
+										<button class="set-force" onclick={simplifyOff.force}>Show every node ({simplifyOff.count.toLocaleString()})</button>
+									{/if}
+								</div>
 							{/if}
-						{/if}
-						<div class="set-group">Calls</div>
-						<label class="set-row">
-							<input type="radio" name="pile-calls" checked={callDraw === 'graph'} onchange={() => (callDraw = 'graph')} />
-							<span>Fitted to the graph<span class="set-sub">Every base as written; may slide onto the graph's node for the same change.</span></span>
-						</label>
-						<label class="set-row">
-							<input type="radio" name="pile-calls" checked={callDraw === 'record'} onchange={() => (callDraw = 'record')} />
-							<span>At the record's place<span class="set-sub">Every base as written, on its own site.</span></span>
-						</label>
-						<label class="set-row">
-							<input type="checkbox" bind:checked={expandIns} />
-							<span>Inserted bases in columns<span class="set-sub">Bases not in the graph, on white.</span></span>
-						</label>
-						<div class="set-group">Read colour</div>
-						<label class="set-row">
-							<input type="radio" name="pile-color" checked={readColor === 'ref'} onchange={() => (readColor = 'ref')} />
-							<span
-								>Compared to a haplotype<span class="set-sub"
-									>Grey where a read matches {compareLabel}, base colours where it does not. Shift-click a
-									haplotype row to compare to it; shift-click a second to split the reads between them.</span
-								></span
-							>
-						</label>
-						<label class="set-row">
-							<input type="radio" name="pile-color" checked={readColor === 'strand'} onchange={() => (readColor = 'strand')} />
-							<span
-								>Strand<span class="set-sub"
-									>Blue forward, pink reverse, gold on a pangenome allele. A base is coloured where it differs from
-									the graph.</span
-								></span
-							>
-						</label>
+							<div class="set-sec">
+								<div class="set-group">Calls</div>
+								<label class="set-row">
+									<input type="radio" name="pile-calls" checked={callDraw === 'graph'} onchange={() => (callDraw = 'graph')} />
+									<span>Fitted to the graph<span class="set-sub">Every base as written; may move onto the graph's node for the same change, never left of where the record is anchored.</span></span>
+								</label>
+								<label class="set-row">
+									<input type="radio" name="pile-calls" checked={callDraw === 'record'} onchange={() => (callDraw = 'record')} />
+									<span>At the record's place<span class="set-sub">Every base as written, on its own site.</span></span>
+								</label>
+								<label class="set-row">
+									<input type="checkbox" bind:checked={expandIns} disabled={columns === 'reference'} />
+									<span>Inserted bases in columns<span class="set-sub">Bases the graph does not have, in shaded columns of their own (graph nodes only).</span></span>
+								</label>
+							</div>
+							<div class="set-sec">
+								<div class="set-group">Read colour</div>
+								<label class="set-row">
+									<input type="radio" name="pile-color" checked={readColor === 'ref'} onchange={() => (readColor = 'ref')} />
+									<span
+										>Compared to a haplotype<span class="set-sub"
+											>Grey where a read matches {compareLabel}, gold on an allele it does not have, base colours where a base differs. Shift-click a
+											haplotype row to group the reads by it.</span
+										></span
+									>
+								</label>
+								<label class="set-row">
+									<input type="radio" name="pile-color" checked={readColor === 'strand'} onchange={() => (readColor = 'strand')} />
+									<span
+										>Strand<span class="set-sub"
+											>Blue forward, pink reverse, gold on a pangenome allele. A base is coloured where it differs from
+											the graph.</span
+										></span
+									>
+								</label>
+							</div>
+							<div class="set-sec">
+								<div class="set-group">Reads</div>
+								<label class="set-row set-inline">
+									<span>Hide reads below MAPQ</span>
+									<select bind:value={minMapq}>
+										{#each [0, 1, 5, 10, 20, 30, 60] as q (q)}<option value={q}>{q}</option>{/each}
+									</select>
+								</label>
+								<label class="set-row">
+									<input type="checkbox" bind:checked={shadeMapq} />
+									<span>Faint below MAPQ 10<span class="set-sub">Reads that may belong elsewhere in the genome.</span></span>
+								</label>
+								<label class="set-row">
+									<input type="checkbox" bind:checked={shadeQual} />
+									<span>Faint bases below quality 20<span class="set-sub">A differing base the sequencer was unsure of.</span></span>
+								</label>
+								<label class="set-row">
+									<input type="checkbox" bind:checked={showClips} />
+									<span>Soft-clip marks<span class="set-sub">Orange ticks where a read's ends were not aligned.</span></span>
+								</label>
+							</div>
+						</div>
 					</div>
 				{/if}
 			</div>
@@ -2396,6 +2506,14 @@
 		border-radius: 2px;
 		display: inline-block;
 	}
+	.key i.slot-key {
+		background: #1d2431;
+		border: 1px dotted rgba(226, 232, 240, 0.5);
+	}
+	:global(.light) .key i.slot-key {
+		background: #e9edf3;
+		border-color: rgba(15, 23, 42, 0.4);
+	}
 	button {
 		font: inherit;
 		font-size: 0.72rem;
@@ -2452,7 +2570,9 @@
 		top: calc(100% + 6px);
 		right: 0;
 		z-index: 20;
-		width: 280px;
+		width: min(560px, 92vw);
+		overflow-y: auto;
+		overscroll-behavior: contain;
 		background: #12151c;
 		color: #e6ebf5;
 		border: 1px solid rgba(140, 155, 180, 0.28);
@@ -2472,6 +2592,22 @@
 		text-transform: uppercase;
 		opacity: 0.6;
 		margin-bottom: 0.4rem;
+	}
+	.set-cols {
+		columns: 2 240px;
+		column-gap: 1.1rem;
+	}
+	.set-sec {
+		break-inside: avoid;
+		padding-bottom: 0.2rem;
+	}
+	.set-inline {
+		align-items: center;
+		justify-content: space-between;
+	}
+	.set-inline select {
+		font: inherit;
+		font-size: 0.78rem;
 	}
 	.set-group {
 		font-size: 0.74rem;
@@ -2553,7 +2689,7 @@
 	}
 	.tip .first {
 		font-weight: 600;
-		word-break: break-all;
+		overflow-wrap: break-word;
 	}
 	@media (max-width: 900px) {
 		.key {

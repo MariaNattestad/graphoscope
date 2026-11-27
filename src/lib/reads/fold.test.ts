@@ -136,4 +136,20 @@ describe('relevantRows', () => {
 		const none = relevantRows(rows, ['AAAAA', null, 'GGGGG'], blocks, [reads[3]], { total: 4 });
 		expect(none).toEqual({ common: [0, 1, 2, 3], best: [], fit: [] });
 	});
+	it('adds rows until every node a read lies on is on one', () => {
+		// The rare row 9 has the allele; one read on it is too few to pick it by fit.
+		const blocks = [
+			{ segId: 'x', colStart: 0, bpLen: 5, isBackbone: true },
+			{ segId: 'alt', colStart: 5, bpLen: 5, isBackbone: false },
+			{ segId: 'y', colStart: 10, bpLen: 5, isBackbone: true }
+		] as unknown as MsaGrid['blocks'];
+		const rows = Array.from({ length: 10 }, (_, i) => ({
+			cells: ['AAAAA', i === 9 ? 'CCCCC' : null, 'GGGGG'],
+			multiplicity: i === 9 ? 1 : 20 - i
+		}));
+		const read = { spans: [{ c0: 2, c1: 13, alt: false }] } as unknown as PileRead;
+		const pick = relevantRows(rows, ['AAAAA', null, 'GGGGG'], blocks, [read], { total: 4 });
+		expect(pick.fit).toEqual([]);
+		expect(pick.best).toEqual([9]);
+	});
 });

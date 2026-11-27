@@ -59,6 +59,57 @@ describe('fitAllele', () => {
 		expect(spell(p, blocks)).toBe('TGGGC');
 		expect(p.ins.map((q) => q.seq).join('')).toBe('GGG');
 	});
+	it('draws a 1 bp insertion as itself, not as a 2 bp alt node and a deletion', () => {
+		// CCG ATTC with a 2 bp alt node TA put in after the G; the record puts in one T.
+		const blocks: TrackBlock[] = [
+			{ segId: '1', colStart: 0, bpLen: 3, isBackbone: true, seq: 'CCG' },
+			{ segId: '2', colStart: 3, bpLen: 2, isBackbone: false, seq: 'TA' },
+			{ segId: '3', colStart: 5, bpLen: 4, isBackbone: true, seq: 'ATTC' }
+		];
+		const edges = blockEdges(blocks, [
+			{ from: '1', to: '2' },
+			{ from: '2', to: '3' },
+			{ from: '1', to: '3' }
+		]);
+		// GA -> GTA: following the TA node would also need the A dropped.
+		const p = fitAllele(blocks, edges, { c0: 2, c1: 5, refSeq: 'GA' }, 'GTA', 2)!;
+		expect(spell(p, blocks)).toBe('CCGTATT');
+		expect(p.ins.map((q) => q.seq).join('')).toBe('T');
+		expect(p.dels).toEqual([]);
+	});
+	it('never puts an allele base on an alt node left of its anchor', () => {
+		// A T node in a bubble at column 1, and the record changes A>T further right.
+		const blocks: TrackBlock[] = [
+			{ segId: '1', colStart: 0, bpLen: 1, isBackbone: true, seq: 'C' },
+			{ segId: '2', colStart: 1, bpLen: 1, isBackbone: false, seq: 'T' },
+			{ segId: '3', colStart: 2, bpLen: 5, isBackbone: true, seq: 'GGGAC' }
+		];
+		const edges = blockEdges(blocks, [
+			{ from: '1', to: '2' },
+			{ from: '2', to: '3' },
+			{ from: '1', to: '3' }
+		]);
+		const p = fitAllele(blocks, edges, { c0: 5, c1: 5, refSeq: 'A' }, 'T', 4)!;
+		expect(p.subs).toEqual([{ col: 5, base: 'T' }]);
+		expect(p.spans.some(([a, b]) => a <= 1 && 1 < b)).toBe(false);
+	});
+	it('changes nothing in the reference bases beside the call', () => {
+		// Matching the inserted bases to an alt node upstream would need changes
+		// between it and the call: not allowed, the bases go in where written.
+		const blocks: TrackBlock[] = [
+			{ segId: '1', colStart: 0, bpLen: 2, isBackbone: true, seq: 'AC' },
+			{ segId: '2', colStart: 2, bpLen: 4, isBackbone: false, seq: 'GGGG' },
+			{ segId: '3', colStart: 6, bpLen: 6, isBackbone: true, seq: 'TCATCA' }
+		];
+		const edges = blockEdges(blocks, [
+			{ from: '1', to: '2' },
+			{ from: '2', to: '3' },
+			{ from: '1', to: '3' }
+		]);
+		const p = fitAllele(blocks, edges, { c0: 9, c1: 9, refSeq: 'T' }, 'TGGGG', 8)!;
+		expect(spell(p, blocks)).toBe('ACTCATGGGGCA');
+		expect(p.ins).toEqual([{ col: 10, seq: 'GGGG' }]);
+	});
 	it('slides a deletion onto a deletion edge of the graph when widened', () => {
 		// AAAT C CGGG with an edge skipping the first C (node 2 is one C).
 		const blocks: TrackBlock[] = [

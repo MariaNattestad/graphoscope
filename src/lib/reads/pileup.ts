@@ -429,6 +429,30 @@ export function relevantRows(
 		common = common.slice(0, -1);
 		extra = fit.filter((i) => !common.includes(i));
 	}
+	// Then, past the cap, rows until every node a read lies on is on a row: the
+	// reads are never shown on a node no haplotype row passes through (a node no
+	// haplotype visits stays so).
+	const shown = [...common, ...extra];
+	const onRow = (b: number) => (refCells?.[b] ?? null) != null || shown.some((i) => rows[i].cells[b] != null);
+	const want = new Set<number>();
+	for (const a of on) for (const [b] of a) if (!onRow(b)) want.add(b);
+	while (want.size) {
+		let top = -1;
+		let topN = 0;
+		for (const i of bySize) {
+			if (shown.includes(i)) continue;
+			let n = 0;
+			for (const b of want) if (rows[i].cells[b] != null) n++;
+			if (n > topN) {
+				top = i;
+				topN = n;
+			}
+		}
+		if (top < 0) break;
+		shown.push(top);
+		extra.push(top);
+		for (const b of [...want]) if (rows[top].cells[b] != null) want.delete(b);
+	}
 	extra.sort((a, b) => bySize.indexOf(a) - bySize.indexOf(b));
 	return { common, best: extra, fit };
 }

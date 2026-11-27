@@ -1354,11 +1354,16 @@
 				const isHot = c.key === hoverCallKey;
 				const r = isActive || isHot ? R + 2 : R;
 				if (isHot) {
+					// Under the pointer (here or in the pileup): a glow, plain even on the selected call.
+					ctx.save();
+					ctx.shadowColor = '#7dd3fc';
+					ctx.shadowBlur = 12;
 					ctx.beginPath();
-					ctx.arc(x, y, r + 3.5, 0, Math.PI * 2);
+					ctx.arc(x, y, r + 4, 0, Math.PI * 2);
 					ctx.strokeStyle = '#7dd3fc';
-					ctx.lineWidth = 2;
+					ctx.lineWidth = 3;
 					ctx.stroke();
+					ctx.restore();
 					ctx.lineWidth = 1.5;
 				}
 				ctx.beginPath();

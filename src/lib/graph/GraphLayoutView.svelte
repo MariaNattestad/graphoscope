@@ -2831,7 +2831,6 @@
 					>
 				{/if}
 			</section>
-			<div class="insp-dock">{@render inspectors()}</div>
 			<section class="group hover-group">
 				<span class="group-title">Node inspector</span>
 				<div class="seg" role="radiogroup" aria-label="Node inspector mode">
@@ -2907,6 +2906,8 @@
 					{/if}
 				{/if}
 			</section>
+			<!-- The inspector of what is selected, under its mode switch, in a box of its own. -->
+			<div class="insp-dock">{@render inspectors()}</div>
 
 			{:else if sideTab === 'walks'}
 			<!-- Haplotypes: the disco-walks spotlight and the per-walk list live in one
@@ -3152,7 +3153,7 @@
 							/>
 							<span class="track"><span class="thumb"></span></span>
 							<span class="switch-text">
-								<span class="switch-label">Off where the reads are</span>
+								<span class="switch-label">Show detailed graph where the reads are</span>
 								{#if simplifyOffCtl.on}
 									<span class="switch-sub">{simplifyOffCtl.count.toLocaleString()} nodes in full</span>
 								{:else if simplifyOffCtl.note}
@@ -5383,12 +5384,12 @@
 		max-width: none;
 		max-height: none;
 		overflow: visible;
-		box-shadow: none;
-		border: none;
-		border-bottom: 1px solid #eee;
-		border-radius: 0;
-		padding: 0.5rem 0.1rem 0.6rem;
-		background: transparent;
+		box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+		border: 1px solid #e2e8f0;
+		border-radius: 8px;
+		padding: 0.5rem 0.6rem 0.6rem;
+		margin: 0.1rem 0 0.6rem;
+		background: #f8fafc;
 	}
 	.insp-head {
 		display: flex;

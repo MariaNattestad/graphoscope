@@ -78,17 +78,19 @@ onto the linear reference first, so what the graph knows is kept:
   reference and the pangenome's haplotype groups. A read is grey where it matches the
   reference and base-coloured where it does not, so a read on an alternate allele shows
   that allele's bases. Shift-click a haplotype row (or right-click it and choose
-  "Compare reads to this haplotype") to grey the reads along that haplotype instead;
-  shift-click it again, or right-click the reference row, to go back. With one row
-  compared, shift-click more rows to split the reads between them: each read goes with the haplotype it fits best, and a strip above the reads
-  gives each group's share. The pileup opens on what the graph shows and then stays
+  "Compare reads to this haplotype") to group the reads between it and the reference;
+  shift-click more rows for more groups, and a picked row again to take it out. Each
+  read goes with the haplotype it fits best, in that haplotype's colour where it follows
+  it off the reference and gold on an allele the haplotype lacks; a strip above the
+  reads gives each group's count. The pileup opens on what the graph shows and then stays
   put while the graph is panned or zoomed; hovering a node or a call in either view
   marks it in the other, and a click in the graph moves the pileup only to something
   that is not on screen there. Above the reads each caller has a row with two
   halves, one per copy of the genome: a heterozygous call fills half the row's height, a
   homozygous one all of it, a copy called as the reference is left empty, and phased
   calls are joined along each half. The haplotype rows are the paths the reads fit best
-  (a dot before the count) and the most common ones. The **Reference-centric** button
+  (a dot before the count), the most common ones, and as many more as it takes for every
+  node a read lies on to be on a row. The **Reference-centric** button
   (`columns=reference`) folds alleles of up to 10 bp onto the reference columns as
   marks (a coloured base, a deletion line, an insertion tick), as a genome browser
   draws them; longer alleles keep columns of their own. The
