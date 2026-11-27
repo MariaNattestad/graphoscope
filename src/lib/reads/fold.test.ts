@@ -45,6 +45,10 @@ const out = foldSmallAlleles(grid, seqs(grid), gfa.links, { maxBp: 10 });
 const colOf = (id: string) => out.grid.blocks.find((b) => b.segId === id)!.colStart;
 
 describe('foldSmallAlleles', () => {
+	it('lays an SNV out after the reference base it replaces, an insertion where it goes in', () => {
+		expect(grid.blocks.map((b) => b.segId)).toEqual(['a', 'r1', 's', 'b', 'i', 'c', 'big', 'd']);
+	});
+
 	it('takes the columns of small alleles away and keeps a long one', () => {
 		expect(grid.blocks.map((b) => b.segId)).toContain('s');
 		expect(out.grid.blocks.map((b) => b.segId)).toEqual(['a', 'r1', 'b', 'c', 'big', 'd']);

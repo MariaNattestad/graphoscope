@@ -436,9 +436,11 @@ export function fitAllele(
 		if (isBb(c)) last = c;
 	}
 	/** Column c lies left of POS: a reference column before it, or a column of an
-	 * alt node that leaves the reference before the base ahead of POS (an alt
-	 * node for POS itself, as in an SNV bubble, leaves from that base). */
-	const leftOfPos = (c: number) => c < 0 || (isBb(c) ? c < anchor : lastBb[c] < anchor - 1);
+	 * alt node that leaves the reference before the base ahead of POS. */
+	// The reference base before POS (alt nodes for POS itself, as in an SNV
+	// bubble, branch off there and may be laid out in columns just before POS).
+	const beforePos = anchor < total ? lastBb[anchor] : -1;
+	const leftOfPos = (c: number) => c < 0 || (isBb(c) ? c < anchor : lastBb[c] < beforePos);
 	// A base put in after column c.
 	const insCost = (i: number, c: number) => (flank(i) || leftOfPos(c) ? INF : 1.01);
 	// Deleting column c with i bases spelled so far: only inside the allele or at its edges.

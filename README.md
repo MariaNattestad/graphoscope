@@ -82,7 +82,8 @@ onto the linear reference first, so what the graph knows is kept:
   shift-click more rows for more groups, and a picked row again to take it out. Each
   read goes with the haplotype it fits best, in that haplotype's colour where it follows
   it off the reference and gold on an allele the haplotype lacks; the left margin gives
-  each group's read count and share. The pileup opens on what the graph shows and then stays
+  each group's read count and share. /experimental opens on the HG003 example with the
+  pileup open (`dataset=none` for no sample, `pileup=0` to close it). The pileup opens on what the graph shows and then stays
   put while the graph is panned or zoomed; hovering a node or a call in either view
   marks it in the other, and a click in the graph moves the pileup only to something
   that is not on screen there. Above the reads each caller has a row with two

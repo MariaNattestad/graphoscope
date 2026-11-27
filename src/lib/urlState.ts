@@ -160,7 +160,7 @@ export const PARAMS: ParamDoc[] = [
 	},
 	{ name: 'sample', pages: ['experimental'], values: 'name', description: 'What to call the sample whose reads and calls are loaded.' },
 	{ name: 'depth', pages: ['experimental'], values: '1 | 0', description: 'Draw read depth on the graph when coverage or reads are loaded. Default 1.' },
-	{ name: 'pileup', pages: ['experimental'], values: '1', description: 'Open the read pileup under the graph (needs `reads`).' },
+	{ name: 'pileup', pages: ['experimental'], values: '1 | 0', description: 'The read pileup under the graph: open by default when a sample is loaded; `0` closes it.' },
 	{
 		name: 'squish',
 		pages: ['experimental'],

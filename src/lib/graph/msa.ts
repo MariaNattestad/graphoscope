@@ -439,27 +439,59 @@ export function buildMsaGrid(gfa: Gfa, opts: BuildOptions): MsaGrid {
 		gapAlts[windowPos].push(segId);
 	};
 	// The runs of alt nodes each walk takes through each gap, in walk order: what
-	// the gap's columns are put in order by.
+	// the gap's columns are put in order by. Each run also notes the backbone node
+	// the walk comes back to after it.
 	const gapRuns: string[][][] = gapAlts.map(() => []);
+	const runsSeen: { pos: number; nodes: string[]; rejoin: number }[] = [];
 	for (const { p } of windowWalks) {
 		let lastPos = -1;
 		let entered = false;
-		let run: string[] = [];
+		let run: { pos: number; nodes: string[]; rejoin: number } | null = null;
 		for (const s of p.steps) {
 			const bi = backboneIdx.get(s.id);
 			if (bi != null && bi >= firstIdx && bi <= lastIdx) {
+				if (run && run.nodes.length) run.rejoin = bi - firstIdx;
 				lastPos = bi - firstIdx;
 				entered = true;
-				run = [];
-				gapRuns[lastPos].push(run);
+				run = { pos: lastPos, nodes: [], rejoin: -1 };
+				gapRuns[lastPos].push(run.nodes);
+				runsSeen.push(run);
 			} else if (bi != null) {
 				// A backbone node outside the window: if we'd already exited past the
 				// right edge, stop; otherwise ignore (still in flank).
 				if (entered && bi > lastIdx) break;
 			} else if (entered) {
 				recordAlt(lastPos, s.id);
-				run.push(s.id);
+				run?.nodes.push(s.id);
 			}
+		}
+	}
+	// An allele that stands in for reference nodes (it leaves after node i and
+	// comes back at node j > i + 1) goes after the last node it replaces, not
+	// before the first: an SNV's other base sits right after the reference base,
+	// to the right of where the variant starts. An insertion (j = i + 1) stays
+	// where it is. Each node moves with the first run it was seen in.
+	const moveTo = new Map<string, number>();
+	for (const r of runsSeen) {
+		if (r.rejoin <= r.pos + 1) continue;
+		for (const id of r.nodes) if (!moveTo.has(id)) moveTo.set(id, r.rejoin - 1);
+	}
+	for (const r of runsSeen) for (const id of r.nodes) if (!moveTo.has(id)) moveTo.set(id, -1);
+	if ([...moveTo.values()].some((t) => t >= 0)) {
+		const moved: string[][] = gapAlts.map(() => []);
+		for (let i = 0; i < gapAlts.length; i++)
+			gapAlts[i] = gapAlts[i].filter((id) => {
+				const t = moveTo.get(id) ?? -1;
+				if (t < 0 || t === i) return true;
+				moved[t].push(id);
+				return false;
+			});
+		for (let i = 0; i < gapAlts.length; i++) {
+			if (!moved[i].length) continue;
+			// The nodes moved here first (they replace this node), then the gap's own.
+			gapAlts[i] = [...moved[i], ...gapAlts[i]];
+			const runsHere = runsSeen.filter((r) => r.nodes.some((id) => moved[i].includes(id))).map((r) => r.nodes);
+			gapRuns[i].push(...runsHere);
 		}
 	}
 	for (let i = 0; i < gapAlts.length; i++) {

@@ -2233,7 +2233,9 @@
 						inspectorDismissed = false;
 					} else warn(`select=${v.select}: there's no node with that id in this graph.`);
 				}
-				if (v.pileup && sample) openPileup();
+				// With a sample, the pileup opens unless the link says pileup=0 (or asks
+				// for the MSA instead).
+				if (sample && (v.pileup === true || (v.pileup !== false && !v.msa))) openPileup();
 				else if (v.msa) {
 					msaRegion = viewRange && viewFitsMsa ? { start: viewRange.start, end: viewRange.end } : null;
 					msaOpen = true;
@@ -2298,7 +2300,7 @@
 			genes: showGeneTrack ? null : '0',
 			labels: lengthLabelMinBp === LENGTH_LABEL_DEFAULT ? null : formatLengthLabels(lengthLabelMinBp),
 			msa: msaOpen ? '1' : null,
-			pileup: pileupOpen ? '1' : null,
+			pileup: pileupOpen || !sample ? null : '0',
 			squish: pileupSquish ? '1' : null,
 			readcolor: pileupReadColor === 'ref' ? null : pileupReadColor,
 			columns: pileupColumns === 'graph' ? null : pileupColumns,

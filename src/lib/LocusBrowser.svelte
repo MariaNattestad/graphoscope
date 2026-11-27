@@ -748,6 +748,18 @@
 			covPick = { url: p.get('coverage') ?? '', file: null };
 			datasetUrl = p.get('dataset') ?? '';
 			sampleName = p.get('sample') ?? '';
+			// With no sample named in the link, the page opens on the HG003 example:
+			// its reads and all three callers' calls, on its chr20 locus (vg call and
+			// DeepVariant are chr20 only). `dataset=none` opens with no sample.
+			const named = ['dataset', 'db', 'reads', 'calls', 'coverage'].some((k) => p.has(k));
+			const home = LISTED_EXAMPLES.find((e) => e.id === 'hg003-three');
+			if (datasetUrl === 'none') datasetUrl = '';
+			else if (!named && home && (!ref || ref === home.graph)) {
+				datasetUrl = exampleDatasetUrl(home);
+				sampleName = home.sampleName;
+				graphId = home.graph;
+				if (!p.get('locus') && !p.get('gene') && parsed.graph.marks.length === 0) locusText = home.locus;
+			}
 		}
 		const locus = p.get('locus') ?? p.get('gene');
 		if (locus && locus.trim()) locusText = locus.trim();
@@ -783,6 +795,8 @@
 		// dataset manifest stands for the files it lists.
 		const viaDataset = !!datasetUrl.trim();
 		if (viaDataset) p.set('dataset', datasetUrl.trim());
+		// No sample at all: say so, or the page would open on the HG003 example again.
+		else if (experimental && ![dbPick, readsPick, callsPick, covPick].some((q) => q.file || q.url.trim())) p.set('dataset', 'none');
 		else p.delete('dataset');
 		for (const [name, pick] of [
 			['db', dbPick],

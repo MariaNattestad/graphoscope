@@ -110,6 +110,25 @@ describe('fitAllele', () => {
 		expect(spell(p, blocks)).toBe('ACTCATGGGGCA');
 		expect(p.ins).toEqual([{ col: 10, seq: 'GGGG' }]);
 	});
+	it('puts an SNV on its alt node laid out just before POS', () => {
+		// CCAAAG [A] G C: the alt A for the G at column 7 sits in column 6.
+		const blocks: TrackBlock[] = [
+			{ segId: '1', colStart: 0, bpLen: 6, isBackbone: true, seq: 'CCAAAG' },
+			{ segId: '2', colStart: 6, bpLen: 1, isBackbone: false, seq: 'A' },
+			{ segId: '3', colStart: 7, bpLen: 1, isBackbone: true, seq: 'G' },
+			{ segId: '4', colStart: 8, bpLen: 3, isBackbone: true, seq: 'CTT' }
+		];
+		const edges = blockEdges(blocks, [
+			{ from: '1', to: '2' },
+			{ from: '1', to: '3' },
+			{ from: '2', to: '4' },
+			{ from: '3', to: '4' }
+		]);
+		// G>A at column 7, written with the base before it: GG>GA.
+		const p = fitAllele(blocks, edges, { c0: 5, c1: 8, refSeq: 'GGC' }, 'GAC', 30, undefined, 7)!;
+		expect(p.subs).toEqual([]);
+		expect(p.how).toBe('graph');
+	});
 	it('never slides a call left of its POS, even onto a deletion edge of the graph', () => {
 		// AAAT C CGGG with an edge skipping the first C (node 2 is one C).
 		const blocks: TrackBlock[] = [

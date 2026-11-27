@@ -615,9 +615,15 @@
 			const placed2 = band.site.alleles.map((a, ai) => {
 				const walk = band.flip ? null : (band.site.call.walks?.[ai] ?? null);
 				const seq = turn(a.seq);
+				// A walk is used only where it spells the record's bases on the columns: a
+				// node the walk reads on its other strand shows the haplotypes' strand
+				// there, so the record is then fitted with its own bases instead.
+				const onWalk = walk ? placeAllele(tb, edges, site, seq, { walk, search: false }) : null;
 				const p =
-					(walk ? placeAllele(tb, edges, site, seq, { walk, search: false }) : null) ??
+					(onWalk && onWalk.how !== 'unplaced' && spellOnColumns(onWalk, fullColSeq) === seq ? onWalk : null) ??
+					(seq === site.refSeq ? onWalk : null) ??
 					(seq === site.refSeq ? null : fitAllele(tb, edges, site, seq, asWritten ? 0 : 30, undefined, anchor)) ??
+					onWalk ??
 					placeAllele(tb, edges, site, seq, { search: false });
 				// Reference-centric: through a folded node, along the reference with its marks.
 				if (!folded) return p;
