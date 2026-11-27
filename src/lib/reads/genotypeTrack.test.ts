@@ -26,7 +26,8 @@ describe('placeAllele', () => {
 	it('finds the alternate node of a SNV whose site starts on the changed base', () => {
 		const p = placeAllele(snv.blocks, snv.edges, { c0: 3, c1: 4, refSeq: 'GT' }, 'AT');
 		expect(p.how).toBe('graph');
-		expect(p.spans).toEqual([[2, 3], [4, 5]]);
+		// The node, and the base the path has either side of it.
+		expect(p.spans).toEqual([[1, 3], [4, 5]]);
 	});
 
 	it('draws an allele the graph lacks on the reference, as the record states it', () => {
@@ -81,6 +82,48 @@ describe('placeAllele', () => {
 		const p = placeAllele(g.blocks, g.edges, { c0: 3, c1: 8, refSeq: 'AGGTG' }, 'AG');
 		expect(p.how).toBe('graph');
 		expect(p.spans).toEqual([[1, 2], [5, 7], [8, 9]]);
+	});
+
+	it('draws one insertion the same from a site at its node and from one bases to the left', () => {
+		// G A T T [T] T G: a T added to a run of T. chr20:33,832,775 A>AT in HPRC v2.1.
+		const g = graph(['R:GA', 'R:TT', 'A:T', 'R:TG'], [[0, 1], [1, 2], [2, 3], [1, 3]]);
+		// A graph caller states the site at the node, a linear one at the left end of the run.
+		const atNode = placeAllele(g.blocks, g.edges, { c0: 3, c1: 5, refSeq: 'TT' }, 'TTT');
+		const leftAligned = placeAllele(g.blocks, g.edges, { c0: 1, c1: 2, refSeq: 'AT' }, 'ATT');
+		expect(atNode.how).toBe('graph');
+		expect(leftAligned.how).toBe('graph');
+		// Both run through the node and on to the base after it.
+		expect(atNode.spans).toEqual([[3, 6]]);
+		expect(leftAligned.spans).toEqual([[1, 6]]);
+	});
+
+	it('finds an insertion many short nodes along a repeat from where the record states it', () => {
+		// C A G A G A G A [GA] G A T: chr20:30,507,410 G>GAAGA, 35 bp left of the graph's node.
+		const g = graph(
+			['R:CA', 'R:G', 'R:A', 'R:G', 'R:A', 'R:G', 'R:A', 'A:GA', 'R:GAT'],
+			[[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 8], [6, 8]]
+		);
+		const p = placeAllele(g.blocks, g.edges, { c0: 1, c1: 2, refSeq: 'AG' }, 'AGAG');
+		expect(p.how).toBe('graph');
+		expect(p.ins).toEqual([]);
+		// Through the inserted node (columns 8 and 9) to the base after it.
+		expect(p.spans).toEqual([[1, 11]]);
+	});
+
+	it('does not take a far path that spells one insertion as several', () => {
+		// C A T C T C T C [TC] TC [TC] TCG: the record adds TCTC at the left of the
+		// run; far along it the graph has two separate insertions of one TC. A path
+		// through both spells the allele, as two changes: the record is drawn instead.
+		const g = graph(
+			['R:CA', 'R:T', 'R:C', 'R:T', 'R:C', 'R:T', 'R:C', 'A:TC', 'R:TC', 'A:TC', 'R:TCG'],
+			[[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7], [6, 8], [7, 8], [8, 9], [8, 10], [9, 10]]
+		);
+		const two = placeAllele(g.blocks, g.edges, { c0: 1, c1: 2, refSeq: 'AT' }, 'ATCTCT');
+		expect(two.how).toBe('record');
+		expect(two.ins).toEqual([{ col: 3, seq: 'CTCT' }]);
+		// One TC is one change, on the first node that adds it.
+		const one = placeAllele(g.blocks, g.edges, { c0: 1, c1: 2, refSeq: 'AT' }, 'ATCT');
+		expect(one.how).toBe('graph');
 	});
 
 	it('places an insertion on its own node', () => {

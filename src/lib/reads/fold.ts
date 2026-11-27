@@ -100,6 +100,7 @@ export function foldPlacement<T extends OnColumns>(f: Folded, p: T): T {
 		if (last && last[1] === c) last[1] = c + 1;
 		else spans.push([c, c + 1]);
 	};
+	let run: { fo: Fold; next: number; entry: { col: number; seq: string } } | null = null;
 	for (const [a, b] of p.spans)
 		for (let c = a; c < b; c++) {
 			const fo = f.colFold[c];
@@ -113,7 +114,18 @@ export function foldPlacement<T extends OnColumns>(f: Folded, p: T): T {
 				cover(v);
 				if (fo.seq[j] !== fo.refAt[j]) subs.push({ col: v, base: fo.seq[j] });
 			}
-			if (fo.ins && j === fo.ins.from) ins.push({ col: fo.ins.col, seq: fo.seq.slice(fo.ins.from, fo.ins.to) });
+			// Its bases with no column, as far as the run goes through them (a site
+			// may begin on the last base of an inserted node).
+			if (fo.ins && j >= fo.ins.from && j < fo.ins.to) {
+				if (run && run.fo === fo && run.next === j) {
+					run.entry.seq += fo.seq[j];
+					run.next = j + 1;
+				} else {
+					const entry: { col: number; seq: string } = { col: fo.ins.col, seq: fo.seq[j] };
+					ins.push(entry);
+					run = { fo, next: j + 1, entry };
+				}
+			}
 			if (fo.dels.length && j === Math.min(fo.delAt, fo.seq.length - 1)) dels.push(...fo.dels);
 		}
 	for (const q of p.subs) if (f.colMap[q.col] >= 0) subs.push({ col: f.colMap[q.col], base: q.base });
@@ -123,6 +135,27 @@ export function foldPlacement<T extends OnColumns>(f: Folded, p: T): T {
 	}
 	for (const q of p.ins) ins.push({ col: foldCol(f, q.col), seq: q.seq });
 	return { ...p, spans, subs, dels, ins };
+}
+
+/**
+ * The bases something drawn on columns spells, left to right: the column's base
+ * unless it is replaced or deleted, with the inserted bases before their column.
+ * Folding must not change this.
+ */
+export function spellOnColumns(p: OnColumns, colSeq: string): string {
+	const subs = new Map(p.subs.map((q) => [q.col, q.base]));
+	const gone = new Set<number>();
+	for (const [a, b] of p.dels) for (let c = a; c < b; c++) gone.add(c);
+	const ins = p.ins.map((q, i) => ({ ...q, i })).sort((x, y) => x.col - y.col || x.i - y.i);
+	let out = '';
+	let k = 0;
+	for (const [a, b] of p.spans)
+		for (let c = a; c < b; c++) {
+			while (k < ins.length && ins[k].col <= c) out += ins[k++].seq;
+			if (!gone.has(c)) out += subs.get(c) ?? colSeq[c] ?? 'N';
+		}
+	while (k < ins.length) out += ins[k++].seq;
+	return out;
 }
 
 export interface FoldOptions {
@@ -217,7 +250,7 @@ export function foldSmallAlleles(
 
 	const replaced = (i: number) => bbOrder.slice(start.get(i)!, end.get(i)! + 1);
 	const fits = (i: number): boolean => {
-		if (bad.has(i) || turned.has(i) || !start.has(i) || !end.has(i)) return false;
+		if (bad.has(i) || turned.has(i) || !start.has(i) || !end.has(i) || opts.reversed?.has(blocks[i].segId)) return false;
 		const s = start.get(i)!;
 		const e = end.get(i)!;
 		if (e < s - 1 || s < 0 || e >= bbOrder.length) return false;
@@ -235,75 +268,126 @@ export function foldSmallAlleles(
 	};
 	const folded = new Set(alts.filter(fits));
 
-	// The columns left: every block that is not folded, closed up.
-	const newIndex = new Map<number, number>();
-	const outBlocks: MsaBlock[] = [];
-	let col = 0;
-	blocks.forEach((b, i) => {
-		if (folded.has(i)) return;
-		newIndex.set(i, outBlocks.length);
-		outBlocks.push({ ...b, colStart: col });
-		col += b.bpLen;
-	});
-	const totalBp = col;
+	// Lay the columns out for a set of folded nodes, and say where each goes.
+	const layout = () => {
+		// The columns left: every block that is not folded, closed up.
+		const newIndex = new Map<number, number>();
+		const outBlocks: MsaBlock[] = [];
+		let col = 0;
+		blocks.forEach((b, i) => {
+			if (folded.has(i)) return;
+			newIndex.set(i, outBlocks.length);
+			outBlocks.push({ ...b, colStart: col });
+			col += b.bpLen;
+		});
+		const totalBp = col;
 
-	const folds = new Map<string, Fold>();
-	const byBlock = new Map<number, Fold>();
-	for (const i of folded) {
-		const seq = seqs[i];
-		const refCols: number[] = [];
-		let ref = '';
-		for (const r of replaced(i)) {
-			const nb = outBlocks[newIndex.get(r)!];
-			for (let j = 0; j < nb.bpLen; j++) refCols.push(nb.colStart + j);
-			ref += seqs[r];
-		}
-		const n = seq.length;
-		const m = ref.length;
-		let pre = 0;
-		while (pre < Math.min(n, m) && seq[pre] === ref[pre]) pre++;
-		let suf = 0;
-		while (suf < Math.min(n, m) - pre && seq[n - 1 - suf] === ref[m - 1 - suf]) suf++;
-		const k = Math.min(n - pre - suf, m - pre - suf);
-		const cols = new Int32Array(n).fill(-1);
-		let refAt = '';
-		for (let j = 0; j < n; j++) {
-			const r = j < pre + k ? j : j >= n - suf ? m - (n - j) : -1;
-			if (r >= 0) cols[j] = refCols[r];
-			refAt += r >= 0 ? ref[r] : '-';
-		}
-		const dels: [number, number][] = [];
-		for (let r = pre + k; r < m - suf; r++) {
-			const c = refCols[r];
-			const last = dels[dels.length - 1];
-			if (last && last[1] === c) last[1] = c + 1;
-			else dels.push([c, c + 1]);
-		}
-		// Where bases with no column go in: before the reference base that follows
-		// them, or at the start of the reference block the allele leads to.
-		let boundary: number;
-		if (pre + k < m) boundary = refCols[pre + k];
-		else if (m > 0) boundary = refCols[m - 1] + 1;
-		else {
+		// Where a bare insertion's bases go in: before the reference block it leads
+		// to, or before a node that follows it and kept its own columns (an
+		// insertion a repeat spells in pieces, some too long to fold), whichever
+		// comes first. Later nodes first, so one that leads to another bare
+		// insertion goes in at the same place.
+		const insAt = new Map<number, number>();
+		for (const i of [...folded].sort((x, y) => y - x)) {
+			if (replaced(i).length > 0) continue;
 			const next = bbOrder[start.get(i)!];
-			boundary = next != null ? outBlocks[newIndex.get(next)!].colStart : totalBp;
+			let at = next != null ? outBlocks[newIndex.get(next)!].colStart : totalBp;
+			for (const j of after[i]) {
+				if (bbPos.has(j) || j < i) continue;
+				const ni = newIndex.get(j);
+				if (ni != null) at = Math.min(at, outBlocks[ni].colStart);
+				else if (insAt.has(j)) at = Math.min(at, insAt.get(j)!);
+			}
+			insAt.set(i, at);
 		}
-		const ins = n - suf > pre + k ? { col: boundary, from: pre + k, to: n - suf } : null;
-		const touched = [...refCols];
-		const f: Fold = {
-			segId: blocks[i].segId,
-			seq,
-			cols,
-			refAt,
-			dels,
-			delAt: pre + k,
-			ins,
-			c0: touched.length ? touched[0] : boundary,
-			c1: touched.length ? touched[touched.length - 1] + 1 : boundary
+
+		const folds = new Map<string, Fold>();
+		const byBlock = new Map<number, Fold>();
+		for (const i of folded) {
+			const seq = seqs[i];
+			const refCols: number[] = [];
+			let ref = '';
+			for (const r of replaced(i)) {
+				const nb = outBlocks[newIndex.get(r)!];
+				for (let j = 0; j < nb.bpLen; j++) refCols.push(nb.colStart + j);
+				ref += seqs[r];
+			}
+			const n = seq.length;
+			const m = ref.length;
+			let pre = 0;
+			while (pre < Math.min(n, m) && seq[pre] === ref[pre]) pre++;
+			let suf = 0;
+			while (suf < Math.min(n, m) - pre && seq[n - 1 - suf] === ref[m - 1 - suf]) suf++;
+			const k = Math.min(n - pre - suf, m - pre - suf);
+			const cols = new Int32Array(n).fill(-1);
+			let refAt = '';
+			for (let j = 0; j < n; j++) {
+				const r = j < pre + k ? j : j >= n - suf ? m - (n - j) : -1;
+				if (r >= 0) cols[j] = refCols[r];
+				refAt += r >= 0 ? ref[r] : '-';
+			}
+			const dels: [number, number][] = [];
+			for (let r = pre + k; r < m - suf; r++) {
+				const c = refCols[r];
+				const last = dels[dels.length - 1];
+				if (last && last[1] === c) last[1] = c + 1;
+				else dels.push([c, c + 1]);
+			}
+			// Where bases with no column go in: before the reference base that follows them.
+			let boundary: number;
+			if (pre + k < m) boundary = refCols[pre + k];
+			else if (m > 0) boundary = refCols[m - 1] + 1;
+			else boundary = insAt.get(i) ?? totalBp;
+			const ins = n - suf > pre + k ? { col: boundary, from: pre + k, to: n - suf } : null;
+			const touched = [...refCols];
+			const f: Fold = {
+				segId: blocks[i].segId,
+				seq,
+				cols,
+				refAt,
+				dels,
+				delAt: pre + k,
+				ins,
+				c0: touched.length ? touched[0] : boundary,
+				c1: touched.length ? touched[touched.length - 1] + 1 : boundary
+			};
+			folds.set(f.segId, f);
+			byBlock.set(i, f);
+		}
+		return { newIndex, outBlocks, totalBp, folds, byBlock };
+	};
+
+	// A path through the graph has to read left to right on these columns too:
+	// along every link, the columns of the node it leaves end before those of the
+	// node it enters begin. Where a repeat makes one node both a substitute for a
+	// reference base and a piece of an insertion beside it, no reference columns
+	// do that for every path through it, and the node keeps its own columns.
+	let lay = layout();
+	for (let round = 0; round < 6; round++) {
+		const range = (i: number): [number, number] => {
+			const f = lay.byBlock.get(i);
+			if (f) return [f.c0, f.c1];
+			const nb = lay.outBlocks[lay.newIndex.get(i)!];
+			return [nb.colStart, nb.colStart + nb.bpLen];
 		};
-		folds.set(f.segId, f);
-		byBlock.set(i, f);
+		const undo = new Set<number>();
+		for (const i of folded)
+			for (const [list, mine] of [
+				[before[i], 1],
+				[after[i], 0]
+			] as const)
+				for (const j of list) {
+					const [a, b] = mine ? [j, i] : [i, j];
+					if (range(a)[1] > range(b)[0]) {
+						undo.add(i);
+						if (folded.has(j)) undo.add(j);
+					}
+				}
+		if (undo.size === 0) break;
+		for (const i of undo) folded.delete(i);
+		lay = layout();
 	}
+	const { newIndex, outBlocks, totalBp, byBlock, folds } = lay;
 
 	// Rows: a haplotype on a folded allele runs along the reference it replaces,
 	// with the allele's marks.

@@ -62,7 +62,7 @@ export function blockEdges(blocks: TrackBlock[], links: { from: string; to: stri
 /**
  * Keep of a widened path only what the allele needs: the site itself, out to
  * the furthest column where the path leaves the reference (a node off it, or
- * reference bases it goes round).
+ * reference bases it goes round) and one base beyond.
  */
 function clip(blocks: TrackBlock[], spans: [number, number][], site: SiteInColumns): [number, number][] {
 	if (spans.length === 0) return spans;
@@ -73,7 +73,17 @@ function clip(blocks: TrackBlock[], spans: [number, number][], site: SiteInColum
 		lo = Math.min(lo, col);
 		hi = Math.max(hi, col + 1);
 	};
-	for (const [a, b] of spans) for (let c = a; c < b; c++) if (!backbone(c)) note(c);
+	// A node off the reference, with the base the path has either side of it: an
+	// insertion then reads the same whether the site was stated at the node (a
+	// graph caller) or bases away in the repeat it sits in (a linear caller).
+	spans.forEach(([a, b], i) => {
+		for (let c = a; c < b; c++) {
+			if (backbone(c)) continue;
+			note(c);
+			note(c > a ? c - 1 : i > 0 ? spans[i - 1][1] - 1 : c);
+			note(c + 1 < b ? c + 1 : i + 1 < spans.length ? spans[i + 1][0] : c);
+		}
+	});
 	for (let i = 0; i + 1 < spans.length; i++)
 		for (let c = spans[i][1]; c < spans[i + 1][0]; c++)
 			if (backbone(c)) {
@@ -130,6 +140,31 @@ function findPath(
 	};
 	return go(ia, oa, 0) ? path : null;
 }
+
+/** How many times a path leaves the reference: runs of nodes off it, and jumps over reference nodes. */
+function departures(blocks: TrackBlock[], bb: number[], path: Piece[]): number {
+	const order = new Map(bb.map((b, i) => [b, i]));
+	let n = 0;
+	let off = false;
+	let last = -1;
+	for (const p of path) {
+		const at = order.get(p.block);
+		if (at == null) {
+			if (!off) n++;
+			off = true;
+			continue;
+		}
+		// Reference to reference over skipped nodes; a run off the reference may
+		// replace the nodes it goes round.
+		if (!off && last >= 0 && at > last + 1) n++;
+		off = false;
+		last = at;
+	}
+	return n;
+}
+
+/** Reference nodes a site is widened by, one side, when a few do not find the allele. */
+const FAR = 48;
 
 /**
  * Place one allele of a site. `allele` is spelled in column order, c0 to c1.
@@ -220,10 +255,16 @@ export function placeAllele(
 		// Widen by `wl` reference nodes on the left and `wr` on the right, the
 		// fewest first: from the last base of the node `wl` back, to the first base
 		// of the node `wr` on.
-		for (let total = 1; total <= 6; total++) {
-			for (let wl = Math.min(total, 4); wl >= 0; wl--) {
-				const wr = total - wl;
-				if (wr > 4) continue;
+		// Then one side only, much further: an insertion or deletion in a long
+		// repeat of short nodes may be stated dozens of nodes from where the graph
+		// has it (a linear caller left-aligns it; the graph's node is wherever the
+		// graph was built with it).
+		const tries: [number, number][] = [];
+		for (let total = 1; total <= 6; total++)
+			for (let wl = Math.min(total, 4); wl >= 0; wl--) if (total - wl <= 4) tries.push([wl, total - wl]);
+		for (let w = 5; w <= FAR; w++) tries.push([0, w], [w, 0]);
+		{
+			for (const [wl, wr] of tries) {
 				const la = bb[pa - wl];
 				const rb = bb[pb + wr];
 				if (la == null || rb == null) continue;
@@ -249,6 +290,11 @@ export function placeAllele(
 					wr > 0 ? 0 : ob,
 					prefix + allele + suffix
 				);
+				// Far from the site only a path that leaves the reference once is the
+				// record's change moved along a repeat. One that leaves it several times
+				// spells the same bases by other changes that cancel out, and would draw
+				// one insertion as a scatter of them.
+				if (wide && (wl > 4 || wr > 4) && departures(blocks, bb, wide) > 1) continue;
 				if (wide) return { how: 'graph', spans: clip(blocks, toSpans(wide), site), subs: [], dels: [], ins: [] };
 			}
 		}

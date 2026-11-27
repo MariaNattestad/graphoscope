@@ -36,6 +36,10 @@ export interface GraphCall {
 	/** The node walk the record gives for each of the two alleles (a vg record's
 	 * AT), first and last node of the site included. Null where it gives none. */
 	walks?: [{ id: string; orient: Orient }[] | null, { id: string; orient: Orient }[] | null];
+	/** Every node the record's own walks name for the reference and the called
+	 * alleles (a vg record's AT): the pileup keeps columns for them, so the call
+	 * can be drawn on its own nodes where no read lies on them. */
+	nodes?: string[];
 	/** The record is phased (GT `0|1`): `alleles` are in haplotype order. `ps` is
 	 * its phase set, when the record names one. */
 	phased?: boolean;
@@ -187,8 +191,11 @@ export function vcfGraphCall(
 	}
 	const spellAllele = (i: number) => spellText(seqs[i] ?? v.ref);
 	const nest = g.nest;
+	const nodes = new Set<string>();
+	for (const i of [0, pick[0], pick[1]]) for (const st of g.walks?.[i] ?? []) nodes.add(st.id);
 	return {
 		key: `vcf:${v.key}`,
+		nodes: [...nodes],
 		startNode: g.start.id,
 		startOrient: g.start.orient,
 		startOffset: aLen - 1,
