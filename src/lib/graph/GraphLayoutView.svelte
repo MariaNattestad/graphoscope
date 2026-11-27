@@ -10,6 +10,7 @@
 	import { gfaStats, type Gfa } from '../gfa';
 	import { SITES_DEFAULT, SITES_STEPS } from '../gbzClient';
 	import { limits } from '../limits.svelte';
+	import { expandGfa } from './expandGfa';
 	import { gfaToGraph } from './gfaToGraph';
 	import type { GfaGraph } from './types';
 	import type { LayoutResult, SimNode, SegmentChain } from './forceLayout';
@@ -29,7 +30,7 @@
 	import { base } from '$app/paths';
 	import CallCard from '../reads/CallCard.svelte';
 	import VcfVariantCard from '../reads/VcfVariantCard.svelte';
-	import { buildNodePlaces, buildReadTrack, complement, LOW_MAPQ, type PlacedRead } from '../reads/model';
+	import { buildNodePlaces, buildReadTrack, complement, LOW_MAPQ, revcomp, type PlacedRead } from '../reads/model';
 	import { placeCalls, vcfExactCall, vcfGraphCall, vcfOffPanelCall, vcfPositionCall, type GraphCall, type RefBase } from '../reads/calls';
 	import {
 		addGrefWalks,
@@ -105,6 +106,7 @@
 		windowedSubgraph = false,
 		initialView = { marks: [] },
 		hiddenSets = $bindable(new Set<number>()),
+		onShowRawData,
 		sample = null,
 		grefWalks = [],
 		onAddSample,
@@ -205,6 +207,8 @@
 		initialView?: GraphViewParams;
 		/** Call sets (by index) switched off, when several callers' VCFs are side by side. */
 		hiddenSets?: ReadonlySet<number>;
+		/** Show the graph as raw GFA text and tables instead of the layout. */
+		onShowRawData?: () => void;
 		/** A sequenced sample to lay over the graph: its reads on this window and
 		 * its variant calls. Null on a graph with no sample. */
 		sample?: SampleData | null;
@@ -246,7 +250,18 @@
 	// crates/reduce/src/alleles.rs); "Off" is the full graph the parent swaps in.
 	// A plain GFA (the /gfa page, the playground) is shown as loaded.
 	/** The graph this view lays out and inspects. */
-	const gfa = $derived(inputGfa);
+	// The graph drawn: the one given, or, while the read pileup is open over a
+	// simplified graph, that graph with the pileup's stretch opened up again node
+	// for node (expandGfa.ts). Everything below works on it as on any graph.
+	/** Unsimplified nodes to draw as themselves, and whether to at all. */
+	let openSegs = $state.raw<string[]>([]);
+	let openOff = $state(false);
+	const opened = $derived(
+		!openOff && openSegs.length > 0 && inputGfa.reduced && discoWalksGfa
+			? expandGfa(inputGfa, discoWalksGfa, new Set(openSegs), referenceSample)
+			: null
+	);
+	const gfa = $derived(opened && opened.raw.size > 0 ? opened.gfa : inputGfa);
 	const hasSitesMode = $derived(!!inputGfa.reduced || showingAllNodes);
 	const simplifyMode = $derived(hasSitesMode && !showingAllNodes ? 'sites' : 'off');
 	// Strands that still leave the window after the query fetched what bubbles it
@@ -578,8 +593,34 @@
 	function segGref(segId: string) {
 		if (!grefIndex) return null;
 		const seg = gfa.segments.get(segId);
-		const span = grefSpan(grefIndex, seg?.members ?? [segId]);
+		const members = seg?.members ?? [segId];
+		const span = grefSpan(grefIndex, members) ?? grefSpanFromSome(members, seg?.memberLengths);
 		return span && isAltContig(span.contig) ? span : null;
+	}
+	/**
+	 * gRef span of a drawn node when the index knows only some of the nodes it
+	 * holds (the index is built from records, so it has the nodes at varying sites
+	 * and what could be filled in between them). The nodes of a merged node follow
+	 * one another on every path, so one known node and the lengths place the rest.
+	 */
+	function grefSpanFromSome(members: readonly string[], lengths?: readonly number[]) {
+		if (!grefIndex || members.length < 2) return null;
+		const len = (k: number) => lengths?.[k] ?? origLen(members[k]) ?? 0;
+		const known: { k: number; contig: string; start: number }[] = [];
+		members.forEach((m, k) => {
+			const p = grefIndex.byNode.get(m);
+			if (p) known.push({ k, contig: p.contig, start: p.start });
+		});
+		if (known.length === 0 || known.some((p) => p.contig !== known[0].contig)) return null;
+		let before = 0;
+		for (let k = 0; k < known[0].k; k++) before += len(k);
+		let total = 0;
+		for (let k = 0; k < members.length; k++) total += len(k);
+		// Along the contig, or against it: two known nodes say which.
+		const last = known[known.length - 1];
+		const backwards = known.length > 1 && last.start < known[0].start;
+		const start = backwards ? known[0].start + len(known[0].k) + before - total : known[0].start - before;
+		return start >= 0 ? { contig: known[0].contig, start: start + 1, end: start + total } : null;
 	}
 
 	// A vg VCF (gRef: `vg call -A`, `vg deconstruct -a`) names each record's graph
@@ -632,6 +673,12 @@
 	const callSets = $derived(
 		(sample?.vcf?.sets ?? []).map((c, index) => ({ index, name: c.name })).filter((c) => !hiddenSets.has(c.index))
 	);
+	/** Call sets (by index) whose records name no place in the graph. */
+	const refOnlySets = $derived(
+		new Set((sample?.vcf?.sets ?? []).flatMap((c, i) => (c.onGraph || c.error ? [] : [i])))
+	);
+	/** The call sets with dots on the graph, in order: each has a lane of its own. */
+	const graphSets = $derived(callSets.filter((c) => !refOnlySets.has(c.index)));
 	const vcfOnGraph = $derived.by(() => {
 		const calls: GraphCall[] = [];
 		const keys = new Set<string>();
@@ -673,30 +720,100 @@
 			? placeCalls([...(sample?.calls ?? []), ...vcfGraphCalls], gfa, msaGfa, referenceSample)
 			: []
 	);
+	// A link can point at one variant (`call=contig:position`): the records there,
+	// from whichever callers have one, are marked with an arrow in both views, and
+	// the first is selected so the pileup goes to it.
+	const sameContig = (a: string, b: string) => a.replace(/^chr/i, '') === b.replace(/^chr/i, '');
+	const pointedCalls = $derived.by(() => {
+		const t = initialView.call;
+		const keys = new Set<string>();
+		if (!t) return keys;
+		for (const c of siteCalls) {
+			const v = c.call.vcf;
+			if (v && v.pos === t.pos && sameContig(v.contig, t.contig)) keys.add(c.call.key);
+		}
+		return keys;
+	});
+	let pointApplied = false;
+	$effect(() => {
+		const first = [...pointedCalls][0];
+		if (!first || pointApplied) return;
+		pointApplied = true;
+		untrack(() => {
+			selectedCallKey = first;
+			selected = null;
+			inspectorDismissed = false;
+		});
+	});
+	/** Nodes drawn off the reference, by the drawn nodes they follow and lead to. */
+	const altNeighbours = $derived.by(() => {
+		const after = new Map<string, string[]>();
+		const before = new Map<string, string[]>();
+		const push = (m: Map<string, string[]>, k: string, v: string) => {
+			const a = m.get(k);
+			if (a) a.push(v);
+			else m.set(k, [v]);
+		};
+		for (const l of gfa.links) {
+			if (!refCoords.has(l.to)) push(after, l.from, l.to);
+			if (!refCoords.has(l.from)) push(before, l.to, l.from);
+		}
+		return { after, before };
+	});
+	/**
+	 * The drawn node that is a call's alternate allele, when there is one: a node
+	 * off the reference, beside the site, whose bases are the bases the allele adds
+	 * or puts in place of the reference's. The call's dot goes on it, where the
+	 * reads that carry the allele run, not on the reference node before the site.
+	 */
+	function alleleNode(c: (typeof siteCalls)[number]): string | null {
+		const alt = c.alleles.find((a) => a.change.kind !== 'ref')?.change.alt.toUpperCase();
+		if (!alt) return null;
+		const cands = new Set([...(altNeighbours.after.get(c.seg) ?? []), ...(c.endSeg ? (altNeighbours.before.get(c.endSeg) ?? []) : [])]);
+		const turns = (q: string) => q.length === alt.length && (q + q).includes(alt);
+		for (const id of cands) {
+			if (id === c.seg || id === c.endSeg) continue;
+			const q = gfa.segments.get(id)?.seq?.toUpperCase();
+			// In a repeat the same inserted bases can be written from any of its
+			// positions, and a node can lie on the other strand.
+			if (q && (turns(q) || turns(revcomp(q)))) return id;
+		}
+		return null;
+	}
 	const canvasCalls = $derived.by((): CanvasCall[] =>
-		siteCalls.map((c) => ({
+		siteCalls.filter((c) => !refOnlySets.has(c.call.set ?? 0)).map((c) => {
+			const own = alleleNode(c);
+			return {
 			key: c.call.key,
-			seg: c.seg,
-			frac: (c.segOffset + 0.5) / Math.max(1, gfa.segments.get(c.seg)?.length ?? 1),
+			seg: own ?? c.seg,
+			frac: own ? 0.5 : (c.segOffset + 0.5) / Math.max(1, gfa.segments.get(c.seg)?.length ?? 1),
 			// A site wider than an SNV with its two flanking bases is drawn at its length.
 			end:
-				c.endSeg && c.refSeq.length > 3
+				!own && c.endSeg && c.refSeq.length > 3
 					? { seg: c.endSeg, frac: (c.endSegOffset + 0.5) / Math.max(1, gfa.segments.get(c.endSeg)?.length ?? 1) }
 					: undefined,
 			hom: c.hom,
 			novel: c.novel,
 			label: callSets.length > 1 ? `${callSets.find((s) => s.index === (c.call.set ?? 0))?.name ?? ''}: ${c.label}` : c.label,
-			lane: callSets.length > 1 ? Math.max(0, callSets.findIndex((s) => s.index === (c.call.set ?? 0))) : undefined,
+			lane: callSets.length > 1 ? Math.max(0, graphSets.findIndex((s) => s.index === (c.call.set ?? 0))) : undefined,
 			tint: callSets.length > 1 ? callSetColor(c.call.set ?? 0) : undefined
-		}))
+		};
+		})
 	);
 	// Calls from an ordinary VCF: in reference coordinates, drawn in a band along the
 	// reference rather than on the graph's nodes.
 	// A gRef VCF whose records all went on the graph needs no band.
+	// So is a whole call set whose records have reference positions only (a linear
+	// caller's VCF beside graph callers'): the caller said nothing about nodes, so
+	// in the graph view its calls stay off them, in the band. The pileup still
+	// gives it a row, drawn outlined.
 	const refVariants = $derived.by(() => {
 		if (!sample?.vcf) return null;
 		const rest = (sample.vcf.variants ?? []).filter(
-			(v) => !isAltContig(v.contig) && !vcfOnGraph.keys.has(v.key) && !hiddenSets.has(v.set ?? 0)
+			(v) =>
+				!isAltContig(v.contig) &&
+				!hiddenSets.has(v.set ?? 0) &&
+				(refOnlySets.has(v.set ?? 0) || !vcfOnGraph.keys.has(v.key))
 		);
 		return rest.length === 0 && vcfOnGraph.keys.size > 0 ? null : rest;
 	});
@@ -777,6 +894,10 @@
 		const shown = gfa.segments.has(pileHoverSeg) ? pileHoverSeg : fullToShown.get(pileHoverSeg);
 		return shown ? new Set([shown]) : null;
 	});
+	/** The node under the pointer on the pileup's node track, by its own id. */
+	let pileHoverExact = $state<string | null>(null);
+	/** The one node hovered in the pileup, where the graph view draws it as itself. */
+	const pileHoverOne = $derived(pileHoverExact && gfa.segments.has(pileHoverExact) ? new Set([pileHoverExact]) : null);
 	const pileGroupOf = $derived.by(() => {
 		const m = fullToShown;
 		return (id: string) => m.get(id) ?? null;
@@ -795,6 +916,8 @@
 			askedRange && askedRange.end - askedRange.start <= limits.maxMsaColumns
 				? rangeAnchor(askedRange.start, askedRange.end)
 				: null;
+		// A call the link points at: the pileup opens on it.
+		if (selectedCall && pointedCalls.has(selectedCall.call.key)) return callAnchor(selectedCall);
 		if (asked && !viewMoved && !selectedCall && !selectedVariantSpan && !msaSelected) return asked;
 		if (viewRange && viewFitsMsa) return rangeAnchor(viewRange.start, viewRange.end);
 		if (selectedCall) return callAnchor(selectedCall);
@@ -2245,6 +2368,114 @@
 
 	onDestroy(() => worker?.terminate());
 
+	// --- Simplify off, where the reads are -----------------------------------------
+	// The graph view draws the simplified graph: one of its nodes can hold many of
+	// the nodes the read pileup shows, so a node hovered there could only light up
+	// the whole big one. While the pileup is open, the drawn nodes that hold its
+	// stretch are opened up again (see `gfa` above): that part of the graph is
+	// drawn node for node, still joined to the rest, and the two views are linked
+	// node for node.
+	// Opened without asking only where it stays readable: a stretch of more nodes
+	// than this (a large insertion with all its small alleles) is a tangle, and is
+	// opened only when asked for, up to OPEN_MAX_NODES.
+	const OPEN_AUTO_NODES = 50;
+	const OPEN_MAX_NODES = 1500;
+	let openForce = $state(false);
+	/** Nodes the pileup shows, when they are too many to open without asking. */
+	let openAsk = $state(0);
+	/** Which drawn node of the graph as given holds each unsimplified node. */
+	const givenHolder = $derived.by(() => {
+		const m = new Map<string, string>();
+		for (const seg of inputGfa.segments.values()) {
+			m.set(seg.id, seg.id);
+			for (const orig of seg.members ?? []) m.set(orig, seg.id);
+		}
+		return m;
+	});
+	/** Why nothing is opened, when the pileup is open and it would help. */
+	let openNote = $state('');
+	$effect(() => {
+		const vis = pileupOpen && inputGfa.reduced ? pileVisible : null;
+		const holder = givenHolder;
+		const given = inputGfa;
+		const limit = openForce ? OPEN_MAX_NODES : OPEN_AUTO_NODES;
+		const t = setTimeout(
+			() =>
+				untrack(() => {
+					let next: string[] = [];
+					let note = '';
+					let ask = 0;
+					if (vis) {
+						// The pileup's whole stretch when that is few enough nodes, else what
+						// is on screen there.
+						for (const set of [vis.windowSegs, vis.segs]) {
+							// Something there must be simplified: a node inside a merged one,
+							// or one folded away.
+							let simplified = false;
+							for (const id of set) {
+								const h = holder.get(id);
+								if (h == null || (given.segments.get(h)?.members?.length ?? 1) > 1) {
+									simplified = true;
+									break;
+								}
+							}
+							if (!simplified) break;
+							if (set.size <= limit) {
+								next = [...set].sort();
+								note = '';
+								ask = 0;
+								break;
+							}
+							if (set.size <= OPEN_MAX_NODES) ask = ask || set.size;
+							else note = 'Too many nodes where the reads are to draw them unsimplified: zoom in there';
+						}
+					}
+					if (next.join(',') !== openSegs.join(',')) openSegs = next;
+					openNote = ask ? '' : note;
+					openAsk = ask;
+				}),
+			300
+		);
+		return () => clearTimeout(t);
+	});
+	/** The stretch of reference drawn node for node: framed on the graph. */
+	const openMark = $derived.by(() => {
+		if (!opened || opened.raw.size === 0) return null;
+		let start = Infinity;
+		let end = -Infinity;
+		let contig = '';
+		for (const id of opened.raw) {
+			const c = refCoords.get(id);
+			if (!c) continue;
+			start = Math.min(start, c.start);
+			end = Math.max(end, c.end);
+			contig = c.contig;
+		}
+		return contig && end > start ? { contig, start, end, label: 'Simplify off here', quiet: true } : null;
+	});
+	// Opening or closing a stretch lays the graph out again. The view stays on the
+	// stretch of reference it was on, where it had been moved.
+	let keepRange: { contig: string; start: number; end: number } | null = null;
+	let lastOpenKey = '';
+	$effect(() => {
+		const key = opened ? `${opened.raw.size}:${openSegs.length}:${openSegs[0] ?? ''}:${openSegs[openSegs.length - 1] ?? ''}` : '';
+		untrack(() => {
+			if (key === lastOpenKey) return;
+			lastOpenKey = key;
+			keepRange = viewMoved && viewRange ? { ...viewRange } : null;
+		});
+	});
+	$effect(() => {
+		if (!keepRange || !layoutIsCurrent || computing || !canvasApi) return;
+		const r = keepRange;
+		const api = canvasApi;
+		const t = setTimeout(() => {
+			keepRange = null;
+			api.zoomToRange(r);
+		}, 0);
+		return () => clearTimeout(t);
+	});
+
 	// Feed the query report at the top of the options panel. `reportComputing`
 	// excludes quick in-place recomputes (knob toggles) — those get the canvas
 	// busy-badge, not a full report takeover. `reportBusy` also dims the controls.
@@ -2464,6 +2695,59 @@
 			<!-- Hover mode: what pointing at a node does, over and above the tooltip.
 			     Info (default) keeps hover cheap; Bubbles and Walks each build an index
 			     over the graph, so they read as opt-in and warn on a large locus. -->
+			<!-- The graph view's own key: what the colours mean and how to move about.
+			     Here, not under the graph, so the graph and the reads get that height. -->
+			<section class="group view-key">
+				<div class="vk-head">
+					<span class="group-title">Graph view</span>
+					<button
+						class="vk-reset"
+						class:armed={viewMoved}
+						onclick={() => canvasApi?.resetView()}
+						title="Reset the view to the whole locus">⟲ Reset view</button
+					>
+				</div>
+				<label class="vk-color" title="What each node's fill encodes">
+					<span class="vk-k">Colour</span>
+					<select
+						class="color-select"
+						bind:value={colorMode}
+						onchange={() => trackEvent('widget_interact', { widget: 'graph_layout', action: 'color_mode' })}
+					>
+						{#each COLOR_MODES as m (m.mode)}
+							<option value={m.mode}>{m.label}</option>
+						{/each}
+					</select>
+				</label>
+				<div class="vk-scale">
+					<span
+						class="sw vk-bar"
+						class:grad={colorModeInfo.kind === 'heatmap'}
+						class:bubbles={colorModeInfo.kind === 'discrete'}
+						style={colorModeInfo.kind === 'heatmap' ? `background:${legendGradientCss(colorMode, lightMode, legendTheme)}` : ''}
+					></span>
+					<span class="vk-cap">{colorModeInfo.caption}{colorModeInfo.kind === 'heatmap' ? ' →' : ''}</span>
+				</div>
+				<div class="vk-scale">
+					<span class="sw backbone vk-bar"></span>
+					<span class="vk-cap">reference backbone</span>
+				</div>
+				<dl class="vk-keys">
+					<dt>scroll</dt>
+					<dd>pan</dd>
+					<dt>⌘/ctrl + scroll · pinch</dt>
+					<dd>zoom</dd>
+					{#if !referenceFree}
+						<dt>add ⌥/alt</dt>
+						<dd>zoom height only</dd>
+					{/if}
+				</dl>
+				{#if onShowRawData}
+					<button class="raw-link" onclick={() => onShowRawData?.()} title="The graph as GFA text and tables: segments, links and walks, with a download"
+						>Raw data (GFA) →</button
+					>
+				{/if}
+			</section>
 			<section class="group hover-group">
 				<span class="group-title">Node inspector</span>
 				<div class="seg" role="radiogroup" aria-label="Node inspector mode">
@@ -2992,7 +3276,7 @@
 						nodeLabels={msaNames}
 						{flashSegment}
 						{flashNonce}
-						glowSegments={pileHoverShown ?? glowSegments}
+						glowSegments={pileHoverOne ?? pileHoverShown ?? glowSegments}
 						{glowGreenSegments}
 						hoverCallKey={pileHoverCall}
 						onHoverCall={(k) => (graphHoverCall = k)}
@@ -3002,18 +3286,24 @@
 						showResetButton={bare}
 						onViewMoved={(m) => (viewMoved = m)}
 						onViewRange={(r) => (viewRange = r)}
-						marks={initialView.marks}
+						marks={openMark ? [...initialView.marks, openMark] : initialView.marks}
 						sampleDepth={showDepth && readTrack ? readTrack.depth : null}
 						sampleLinks={showDepth && readTrack ? readTrack.linkReads : null}
 						sampleBaseline={readTrack?.baseline ?? 0}
 						calls={canvasCalls}
+						pointCallKeys={pointedCalls}
 						activeCallKey={selectedCallKey}
 						onSelectCall={(key) => {
 							if (key) focusCall(key, false);
 							else selectedCallKey = null;
 						}}
 						{refVariants}
-						refVariantsLabel={sample?.vcf?.sample ? `VCF · ${sample.vcf.sample}` : 'VCF'}
+						refVariantsColor={refOnlySets.size > 0 ? callSetColor([...refOnlySets][0]) : null}
+						refVariantsLabel={refOnlySets.size > 0
+							? `${callSets.filter((c) => refOnlySets.has(c.index)).map((c) => c.name).join(', ') || 'VCF'} · ${referenceSample ?? 'reference'} positions`
+							: sample?.vcf?.sample
+								? `VCF · ${sample.vcf.sample}`
+								: 'VCF'}
 						activeRefVariantKey={selectedVariantKey}
 						onSelectRefVariant={(key) => {
 							if (key) focusVariant(key, false);
@@ -3048,6 +3338,29 @@
 							}
 						}}
 					/>
+					{#if opened && opened.raw.size > 0}
+						<button
+							class="open-chip"
+							class:light={lightMode}
+							onclick={() => (openForce ? (openForce = false) : (openOff = true))}
+							title="Where the reads are, the graph is drawn node for node ({opened.raw.size.toLocaleString()} nodes), inside the simplified graph. Click to simplify it again."
+							>Simplify off where the reads are ×</button
+						>
+					{:else if openOff && pileupOpen && inputGfa.reduced}
+						<button class="open-chip" class:light={lightMode} onclick={() => (openOff = false)}
+							>Show every node where the reads are</button
+						>
+					{:else if openAsk && pileupOpen}
+						<button
+							class="open-chip"
+							class:light={lightMode}
+							onclick={() => (openForce = true)}
+							title="The reads show {openAsk.toLocaleString()} nodes here: more than the {OPEN_AUTO_NODES} that are drawn unsimplified without asking."
+							>Show every node where the reads are ({openAsk.toLocaleString()})</button
+						>
+					{:else if openNote}
+						<div class="open-chip" class:light={lightMode}>{openNote}</div>
+					{/if}
 				{/if}
 				{#if fetchingRegion}
 					<div class="overlay fetching">
@@ -3202,6 +3515,8 @@
 							groupOf={pileGroupOf}
 							focus={pileFocus}
 							hoverSegIds={hoveredNode ? fullIdsOf(hoveredNode) : null}
+							onHoverExact={(id) => (pileHoverExact = id)}
+							pointCallKeys={pointedCalls}
 							hoverCallKey={graphHoverCall}
 							onHoverNode={(id) => (pileHoverSeg = id)}
 							onHoverCall={(k) => (pileHoverCall = k)}
@@ -3640,57 +3955,6 @@
 						{/if}
 					</div>
 				{/if}
-		{#if !bare}
-		<div class="foot">
-			<!-- Reset view lives here, not over the canvas, so a screenshot of the
-			     graph has nothing drawn on it. -->
-			<button
-				class="reset-view"
-				class:armed={viewMoved}
-				onclick={() => canvasApi?.resetView()}
-				title="Reset the view to the whole locus"
-				aria-label="Reset the view to the whole locus"
-			>
-				<svg viewBox="0 0 16 16" aria-hidden="true">
-					<path
-						d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="1.5"
-						stroke-linecap="round"
-						stroke-linejoin="round"
-					/>
-				</svg>
-			</button>
-			<span class="muted"
-				>plain scroll pans · ⌘/ctrl-scroll (or pinch) zooms{referenceFree ? '' : ' · add ⌥/alt to zoom height'}</span
-			>
-			<span class="spacer"></span>
-			<span class="legend"><span class="sw backbone"></span> reference backbone</span>
-			<label class="legend legend-color" title="What each node's fill encodes">
-				<span class="legend-by">color by</span>
-				<select
-					class="color-select"
-					bind:value={colorMode}
-					onchange={() =>
-						trackEvent('widget_interact', { widget: 'graph_layout', action: 'color_mode' })}
-				>
-					{#each COLOR_MODES as m (m.mode)}
-						<option value={m.mode}>{m.label}</option>
-					{/each}
-				</select>
-				<span
-					class="sw"
-					class:grad={colorModeInfo.kind === 'heatmap'}
-					class:bubbles={colorModeInfo.kind === 'discrete'}
-					style={colorModeInfo.kind === 'heatmap'
-						? `background:${legendGradientCss(colorMode, lightMode, legendTheme)}`
-						: ''}
-				></span>
-				<span class="legend-cap">{colorModeInfo.caption}{colorModeInfo.kind === 'heatmap' ? ' →' : ''}</span>
-			</label>
-		</div>
-		{/if}
 	</div>
 	</div>
 </div>
@@ -3704,42 +3968,91 @@
 		height: 100%;
 		padding: 0.6rem;
 	}
-	.foot {
-		display: flex;
-		align-items: center;
-		gap: 0.6rem;
-		flex-wrap: wrap;
-		font-size: 0.82rem;
-	}
-	.foot .spacer {
-		flex: 1;
-	}
-	.foot .reset-view {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 22px;
-		height: 22px;
-		padding: 0;
-		border-radius: 5px;
-		border: 1px solid #d3d6dd;
+	/* The graph view's key, at the top of the Inspect tab. */
+	.view-key {
 		background: #fff;
-		color: #9aa0aa;
+		gap: 0.4rem;
+	}
+	.vk-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+	}
+	.vk-reset {
+		all: unset;
 		cursor: pointer;
+		font-size: 0.7rem;
+		color: #6b7280;
+		padding: 1px 6px;
+		border: 1px solid #e5e7eb;
+		border-radius: 6px;
+	}
+	.vk-reset.armed {
+		color: #1d4ed8;
+		border-color: #bfdbfe;
+		background: #eff6ff;
+	}
+	.vk-reset:hover {
+		background: #f3f4f6;
+	}
+	.vk-color {
+		display: grid;
+		grid-template-columns: auto 1fr;
+		align-items: center;
+		gap: 0.5rem;
+	}
+	.vk-color .color-select {
+		width: 100%;
+		min-width: 0;
+		font-size: 0.74rem;
+		padding: 2px 4px;
+	}
+	.vk-k {
+		color: #6b7280;
+		font-size: 0.74rem;
+	}
+	.vk-scale {
+		display: grid;
+		grid-template-columns: 56px 1fr;
+		align-items: center;
+		gap: 0.5rem;
+	}
+	.vk-scale .vk-bar {
+		width: 56px;
+		height: 6px;
+	}
+	.vk-cap {
+		color: #4b5563;
+		font-size: 0.72rem;
+		line-height: 1.25;
+	}
+	.vk-keys {
+		display: grid;
+		grid-template-columns: 1fr auto;
+		gap: 0.15rem 0.6rem;
+		margin: 0.15rem 0 0;
+		padding-top: 0.4rem;
+		border-top: 1px solid #f0f0f0;
+		font-size: 0.7rem;
+	}
+	.vk-keys dt {
+		color: #6b7280;
+	}
+	.vk-keys dd {
+		margin: 0;
+		color: #111827;
+		text-align: right;
+	}
+	.raw-link {
+		all: unset;
+		cursor: pointer;
+		color: #6d28d9;
+		font-size: 0.74rem;
+	}
+	.raw-link:hover {
+		text-decoration: underline;
 	}
 	/* Once the view has moved there is somewhere to go back to. */
-	.foot .reset-view.armed {
-		color: #2563eb;
-		border-color: #93b4f5;
-	}
-	.foot .reset-view:hover {
-		color: #1d4ed8;
-		border-color: #2563eb;
-	}
-	.foot .reset-view svg {
-		width: 13px;
-		height: 13px;
-	}
 
 	/* Body: a controls sidebar beside the canvas. Grows to fill the wrap so the
 	   canvas gets the whole available height. */
@@ -4722,6 +5035,28 @@
 	/* When the MSA panel is open below it, the graph must be free to shrink so the
 	   two together don't overflow the column (which would flicker a scrollbar and
 	   thrash both canvases' resize observers). */
+	/* Says that the stretch the reads show is drawn unsimplified, and switches it. */
+	.open-chip {
+		position: absolute;
+		top: 8px;
+		right: 44px;
+		z-index: 7;
+		font: inherit;
+		font-size: 0.68rem;
+		padding: 2px 8px;
+		border: 1px dashed rgba(125, 211, 252, 0.6);
+		border-radius: 6px;
+		color: #7dd3fc;
+		background: rgba(11, 13, 18, 0.85);
+	}
+	button.open-chip {
+		cursor: pointer;
+	}
+	.open-chip.light {
+		color: #0369a1;
+		background: rgba(255, 255, 255, 0.9);
+		border-color: #0284c7;
+	}
 	.stage.msa-open {
 		min-height: 140px;
 	}
@@ -4869,11 +5204,6 @@
 		font-size: 0.78rem;
 		line-height: 1.4;
 	}
-	.legend {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-	}
 	.sw {
 		display: inline-block;
 		width: 22px;
@@ -4900,12 +5230,6 @@
 		);
 	}
 	/* Color-by picker, folded into the on-graph legend at the foot of the canvas. */
-	.legend-color {
-		gap: 5px;
-	}
-	.legend-by {
-		color: #888;
-	}
 	.color-select {
 		font: inherit;
 		font-size: 0.78em;
@@ -4919,10 +5243,6 @@
 	.color-select:focus-visible {
 		outline: 2px solid #2563eb;
 		outline-offset: 1px;
-	}
-	.legend-cap {
-		color: #666;
-		white-space: nowrap;
 	}
 	.muted {
 		color: #888;

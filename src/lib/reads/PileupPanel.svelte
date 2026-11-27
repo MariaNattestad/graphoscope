@@ -47,6 +47,8 @@
 		onSettled,
 		onNodeWindow,
 		onHoverNode,
+		onHoverExact,
+		pointCallKeys = null,
 		onHoverCall,
 		onVisible,
 		onMatchGraph
@@ -106,6 +108,11 @@
 		onNodeWindow?: (w: { seg: string; start: number; end: number } | null) => void;
 		/** The node, and the call, under the pointer here. */
 		onHoverNode?: (segId: string | null) => void;
+		/** The one node under the pointer on the node track, by its own id (onHoverNode
+		 * names the drawn node of the graph view that holds it). */
+		onHoverExact?: (segId: string | null) => void;
+		/** Calls a link points at: each gets an arrow over its marker. */
+		pointCallKeys?: ReadonlySet<string> | null;
 		onHoverCall?: (key: string | null) => void;
 		/** What is on screen, and what the window holds off screen. */
 		onVisible?: (v: { segs: Set<string>; calls: Set<string>; windowSegs: Set<string>; windowCalls: Set<string> }) => void;
@@ -193,7 +200,7 @@
 	const selSet = $derived(new Set(selectedSegIds ?? []));
 	// The pangenome's haplotypes over this window, most carried first: which of the
 	// blocks each group of haplotypes passes through.
-	const HAP_ROWS = 8;
+	const HAP_ROWS = 6;
 	const REST_KEY = '#rest';
 	const refRow = $derived(grid && ok ? (grid.rows.find((r) => r.isReference) ?? null) : null);
 	// The reads on the graph's own columns, whatever columns are shown: which
@@ -632,7 +639,7 @@
 	/** Bottom of the calls' markers. */
 	const MARK_Y = RULER_H - NODE_H - 2;
 	const REF_H = 16;
-	const HAP_H = 10;
+	const HAP_H = 8;
 	const COV_H = 46;
 	const HAP_BREAK = 8;
 	const hapY = (r: number) => r * HAP_H + (hapBreak >= 0 && r >= hapBreak ? HAP_BREAK : 0);
@@ -860,6 +867,10 @@
 	/** The one node under the pointer on the node track (ownHover is the drawn node of the graph view that holds it). */
 	let ownHoverSeg = $state<string | null>(null);
 	let ownHoverCall = $state<string | null>(null);
+	$effect(() => {
+		const seg = ownHoverSeg;
+		untrack(() => onHoverExact?.(seg));
+	});
 	function setOwnHover(seg: string | null, call: string | null) {
 		if (seg !== ownHover) {
 			ownHover = seg;
@@ -920,6 +931,7 @@
 		linkSet;
 		ownHover;
 		ownHoverSeg;
+		pointCallKeys;
 		ownHoverCall;
 		hoverCallKey;
 		splitRows;
@@ -1038,11 +1050,6 @@
 				ctx.stroke();
 				ctx.globalAlpha = 1;
 			}
-			if (w > 30 && b.simpleName) {
-				ctx.fillStyle = hov || sel ? '#0f172a' : b.isBackbone ? (lightMode ? '#0f172a' : '#f1f5f9') : '#422006';
-				const tx = Math.min(Math.max(x0 + w / 2, GUTTER + 14), GUTTER + matrixW - 14);
-				if (tx > x0 + 12 && tx < x0 + w - 12) ctx.fillText(b.simpleName, tx, yNode + (NODE_H - 3) / 2 + 0.5);
-			}
 		});
 		// A folded node, selected or under the pointer in the graph view: a bar under
 		// the pills of the reference columns it replaces.
@@ -1078,6 +1085,45 @@
 				const w = b > a ? Math.max(2, X(b) - x0) : 3;
 				ctx.fillStyle = `rgba(${color},${active ? 1 : 0.8})`;
 				ctx.fillRect(x0, MARK_Y - tall, w, tall);
+			}
+		}
+
+		// The variant a link points at: an arrow down onto its marker, and a
+		// hairline on through the callers' rows.
+		if (pointCallKeys?.size) {
+			const drawn = new Set<number>();
+			for (const band of callBands) {
+				if (!pointCallKeys.has(band.key)) continue;
+				const hot = hotOf(band);
+				const a = hot.length ? Math.min(...hot.map((h) => h[0])) : band.c0;
+				const b = hot.length ? Math.max(...hot.map((h) => Math.max(h[1], h[0]))) : band.c1;
+				const x = Math.round((X(a) + X(Math.max(b, a))) / 2);
+				if (drawn.has(x) || x < GUTTER || x > GUTTER + matrixW) continue;
+				drawn.add(x);
+				const tip = MARK_Y - 9;
+				ctx.fillStyle = '#f59e0b';
+				ctx.strokeStyle = '#f59e0b';
+				ctx.lineWidth = 2.5;
+				ctx.lineCap = 'round';
+				ctx.beginPath();
+				ctx.moveTo(x, 3);
+				ctx.lineTo(x, tip - 7);
+				ctx.stroke();
+				ctx.beginPath();
+				ctx.moveTo(x, tip);
+				ctx.lineTo(x - 6, tip - 9);
+				ctx.lineTo(x + 6, tip - 9);
+				ctx.closePath();
+				ctx.fill();
+				ctx.lineWidth = 1;
+				ctx.globalAlpha = 0.6;
+				ctx.setLineDash([3, 3]);
+				ctx.beginPath();
+				ctx.moveTo(x + 0.5, RULER_H + REF_H);
+				ctx.lineTo(x + 0.5, READS_TOP - 4);
+				ctx.stroke();
+				ctx.setLineDash([]);
+				ctx.globalAlpha = 1;
 			}
 		}
 
@@ -1144,9 +1190,17 @@
 					// Gold where a row leaves the reference; when reads are compared to a
 					// row, that row is grey and gold is where another leaves it.
 					const same = byRef ? cmp.byBlock[i] : b.isBackbone;
-					ctx.fillStyle =
-						byRef && row === compareRow ? compareFill : same ? (lightMode ? '#cbd5e1' : '#475569') : strand.alt;
+					// A row picked to split the reads by is in its group's colour all the
+					// way across, fainter where it runs along the reference.
+					const pick = splitRows.indexOf(row);
+					if (pick >= 0) {
+						ctx.fillStyle = SPLIT_COLORS[pick];
+						ctx.globalAlpha = b.isBackbone ? 0.5 : 1;
+					} else
+						ctx.fillStyle =
+							byRef && row === compareRow ? compareFill : same ? (lightMode ? '#cbd5e1' : '#475569') : strand.alt;
 					ctx.fillRect(x0, y + 1, Math.max(1, w), HAP_H - 2);
+					ctx.globalAlpha = 1;
 				}
 			});
 			// Reference-centric: the small alleles the row carries, as marks.
@@ -1407,10 +1461,15 @@
 				ctx.textAlign = 'left';
 				ctx.fillStyle = lightMode ? '#111827' : '#f1f5f9';
 				const share = `${Math.round((n / all) * 100)}%`;
+				// The count is over the whole stretch the pileup holds: say how many of
+				// them are in the part on screen, or the rows below look short of it.
+				let inView = 0;
+				for (const r of pile.reads) if (r.group === g && r.maxCol > c0 && r.minCol < c1) inView++;
+				const here = inView === n ? '' : inView === 0 ? ' · none of them in view here' : ` · ${inView.toLocaleString()} in view here`;
 				const text =
-					g < splitRows.length
+					(g < splitRows.length
 						? `${n.toLocaleString()} read${n === 1 ? '' : 's'} (${share}) fit ${rowName(splitRows[g])} best`
-						: `${n.toLocaleString()} read${n === 1 ? '' : 's'} (${share}) fit the picked haplotypes equally: they do not reach a place where those part`;
+						: `${n.toLocaleString()} read${n === 1 ? '' : 's'} (${share}) fit the picked haplotypes equally: they do not reach a place where those part`) + here;
 				ctx.fillText(text, bx + barW + 8, y + GROUP_H / 2);
 			});
 			if (letters) {
@@ -1549,7 +1608,7 @@
 		if (callBands.length) ctx.fillText('calls', GUTTER - 6, MARK_Y - 3);
 		ctx.fillText('sequence', GUTTER - 6, yRef + REF_H / 2);
 		ctx.fillText('nodes', GUTTER - 6, RULER_H - NODE_H + (NODE_H - 3) / 2 + 0.5);
-		ctx.font = '9px ui-sans-serif, system-ui, sans-serif';
+		ctx.font = '8.5px ui-sans-serif, system-ui, sans-serif';
 		hapRows.forEach((row, r) => {
 			const pick = splitRows.indexOf(row);
 			const on = byRef && (pick >= 0 || (!splitRows.length && row === compareRow));
@@ -1688,30 +1747,21 @@
 		}
 		return null;
 	}
-	const HOW: Record<AllelePlacement['how'], string> = {
-		ref: 'the reference allele',
-		graph: 'drawn on the graph’s own nodes for this allele',
-		record: 'the graph has no path for this allele: drawn on the reference as the record states it',
-		unplaced: 'could not be placed on these columns'
-	};
+	/** A call's tooltip: who, what, where. The drawing explains itself (half the
+	 * row is one copy, an outline is a reference-only record), so it is not
+	 * spelled out again here. */
 	function callLines(hit: NonNullable<ReturnType<typeof callAt>>): string[] {
 		const site = hit.band.site;
 		const v = site.call.vcf;
 		const caller = callSets.length > 1 ? callSets.find((c) => c.index === (site.call.set ?? 0))?.name : null;
-		const lines = caller ? [caller, site.label] : [site.label];
-		if (v) lines.push(`VCF record ${v.contig}:${v.pos.toLocaleString()}`);
+		const lines = [caller ? `${caller} · ${site.label}` : site.label];
 		const t = genoTracks.find((g) => g.band === hit.band);
-		site.alleles.forEach((a, i) => {
-			if (hit.copy != null && hit.copy !== i) return;
-			lines.push(`call ${i + 1}: ${a.change.label}${t ? ` · ${HOW[t.copies[i].how]}` : ''}`);
-		});
-		if (t && t.isRef.every(Boolean)) lines.push('Both copies are called as the reference: nothing is drawn in the row.');
-		else if (t && t.isRef.some(Boolean)) lines.push('Half the row’s height: one copy carries it, the other is called as the reference.');
-		else if (site.hom) lines.push('The full height of the row: both copies carry it.');
-		if (site.call.vcf?.byPosition)
-			lines.push(`Outlined: ${caller ?? 'this caller'} reports a ${grid?.contig ? refName : 'reference'} position only, not graph nodes. It is drawn on the graph path that spells the allele.`);
-		if (site.call.phased) lines.push('Phased: the top half is the record’s first haplotype, the bottom half its second.');
-		else if (!site.hom) lines.push('Not phased: drawn in the top half. Which copy carries it is not known.');
+		const tags: string[] = [];
+		if (v) tags.push(`${v.contig}:${v.pos.toLocaleString()}`);
+		if (site.call.phased) tags.push('phased');
+		if (t?.copies.some((c, i) => !t.isRef[i] && c.how === 'record')) tags.push('no graph path, drawn as written');
+		if (t?.copies.some((c) => c.how === 'unplaced')) tags.push('could not be placed');
+		if (tags.length) lines.push(tags.join(' · '));
 		return lines;
 	}
 	function blockAt(px: number) {
@@ -1808,7 +1858,7 @@
 					: b.isBackbone
 						? ''
 						: ' · not on the reference';
-			lines.push(onNodes ? `node ${b.segId}${b.simpleName ? ` (${b.simpleName})` : ''}${where}` : where ? where.slice(3) : `node ${b.segId}`);
+			lines.push(onNodes ? `node ${b.segId}${where}` : where ? where.slice(3) : `node ${b.segId}`);
 			if (onNodes) lines.push(`${b.bpLen.toLocaleString()} bp · click to show it in the graph`);
 			if (onDepth && pile && col >= 0 && col < totalBp) {
 				const parts = [`${pile.depth[col]} reads`];

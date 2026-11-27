@@ -182,6 +182,13 @@ export const PARAMS: ParamDoc[] = [
 			'What gets columns in the pileup. `graph` (default): every node of the graph, so each allele has columns of its own. `reference`: reference-centric, alleles of up to 10 bp are drawn as marks on the reference columns (a coloured base, a deletion line, an insertion tick) and longer alleles keep their columns.'
 	},
 	{
+		name: 'call',
+		pages: ['experimental'],
+		values: 'contig:position',
+		description:
+			'Point at a variant call: the record(s) at this CHROM:POS of the call set(s), on the reference (`chr20:36396348`) or inside an insertion on its gRef contig (`chr20_622_alt:3`). The call is selected, brought into view, and marked with an arrow in the graph view and in the pileup.'
+	},
+	{
 		name: 'mark',
 		pages: ['locus', 'gfa', 'gfaidx'],
 		values: 'contig:start-end,label (repeatable)',
@@ -307,6 +314,8 @@ export interface GraphViewParams {
 	readcolor?: 'strand' | 'ref';
 	/** What gets columns in the pileup. */
 	columns?: 'graph' | 'reference';
+	/** A variant call to point at, by its record's CHROM and POS. */
+	call?: { contig: string; pos: number };
 	marks: Mark[];
 }
 
@@ -381,6 +390,12 @@ export function parseParams(p: URLSearchParams, page: ParamPage): ParsedParams {
 		const c = v.toLowerCase();
 		if (c === 'strand' || c === 'ref') graph.readcolor = c;
 		else bad('readcolor', v, 'ref or strand');
+	}
+	if (known.has('call') && (v = one('call'))) {
+		const m = /^([^:]+):([\d,]+)$/.exec(v.trim());
+		const pos = m ? Number(m[2].replace(/,/g, '')) : NaN;
+		if (m && Number.isFinite(pos) && pos > 0) graph.call = { contig: m[1], pos };
+		else bad('call', v, 'contig:position, such as chr20:36396348 or chr20_622_alt:3');
 	}
 	if (known.has('columns') && (v = one('columns'))) {
 		const c = v.toLowerCase();

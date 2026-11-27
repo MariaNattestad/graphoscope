@@ -82,7 +82,10 @@
 			<span>Read depth on the graph</span>
 		</label>
 		{#if showDepth}
-			<div class="legend">
+			<div
+				class="legend"
+				title="The ribbon is as thick as the read depth there; a link is as thick as the reads that cross it. The orange core is depth from reads placed by a guess (mapping quality below {LOW_MAPQ}), as in a duplicated sequence."
+			>
 				<svg viewBox="0 0 200 30" class="legend-art" aria-hidden="true">
 					<path d="M2 15 L46 15" stroke="#22d3ee" stroke-opacity="0.45" stroke-width="16" />
 					<path d="M2 15 L46 15" stroke="#6b7280" stroke-width="3" stroke-linecap="round" />
@@ -95,11 +98,6 @@
 				</svg>
 				<div class="legend-labels wide"><span>typical</span><span>half</span><span>MAPQ&lt;{LOW_MAPQ}</span><span>none</span></div>
 			</div>
-			<p class="hint">
-				The ribbon is as thick as the read depth there; a link is as thick as the reads that cross it.
-				The orange core is depth from reads the aligner placed by a guess (mapping quality below {LOW_MAPQ}),
-				as in a duplicated sequence.
-			</p>
 		{/if}
 		{#if sample.readsStatus !== 'none' && sample.readsStatus !== 'too-wide'}
 			<button class="primary" class:on={pileupOpen} onclick={onPileup}>
@@ -109,8 +107,7 @@
 				<p class="hint">
 					{#if sample.readsStatus === 'loading'}<span class="spin"></span> fetching the reads for the pileup…
 					{:else if pileupOpen && sample.readsStatus === 'ready'}<b>{track.placed.length.toLocaleString()}</b> reads
-						loaded for the stretch the pileup shows.
-					{:else}Depth comes from the coverage track; reads are fetched only for the stretch the pileup shows.{/if}
+						in the pileup{/if}
 				</p>
 			{/if}
 		{/if}
@@ -201,15 +198,12 @@
 								>{cs.error
 									? (cs.note ?? '')
 									: cs.onGraph
-										? 'records name their place in the graph'
-										: 'records have a reference position only'}</span
+										? 'on graph nodes'
+										: 'reference positions only'}</span
 							>
 						</li>
 					{/each}
 				</ul>
-				<p class="hint">
-					Each caller's calls have their own row in the read pileup, and a tag in the list below.
-				</p>
 			{/if}
 			{#if onGraph.length > 0}
 				<div class="calls-head">
@@ -239,9 +233,8 @@
 					here{onGraph.length > 0 ? ' not on the graph' : ''}</span
 				>
 			</div>
-			<p class="hint">
-				Drawn in the band along the reference, above the genes{vcf.sample ? `, for ${vcf.sample}` : ''}: in reference
-				coordinates only, not placed on the graph's alleles.{#if vcf.note}{' '}{vcf.note}{/if}
+			<p class="hint" title="Records with reference coordinates only are not placed on the graph's alleles: they are drawn in the band under the graph, above the genes.">
+				In the band under the graph.{#if vcf.note}{' '}{vcf.note}{/if}
 			</p>
 			{#if inBand.length > 0}
 				<ul class="calls">
@@ -268,13 +261,11 @@
 						><b>{nested.toLocaleString()}</b> inside insertion{vcf.gref.segs.length === 1 ? '' : 's'}</span
 					>
 				</div>
-				<p class="hint">
-					On the {vcf.gref.segs.length.toLocaleString()} gRef contig{vcf.gref.segs.length === 1 ? '' : 's'} covering
-					inserted sequence here, in each insertion's own coordinates. Placed on the graph's nodes by their
-					node walks{nested > placed.length
-						? `; ${(nested - placed.length).toLocaleString()} on nodes not drawn${simplified ? ' (Simplify folded them: turn it off to see every one)' : ''}`
-						: ''}.
-				</p>
+				{#if nested > placed.length}
+					<p class="hint">
+						{(nested - placed.length).toLocaleString()} on nodes not drawn{simplified ? ': turn Simplify off to see them' : ''}
+					</p>
+				{/if}
 				{#if placed.length > 0}
 					<ul class="calls">
 						{#each placed.slice(0, SHOWN) as c (c.call.key)}

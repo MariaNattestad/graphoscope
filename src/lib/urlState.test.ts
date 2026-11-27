@@ -150,6 +150,9 @@ describe('parseParams', () => {
 		expect(pile.graph.readcolor).toBe('strand');
 		expect(parse('readcolor=rainbow', 'experimental').warnings[0]).toMatch(/ref or strand/);
 		expect(parse('columns=reference', 'experimental').graph.columns).toBe('reference');
+		expect(parse('call=chr20_622_alt:3', 'experimental').graph.call).toEqual({ contig: 'chr20_622_alt', pos: 3 });
+		expect(parse('call=chr20:36,396,348', 'experimental').graph.call).toEqual({ contig: 'chr20', pos: 36396348 });
+		expect(parse('call=here', 'experimental').warnings[0]).toMatch(/contig:position/);
 		expect(parse('columns=igv', 'experimental').warnings[0]).toMatch(/graph or reference/);
 		expect(parse('layout=strands&gene=SMN1', 'experimental').warnings).toEqual([]);
 		expect(parse('dataset=https://h/d.json').warnings[0]).toMatch(/only applies to the \/experimental page/);

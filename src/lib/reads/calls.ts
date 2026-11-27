@@ -55,6 +55,9 @@ export interface GraphCall {
 		/** The record has a reference position only (a linear caller's VCF): where it
 		 * goes on the graph was worked out here, not stated by the caller. */
 		byPosition?: boolean;
+		/** The assembly sequence a gRef alt contig was cut from, when known: the
+		 * haplotype whose bases are the record's REF. */
+		source?: string | null;
 	};
 }
 
@@ -342,6 +345,7 @@ export function vcfExactCall(
 		gq: number | null;
 		dp: number | null;
 		at: { start: { node: string; orient: Orient; offset: number }; end: { node: string; orient: Orient; offset: number } } | null;
+		altContig?: { source: string | null; anchor: { contig: string; start: number; end: number } | null } | null;
 	},
 	base: (node: string, orient: Orient, offset: number) => string | null,
 	/** The reference base at a 0-based position of the record's contig, when the
@@ -389,7 +393,16 @@ export function vcfExactCall(
 		depth: v.dp ?? 0,
 		phased: !!v.phased && !oneCopy,
 		ps: v.ps,
-		vcf: { contig: v.contig, pos: v.pos, id: v.id, ref: spell(seqs[0]), oneCopy, ch: null, anchor: null }
+		vcf: {
+			contig: v.contig,
+			pos: v.pos,
+			id: v.id,
+			ref: spell(seqs[0]),
+			oneCopy,
+			ch: null,
+			anchor: v.altContig?.anchor ?? null,
+			source: v.altContig?.source ?? null
+		}
 	};
 }
 

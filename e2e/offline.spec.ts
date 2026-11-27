@@ -248,7 +248,7 @@ test.describe('a dataset from static files', () => {
 		await page.goto(`${link}&range=chr6:31502000-31502600&pileup=1`);
 		await waitForDone(page);
 		await expect(page.locator('.pile header')).toContainText(/\d+ reads/);
-		await expect(page.getByText(/reads\s+loaded for the stretch the pileup shows/)).toBeVisible();
+		await expect(page.getByText(/reads\s+in the pileup/)).toBeVisible();
 		const cost = await fetchCost(page);
 		expect(cost.reads.requests).toBeGreaterThan(0);
 		// A 600 bp stretch at 40x is a few hundred reads, not the window's thousands.

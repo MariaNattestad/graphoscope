@@ -53,6 +53,8 @@
 			(gref?.seg ? { contig: gref.seg.refContig, start: gref.seg.refStart + 1, end: gref.seg.refEnd } : null)
 	);
 	const depth = $derived(vcf?.ch ?? gref?.seg?.level ?? null);
+	// The assembly an alt contig's sequence comes from: `HG00126#2#CM090124.1`.
+	const source = $derived((vcf?.source ?? gref?.seg?.sourcePath ?? '').split('#').slice(0, 2).join(' haplotype ') || null);
 	const short = (s: string) => (s.length > 34 ? `${s.slice(0, 16)}…${s.slice(-14)} (${s.length} bp)` : s || '(empty)');
 </script>
 
@@ -70,19 +72,19 @@
 		<span class="f" title="Graph Reference (gRef) coordinate: the position on the gRef contig covering this inserted sequence, as vg's nested VCFs and surjected BAMs name it">
 			<span class="k">gRef</span> <span class="mono">{fmtGref(grefPos.contig, grefPos.pos)}</span></span>
 		{#if anchor}
-			<span class="f sub">{depth != null && depth > 1 ? `nested ${depth} insertions deep` : 'inside an insertion'}{vcf?.anchor
-					? ', in the reference site'
-					: ' off the reference at'} <span class="mono">{fmtGref(anchor.contig, anchor.start, anchor.end)}</span></span>
+			<span class="f" title={depth != null && depth > 1 ? `Nested ${depth} insertions deep` : 'Inside an insertion at this place on the reference'}>
+				<span class="k">{depth != null && depth > 1 ? `nested ×${depth} at` : 'insertion at'}</span>
+				<span class="mono">{fmtGref(anchor.contig, anchor.start, anchor.end)}</span></span>
+		{/if}
+		{#if source}
+			<span class="f" title="A gRef alt contig is sequence cut from one assembled haplotype, for bases the reference lacks. REF is what that haplotype has; the call is a difference from it, not from the reference genome."
+				><span class="k">REF is</span> <span class="mono">{source}</span></span>
 		{/if}
 	{:else if site.refStart == null}
 		<span class="f"><span class="k">site</span> <span class="dim">off the reference</span></span>
 	{/if}
 	<span class="f" title="The site in graph coordinates: its first and last node, as vg names a site (VCF ID)"
 		><span class="k">graph</span> <span class="mono">{vcf?.id && vcf.id !== '.' ? vcf.id : graphSite}</span></span>
-	<span class="f"><span class="k">node</span>
-		<span class="mono">{site.call.startNode}{site.call.startOrient} : {site.call.startOffset}</span>
-		{#if site.call.endNode !== site.call.startNode}<span class="dim">to</span> <span class="mono">{site.call.endNode}{site.call.endOrient} : {site.call.endOffset}</span>{/if}
-	</span>
 	{#if vcf}
 		<span class="f"><span class="k">quality</span> {[site.call.gq ? `GQ ${site.call.gq}` : '', site.call.qual ? `QUAL ${site.call.qual}` : '', site.call.depth ? `DP ${site.call.depth}` : ''].filter(Boolean).join(' · ') || '—'}</span>
 	{:else}
@@ -105,32 +107,30 @@
 		<div class="seq">{short(a.seq)}</div>
 		{#if a.carriers != null && site.haplotypes != null}
 			{#if a.change.kind === 'ref'}
-				<div class="carry">the reference allele · carried by {a.carriers.toLocaleString()} of {site.haplotypes.toLocaleString()} haplotypes</div>
+				<div class="carry">{a.carriers.toLocaleString()} of {site.haplotypes.toLocaleString()} haplotypes</div>
 			{:else if a.carriers > 0}
 				<div class="carry">
 					<span class="bar"><i style="width:{Math.max(4, (a.carriers / Math.max(1, site.haplotypes)) * 100)}%"></i></span>
-					in the pangenome: <b>{a.carriers.toLocaleString()}</b> of {site.haplotypes.toLocaleString()} haplotypes spell it
+					<b>{a.carriers.toLocaleString()}</b> of {site.haplotypes.toLocaleString()} haplotypes
 				</div>
 			{:else}
-				<div class="carry"><b>New to the pangenome:</b> none of the {site.haplotypes.toLocaleString()} haplotypes crossing this site spells it.</div>
+				<div class="carry"><b>New:</b> 0 of {site.haplotypes.toLocaleString()} haplotypes</div>
 			{/if}
 		{/if}
 	</div>
 {/each}
 {#if site.bypass}
-	<p class="note">
-		{site.bypass.toLocaleString()} more haplotype{site.bypass === 1 ? '' : 's'} reach one end of this site and not
-		the other: a larger variant in the graph spans it, so they aren't compared here.
+	<p class="note" title="They reach one end of this site and not the other: a larger variant in the graph spans it, so they aren't compared here.">
+		{site.bypass.toLocaleString()} more not compared (a larger variant spans the site)
 	</p>
 {/if}
 {#if site.haplotypes == null}
 	<p class="note">
-		{#if walksLoading}Loading the pangenome's haplotypes to compare with…{:else if walksUnavailable}The
-			haplotype walks can't be loaded here, so the call isn't compared with the pangenome.{:else}Comparing with the
-			pangenome's haplotypes needs the full graph.{/if}
+		{#if walksLoading}Loading haplotypes…{:else if walksUnavailable}Not compared with the pangenome: no
+			haplotype walks here.{:else}Not compared with the pangenome yet.{/if}
 	</p>
 {/if}
-{#if hasReads}<button class="go" onclick={onShowReads}>Show the reads here</button>{/if}
+{#if hasReads}<button class="go" onclick={onShowReads}>Show reads</button>{/if}
 
 <style>
 	.fields {

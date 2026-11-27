@@ -63,6 +63,10 @@ export interface VcfVariant {
 	/** Where the record sits in the graph, from pgcall's INFO/GRAPH: the first REF
 	 * base and the base after REF, read along the reference path. Null without it. */
 	at: { start: VcfGraphBase; end: VcfGraphBase } | null;
+	/** For a record on a gRef alt contig that says so itself (INFO `SOURCE` and
+	 * `GRCH38`): the assembly sequence the contig was cut from, and the stretch of
+	 * the reference it hangs off. */
+	altContig?: { source: string | null; anchor: { contig: string; start: number; end: number } | null } | null;
 	/** Which of several call sets laid side by side the record is from (0 for the
 	 * first, and when there is one). */
 	set?: number;
@@ -129,6 +133,13 @@ export function vcfGraphInfo(id: string, info: string): VcfGraphInfo | null {
 				? null
 				: { ch: ch ?? 0, lv: lv ?? 0, ps: infoField(info, 'PS'), rc: infoField(info, 'RC'), rs: num('RS'), rd: num('RD') }
 	};
+}
+
+function altContigInfo(info: string): VcfVariant['altContig'] {
+	const source = infoField(info, 'SOURCE');
+	const m = /^([^:]+):(\d+)-(\d+)$/.exec(infoField(info, 'GRCH38') ?? '');
+	if (!source && !m) return null;
+	return { source, anchor: m ? { contig: m[1], start: Number(m[2]), end: Number(m[3]) } : null };
 }
 
 /** Where a record places the reference allele's nodes, read for every record on a
@@ -311,6 +322,7 @@ export function parseVcfLine(line: string, sample: number): VcfVariant | null {
 		label: `${alleles.map((a) => a.label).join(' / ')}${zyg}${extra.length ? ' · ' + extra.join(' · ') : ''}`,
 		graph: vcfGraphInfo(f[2], info),
 		at: parseGraphTag(infoField(info, 'GRAPH')),
+		altContig: altContigInfo(info),
 		novel: infoField(info, 'NOVEL') != null,
 		panelHaps:
 			infoField(info, 'PH')

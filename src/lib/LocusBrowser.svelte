@@ -47,7 +47,7 @@
 	const paramPage = $derived(experimental ? 'experimental' : 'locus');
 	/** Parameters only /experimental reads: a link to `/` with any of them is
 	 * forwarded there, so an old link to a sample still opens it. */
-	const SAMPLE_PARAMS = ['dataset', 'db', 'reads', 'calls', 'coverage', 'sample', 'pileup', 'squish', 'readcolor', 'columns', 'depth'];
+	const SAMPLE_PARAMS = ['dataset', 'db', 'reads', 'calls', 'coverage', 'sample', 'pileup', 'squish', 'readcolor', 'columns', 'call', 'depth'];
 
 	let client: GbzClient | null = null;
 
@@ -1663,16 +1663,6 @@
 	<div class="workspace">
 		{#if stats && gfa}
 			<section class="mainview">
-				{#if pageParams.chrome}
-				<nav class="tabs">
-					<button class="tab" class:active={view === 'graph'} onclick={showGraphTab}
-						>Graph layout</button
-					>
-					<button class="tab" class:active={view === 'data'} onclick={() => (view = 'data')}
-						>Raw data</button
-					>
-				</nav>
-				{/if}
 
 				<div class="tabbody" class:pad={view !== 'graph'}>
 					{#if view === 'graph' && displayGfa}
@@ -1714,8 +1704,10 @@
 							onParams={onGraphParams}
 							{onRenderState}
 							onWarnings={(w) => (viewWarnings = w)}
+							onShowRawData={() => (view = 'data')}
 						/>
 					{:else if view === 'data'}
+						<button class="back-to-graph" onclick={showGraphTab}>← Back to the graph</button>
 						<RawDataView
 							{gfa}
 							rawText={rawGfa}
@@ -1734,10 +1726,6 @@
 			<!-- Before the first graph exists, still show the whole shell (tabs, options
 			     panel with the live report, canvas frame) rather than a bare message. -->
 			<section class="mainview">
-				<nav class="tabs">
-					<button class="tab active">Graph layout</button>
-					<button class="tab" disabled>Raw data</button>
-				</nav>
 				<div class="tabbody">
 					<div class="shell">
 						<aside class="shell-side">
@@ -2101,6 +2089,17 @@
 	.flow-calls {
 		flex: 1.5 1 0;
 	}
+	.back-to-graph {
+		all: unset;
+		cursor: pointer;
+		color: #6d28d9;
+		font-size: 0.85rem;
+		margin-bottom: 0.6rem;
+		display: inline-block;
+	}
+	.back-to-graph:hover {
+		text-decoration: underline;
+	}
 	.flow-pair {
 		flex: 1;
 		display: flex;
@@ -2390,35 +2389,6 @@
 		border-radius: 10px;
 		overflow: hidden;
 		box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
-	}
-	.tabs {
-		display: flex;
-		align-items: center;
-		gap: 0.15rem;
-		padding: 0.3rem 0.5rem 0;
-		border-bottom: 1px solid #e3e7ee;
-		background: #fafbfc;
-	}
-	.tab {
-		font: inherit;
-		font-size: 0.85rem;
-		font-weight: 600;
-		cursor: pointer;
-		background: none;
-		border: none;
-		color: #6b7280;
-		padding: 0.5rem 0.8rem;
-		border-bottom: 2px solid transparent;
-		margin-bottom: -1px;
-		border-radius: 6px 6px 0 0;
-	}
-	.tab:hover {
-		color: #1f2430;
-		background: #f0f2f6;
-	}
-	.tab.active {
-		color: #2563eb;
-		border-bottom-color: #2563eb;
 	}
 	.tabbody {
 		flex: 1;

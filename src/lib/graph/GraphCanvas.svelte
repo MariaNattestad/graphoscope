@@ -151,7 +151,9 @@
 		callHint,
 		onSelectCall,
 		refVariants = null,
+		pointCallKeys = null,
 		refVariantsLabel = 'VCF',
+		refVariantsColor = null,
 		activeRefVariantKey = null,
 		onSelectRefVariant,
 		onReady,
@@ -246,7 +248,9 @@
 		 * as the user pans and zooms; null when there's no reference axis. */
 		onViewRange?: (range: { contig: string; start: number; end: number } | null) => void;
 		/** Stretches of reference to highlight with a labelled band (`mark=` links). */
-		marks?: Mark[];
+		/** `quiet`: a plain dashed frame with a small label, no fill and no bar on
+		 * the axis (the stretch drawn unsimplified), not a mark the link asked for. */
+		marks?: (Mark & { quiet?: boolean })[];
 		/** Read depth of a sample along each displayed segment (equal bins along its
 		 * forward strand), drawn as a ribbon under the strand whose thickness follows
 		 * the depth. Null draws none.
@@ -272,7 +276,11 @@
 		 * draws the band with nothing in it. */
 		refVariants?: VcfVariant[] | null;
 		/** Named at the band's left edge. */
+		/** Calls a link points at: each gets an arrow above its dot. */
+		pointCallKeys?: ReadonlySet<string> | null;
 		refVariantsLabel?: string;
+		/** The band's colour: the call set's own, where callers are told apart by colour. */
+		refVariantsColor?: string | null;
 		activeRefVariantKey?: string | null;
 		onSelectRefVariant?: (key: string | null) => void;
 		onReady?: (api: CanvasApi) => void;
@@ -369,12 +377,13 @@
 	// the height above all of them, so the backbone never overlaps them. (This uses
 	// the space the one-sided layout keeps clear.)
 	const AXIS_BAND = 22;
-	const GENE_BAND = 84;
-	const GENE_ROW = 15;
-	const GENE_MAX_ROWS = 4;
+	// Kept thin: the graph needs the height more than the bands under it do.
+	const GENE_BAND = 38;
+	const GENE_ROW = 13;
+	const GENE_MAX_ROWS = 2;
 	const geneBand = $derived(showGenes && genes.length > 0 ? GENE_BAND : 0);
 	// A VCF's variants, just above the gene track: on the same reference axis.
-	const VCF_BAND = 34;
+	const VCF_BAND = 17;
 	const vcfBand = $derived(refVariants && refCoords && refCoords.size > 0 ? VCF_BAND : 0);
 
 	let canvasEl: HTMLCanvasElement | undefined = $state();
@@ -1391,6 +1400,26 @@
 					label: `${group.length} calls · zoom in to separate them`
 				});
 			}
+			if (pointCallKeys?.size && group.some((g) => pointCallKeys.has(g.c.key))) {
+				// The variant a link points at: an arrow down onto it.
+				const tip = y - R - 5;
+				ctx.save();
+				ctx.strokeStyle = '#f59e0b';
+				ctx.fillStyle = '#f59e0b';
+				ctx.lineWidth = 2.5;
+				ctx.lineCap = 'round';
+				ctx.beginPath();
+				ctx.moveTo(x, tip - 26);
+				ctx.lineTo(x, tip - 7);
+				ctx.stroke();
+				ctx.beginPath();
+				ctx.moveTo(x, tip);
+				ctx.lineTo(x - 6, tip - 9);
+				ctx.lineTo(x + 6, tip - 9);
+				ctx.closePath();
+				ctx.fill();
+				ctx.restore();
+			}
 			i = j;
 		}
 		ctx.restore();
@@ -1643,9 +1672,10 @@
 	const MARK_EDGE = 'rgba(245, 158, 11, 0.75)';
 	const MARK_SOLID = '#f59e0b';
 	const MARK_TEXT = '#3b2503';
+	const QUIET_EDGE = 'rgba(125, 211, 252, 0.6)';
 
 	/** Screen extent of each mark on this contig (at least 3 px wide). */
-	function markSpans(anchors: RefAnchor[]): { mark: Mark; x0: number; x1: number }[] {
+	function markSpans(anchors: RefAnchor[]): { mark: Mark & { quiet?: boolean }; x0: number; x1: number }[] {
 		if (anchors.length === 0) return [];
 		const contig = anchors[0].coord.contig;
 		return marks
@@ -1665,11 +1695,13 @@
 	function drawMarkBands(ctx: CanvasRenderingContext2D, anchors: RefAnchor[], width: number, height: number) {
 		const bottom = height - geneBand - vcfBand;
 		ctx.save();
-		for (const { x0, x1 } of markSpans(anchors)) {
+		for (const { mark, x0, x1 } of markSpans(anchors)) {
 			if (x1 < 0 || x0 > width) continue;
-			ctx.fillStyle = MARK_FILL;
-			ctx.fillRect(x0, 0, x1 - x0, bottom);
-			ctx.strokeStyle = MARK_EDGE;
+			if (!mark.quiet) {
+				ctx.fillStyle = MARK_FILL;
+				ctx.fillRect(x0, 0, x1 - x0, bottom);
+			}
+			ctx.strokeStyle = mark.quiet ? QUIET_EDGE : MARK_EDGE;
 			ctx.lineWidth = 1;
 			ctx.setLineDash([4, 4]);
 			ctx.beginPath();
@@ -1693,6 +1725,18 @@
 		const ROW_H = 20;
 		const TOP = 8;
 		for (const { mark, x0, x1 } of spans) {
+			if (mark.quiet) {
+				// Small text along the frame's top edge, where the frame is on screen.
+				if (x1 < 0 || x0 > width) continue;
+				ctx.save();
+				ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
+				ctx.fillStyle = lightMode ? '#0369a1' : '#7dd3fc';
+				ctx.textAlign = 'left';
+				const tw = ctx.measureText(mark.label).width;
+				ctx.fillText(mark.label, Math.max(4, Math.min(width - tw - 4, x0 + 4)), 9);
+				ctx.restore();
+				continue;
+			}
 			const off = x1 < 0 ? 'left' : x0 > width ? 'right' : null;
 			const text = off === 'left' ? `◀ ${mark.label}` : off === 'right' ? `${mark.label} ▶` : mark.label;
 			const w = ctx.measureText(text).width + 12;
@@ -1837,7 +1881,7 @@
 		}
 
 		for (let ri = 0; ri < rows.length; ri++) {
-			const y = bandTop + 12 + ri * GENE_ROW;
+			const y = bandTop + 10 + ri * GENE_ROW;
 			for (const { g } of rows[ri]) {
 				const lo = Math.max(-2, Math.min(gx(g.start), gx(g.end)));
 				const hi = Math.min(width + 2, Math.max(gx(g.start), gx(g.end)));
@@ -1929,7 +1973,7 @@
 	// narrower is a disc (a triangle for an insertion, which sits between two
 	// bases). Full when both chromosomes carry it, half when one does, like the
 	// graph's own calls. Filtered records (not PASS) are faint.
-	const VCF_COLOR = '#38bdf8';
+	const VCF_COLOR = $derived(refVariantsColor ?? '#38bdf8');
 	interface RefVariantHit {
 		x0: number;
 		x1: number;
@@ -1948,8 +1992,8 @@
 		const gx = (bp: number) => genomicToScreenX(bp, anchors);
 		const contig = anchors[0].coord.contig;
 		const top = height - geneBand - VCF_BAND;
-		// The band's name takes a line at the top; the variants run under it.
-		const y = top + 22;
+		// One thin line: the variants along it, the band's name over its left end.
+		const y = top + VCF_BAND / 2 + 0.5;
 		const R = 4.5;
 		const bg = lightMode ? '#ffffff' : '#0b0d12';
 		ctx.save();
@@ -2068,8 +2112,13 @@
 		ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
 		ctx.textBaseline = 'middle';
 		ctx.textAlign = 'left';
-		ctx.fillStyle = theme.geneLabel;
-		ctx.fillText(name, 7, top + 8);
+		const nameW = ctx.measureText(name).width;
+		ctx.fillStyle = bg;
+		ctx.globalAlpha = 0.85;
+		ctx.fillRect(0, top + 1, nameW + 12, VCF_BAND - 1);
+		ctx.globalAlpha = 1;
+		ctx.fillStyle = refVariantsColor ?? theme.geneLabel;
+		ctx.fillText(name, 6, y);
 		ctx.restore();
 	}
 
@@ -2488,17 +2537,22 @@
 		// that reads of hoveredSegment/transform inside draw()/fitToView() don't
 		// turn every hover/pan into an implicit dependency of this effect (which
 		// was resetting the zoom back to the fitted view on every hover change).
-		// Also re-runs when the gene band appears or disappears (the track loading,
-		// emptying, or toggling), since that changes the vertical fit.
-		layout;
+		const l = layout;
+		// The gene band or the variant band appearing or going (a track loading,
+		// emptying, or switched off) changes the room the graph has, not the graph:
+		// only the height is fitted again, and the zoom and place stay as they are.
 		geneBand;
 		vcfBand;
 		untrack(() => {
-			setHovered(null);
-			fitToView();
+			if (l !== fittedLayout) {
+				fittedLayout = l;
+				setHovered(null);
+				fitToView();
+			} else refitVertical();
 			draw();
 		});
 	});
+	let fittedLayout: typeof layout | null = null;
 
 	$effect(() => {
 		// Redraw whenever the disco-walks spotlight or the bubble-mode highlight
@@ -2531,6 +2585,7 @@
 		activeCallKey;
 		hoverCallKey;
 		refVariants;
+		pointCallKeys;
 		activeRefVariantKey;
 		untrack(() => draw());
 	});

@@ -443,7 +443,7 @@ The parsed `Gfa` (from `src/lib/gfa.ts`) drives several views:
   it left to right; and, for drawing, Catmull-Rom smoothed flat-ended strands with
   tangent edges, a rainbow reference, width by haplotype carriage, and length
   labels. Best with Simplify on.
-- **Raw data** (`src/lib/RawDataView.svelte`) — walks / segments / links / raw GFA.
+- **Raw data** (`src/lib/RawDataView.svelte`) — walks / segments / links / raw GFA. Opened from "Raw data (GFA) →" at the foot of the side panel (the locus browser has no tabs); "← Back to the graph" returns.
 
 ### Simplification playground
 
