@@ -143,16 +143,17 @@ test.describe('links for agents', () => {
 		expect(new URL(page.url()).searchParams.get('theme')).toBe('light');
 		expect(new URL(page.url()).searchParams.get('mark')).toBe('chr2:238,000,000-238,001,000,test');
 		expect(new URL(page.url()).searchParams.get('labels')).toBe('none');
-		// The Length labels slider (Settings tab) shows the linked stop, and moving it rewrites the link.
-		await page.getByRole('tablist', { name: 'Sidebar' }).getByRole('tab', { name: 'Settings' }).click();
+		// The Length labels slider (the graph view's ⚙ menu) shows the linked stop, and moving it rewrites the link.
+		await page.getByRole('button', { name: 'Graph view settings' }).click();
 		const slider = page.getByRole('slider');
 		await expect(slider).toHaveAttribute('aria-valuetext', 'none');
 		await slider.fill('2');
 		await expect.poll(() => new URL(page.url()).searchParams.get('labels')).toBe('1kb');
 
+		await page.keyboard.press('Escape');
 		await page.getByRole('tablist', { name: 'Sidebar' }).getByRole('tab', { name: 'Settings' }).click();
 		const download = page.waitForEvent('download');
-		await page.getByRole('button', { name: /Export PNG/ }).click();
+		await page.getByRole('button', { name: /Export PNG/ }).first().click();
 		const png = readFileSync((await (await download).path())!);
 		const meta = readPngText(new Uint8Array(png));
 		expect(meta.Software).toBe('Graphoscope');
@@ -287,6 +288,9 @@ test.describe('a dataset from static files', () => {
 		const second = await fetchCost(page);
 		expect(second.graph.diskBlocks + second.tracks.diskBlocks).toBeGreaterThan(0);
 		expect(second.graph.bytes + second.tracks.bytes).toBeLessThan(first.graph.bytes + first.tracks.bytes);
+	});
+});
+
 // The gfaidx page: gfaidx.wasm reading a small bundled index (a test fixture,
 // not one of the page's examples) by range request from this server, its
 // haplotypes named.

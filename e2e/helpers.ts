@@ -83,18 +83,21 @@ export async function exerciseGraphView(page: Page) {
 	}
 	await modes.getByRole('radio', { name: 'Info' }).click();
 
-	// The layout picker lives on the sidebar's Settings tab.
-	const tabs = page.getByRole('tablist', { name: 'Sidebar' });
-	await tabs.getByRole('tab', { name: 'Settings' }).click();
+	// The layout picker lives in the graph view's ⚙ menu (a click on the graph closes it).
+	const gear = page.getByRole('button', { name: 'Graph view settings' });
+	await gear.click();
 	const family = page.getByRole('group', { name: 'Layout family' });
 	if (await family.isVisible()) {
 		await family.getByRole('button', { name: 'Reference-free' }).click();
 		await waitForLayout(page);
+		await page.keyboard.press('Escape');
 		await sweepCanvas(page);
+		await gear.click();
 		await family.getByRole('button', { name: 'Reference-based' }).click();
 		await waitForLayout(page);
 	}
-	await tabs.getByRole('tab', { name: 'Inspect' }).click();
+	await page.keyboard.press('Escape');
+	await page.getByRole('tablist', { name: 'Sidebar' }).getByRole('tab', { name: 'Inspect' }).click();
 
 	// The MSA opens from the node inspector, once the sweep's click selected a node.
 	const msa = page.getByRole('button', { name: /Show MSA/ });

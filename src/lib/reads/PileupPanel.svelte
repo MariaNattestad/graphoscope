@@ -53,6 +53,7 @@
 		pointCallKeys = null,
 		onHoverCall,
 		onReady,
+		onExport,
 		onVisible,
 		onMatchGraph,
 		simplifyOff = null
@@ -126,6 +127,8 @@
 		/** Calls a link points at: each gets an arrow over its marker. */
 		pointCallKeys?: ReadonlySet<string> | null;
 		onHoverCall?: (key: string | null) => void;
+		/** Export a PNG of the graph view and this panel (the header's button). */
+		onExport?: (opts: { pileupOnly: boolean }) => void;
 		/** The panel's drawing for a PNG export, once its canvas is there. */
 		onReady?: (api: { renderImage: (scale: number) => HTMLCanvasElement | null }) => void;
 		/** What is on screen, and what the window holds off screen. */
@@ -827,7 +830,8 @@
 	 * reference, and lines for the edges that are not two nodes side by side.
 	 */
 	const LEVEL_H = 15;
-	const MAX_LEVEL = 3;
+	/** Three rows at most: the reference and two above it. */
+	const MAX_LEVEL = 2;
 	const nodeGraph = $derived.by(() => {
 		const level = new Map<string, number>();
 		if (!grid || !ok || !gfa) return { level, edges: [] as [number, number, boolean][], top: 0 };
@@ -2583,6 +2587,16 @@
 					<button onclick={onMatchGraph} title="Move the reads to the stretch the graph view shows. The reads stay put when the graph is panned or zoomed.">⌖ Graph view</button>
 				{/if}
 			{/if}
+			{#if onExport}
+				<button
+					class="cam-btn"
+					onclick={() => onExport?.({ pileupOnly: fullscreen })}
+					title={fullscreen
+						? 'Download this pileup as a high-resolution PNG (the link to this view is embedded in the file)'
+						: 'Download the graph view and this pileup as one high-resolution PNG (the link to this view is embedded in the file)'}
+					aria-label="Export PNG"><svg class="cam" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" /><circle cx="12" cy="13" r="3" /></svg></button
+				>
+			{/if}
 			<button
 				onclick={() => (fullscreen = !fullscreen)}
 				title={fullscreen ? 'Leave full screen (Esc)' : 'Full screen'}
@@ -2905,6 +2919,10 @@
 	}
 	.gear-wrap {
 		position: relative;
+	}
+	.cam-btn {
+		display: inline-flex;
+		align-items: center;
 	}
 	.gear {
 		padding: 0.08rem 0.35rem;

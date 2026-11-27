@@ -399,7 +399,9 @@ The parsed `Gfa` (from `src/lib/gfa.ts`) drives several views:
     and indexes it once. (A *walk* is one W-line; a haplotype can be fragmented
     across several, so the counts are of walks, not haplotypes.)
 
-  The side panel's **Walks** tab holds the disco-walks spotlight and a per-walk list. The walks
+  The side panel's **Walks** tab holds the disco-walks spotlight and the list of distinct haplotypes: walks that
+  take the same path through the graph (either way along) are one row with their count (×N), most common first, as
+  in the pileup; a row traces its first walk, and its tooltip names the others. The walks
   live only in the full (unsimplified) graph, so the box loads it — automatically when
   that graph is light enough that the fetch + parse costs nothing noticeable, and behind
   an explicit "Load haplotypes" button past a size threshold (the full graph is walks

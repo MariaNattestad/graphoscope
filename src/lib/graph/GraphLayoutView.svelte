@@ -415,6 +415,33 @@
 	// haplotypes) and Settings (layout and view options). Settings sits beside the
 	// graph rather than over it, so a change can be watched as it lands.
 	let sideTab = $state<'inspect' | 'walks' | 'sample' | 'settings'>('inspect');
+	// The graph view's own settings (its ⚙ menu): what applies to the graph view only.
+	let graphSettingsOpen = $state(false);
+	let graphGearBtn = $state<HTMLElement>();
+	let graphSettingsPop = $state<HTMLElement>();
+	const graphSettingsPos = $derived.by(() => {
+		if (!graphSettingsOpen || !graphGearBtn) return null;
+		const r = graphGearBtn.getBoundingClientRect();
+		const top = r.bottom + 6;
+		return { top, right: Math.max(8, window.innerWidth - r.right), maxH: Math.max(240, window.innerHeight - top - 12) };
+	});
+	$effect(() => {
+		if (!graphSettingsOpen) return;
+		const onDoc = (e: PointerEvent) => {
+			const t = e.target as Node;
+			if (graphSettingsPop?.contains(t) || graphGearBtn?.contains(t)) return;
+			graphSettingsOpen = false;
+		};
+		const onKey = (e: KeyboardEvent) => {
+			if (e.key === 'Escape') graphSettingsOpen = false;
+		};
+		window.addEventListener('pointerdown', onDoc);
+		window.addEventListener('keydown', onKey);
+		return () => {
+			window.removeEventListener('pointerdown', onDoc);
+			window.removeEventListener('keydown', onKey);
+		};
+	});
 	// A sample that arrives (a dataset loaded, an example picked) brings its tab forward.
 	let hadSample = false;
 	$effect(() => {
@@ -1473,6 +1500,25 @@
 		const q = haploFilter.trim().toLowerCase();
 		if (!q) return base;
 		return base.filter((w) => `${w.sample} ${w.seqId} hap ${w.hapIndex}`.toLowerCase().includes(q));
+	});
+	/**
+	 * The list's rows: walks that take the same path through this graph (the same
+	 * nodes, either way along) are one distinct haplotype, with its count, as in
+	 * the pileup. Most common first. A row traces and pins its first walk.
+	 */
+	const walkGroups = $derived.by(() => {
+		const bySig = new Map<string, NamedWalk[]>();
+		for (const w of filteredNamedWalks) {
+			const fwd = w.steps.map((q) => `${q.orient}${q.id}`).join(' ');
+			const rev = [...w.steps].reverse().map((q) => `${q.orient === '+' ? '-' : '+'}${q.id}`).join(' ');
+			const sig = fwd < rev ? fwd : rev;
+			const g = bySig.get(sig);
+			if (g) g.push(w);
+			else bySig.set(sig, [w]);
+		}
+		return [...bySig.values()]
+			.map((members) => ({ rep: members[0], members }))
+			.sort((a, b) => b.members.length - a.members.length);
 	});
 	// Count of named walks through the currently-selected node — drives the label on
 	// the inspector button (only computed while a node is selected and the list is on).
@@ -2603,7 +2649,8 @@
 
 	/** The pileup's drawing for a PNG, while it is open. */
 	let pileupApi = $state<{ renderImage: (scale: number) => HTMLCanvasElement | null } | null>(null);
-	function exportImage() {
+	/** `pileupOnly`: the pileup alone (it is full screen). */
+	function exportImage(opts: { pileupOnly?: boolean } = {}) {
 		const win = locusWindow;
 		const base = win ? `${win.contig}_${win.start + 1}-${win.end}` : 'graphoscope-graph';
 		// The PNG carries the link that reproduces it; the address bar is kept in sync
@@ -2620,7 +2667,9 @@
 		}
 		// Graph and pileup, as on screen: one above the other in one PNG.
 		const scale = 3;
-		const parts = [canvasApi?.renderImage(scale), pile.renderImage(scale)].filter((c): c is HTMLCanvasElement => !!c);
+		const parts = [opts.pileupOnly ? null : canvasApi?.renderImage(scale), pile.renderImage(scale)].filter(
+			(c): c is HTMLCanvasElement => !!c
+		);
 		if (parts.length === 0) return;
 		const gap = 6 * scale;
 		const out = document.createElement('canvas');
@@ -2956,7 +3005,7 @@
 								<span class="switch-sub">{pinnedKeys.length} traced · click more to compare</span>
 							{:else}
 								<span class="switch-sub"
-									>{namedWalks.length} {panelNoun} · click to trace, 📐 to straighten</span
+									>{walkGroups.length.toLocaleString()} distinct of {namedWalks.length.toLocaleString()} {panelNoun} · click to trace, 📐 to straighten</span
 								>
 							{/if}
 						{/if}
@@ -3002,7 +3051,8 @@
 							<input class="haplo-filter" placeholder="filter…" bind:value={haploFilter} />
 						{/if}
 						<ul class="haplo-list">
-							{#each filteredNamedWalks as w (w.key)}
+							{#each walkGroups as g (g.rep.key)}
+								{@const w = g.rep}
 								{@const isPinned = pinnedKeys.includes(w.key)}
 								{@const isStraight = straightenKey === w.key}
 								<li class="haplo-row">
@@ -3015,13 +3065,21 @@
 										onmouseleave={() => hoverKey === w.key && (hoverKey = null)}
 										onfocus={() => (hoverKey = w.key)}
 										onblur={() => hoverKey === w.key && (hoverKey = null)}
-										title={`${w.sample} · hap ${w.hapIndex} · ${w.seqId}`}
+										title={g.members.length > 1
+											? `${g.members.length} ${panelNoun} take this path: ${g.members
+													.slice(0, 30)
+													.map((m) => `${m.sample}#${m.hapIndex}`)
+													.join(', ')}${g.members.length > 30 ? ', …' : ''}`
+											: `${w.sample} · hap ${w.hapIndex} · ${w.seqId}`}
 									>
 										{#if isPinned || isStraight || w.key === hoverKey}
 											<span class="hl-dot" style="background:{colorForKey(w.key)}"></span>
 										{/if}
-										<span class="hl-name">{w.label}</span>
-										{#if w.sample !== 'unknown' && !traversalsArePaths}<span class="hl-hap">hap {w.hapIndex}</span>{/if}
+										<span class="hl-count">×{g.members.length}</span>
+										<span class="hl-name"
+											>{w.label}{#if g.members.length > 1}<span class="hl-more"> +{g.members.length - 1}</span>{/if}</span
+										>
+										{#if g.members.length === 1 && w.sample !== 'unknown' && !traversalsArePaths}<span class="hl-hap">hap {w.hapIndex}</span>{/if}
 										<span class="hl-span" title={w.span > 0 ? `${w.span.toLocaleString()} bp` : undefined}
 											>{w.span > 0 ? shortBp(w.span) : ''}</span
 										>
@@ -3089,6 +3147,56 @@
 			{/if}
 
 			{:else if sideTab === 'settings'}
+			<section class="group ctl-panel">
+				<span class="group-title">View</span>
+						<label class="switch" title="Render on a white background for figures and publication screenshots">
+							<input type="checkbox" bind:checked={lightMode} />
+							<span class="track"><span class="thumb"></span></span>
+							<span class="switch-text">
+								<span class="switch-label">Light mode</span>
+								<span class="switch-sub">white background for figures</span>
+							</span>
+						</label>
+						<button class="action" onclick={() => exportImage()} title="Download the current view as a high-resolution PNG (the link to this view is embedded in the file)">
+							<svg class="cam" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" /><circle cx="12" cy="13" r="3" /></svg> Export PNG
+						</button>
+						<button
+							class="action"
+							onclick={copyLink}
+							title="Copy a link that reopens exactly this view: query, layout, theme, zoom, selection, and marks"
+						>
+							{linkCopied ? '✓ Copied' : '🔗 Copy link to this view'}
+						</button>
+				<p class="settings-moved">Layout, Simplify and the graph's own view options are in the graph view's ⚙ menu.</p>
+			</section>
+			{/if}
+			</div>
+		</aside>
+		{/if}
+
+	<div class="stage-col">
+		{#if graphSettingsOpen && graphSettingsPos}
+			<div
+				class="graph-settings-pop"
+				bind:this={graphSettingsPop}
+				style="top:{graphSettingsPos.top}px; right:{graphSettingsPos.right}px; max-height:{graphSettingsPos.maxH}px"
+			>
+				<div class="gsp-title">Graph view settings</div>
+				{@render graphSettings()}
+			</div>
+		{/if}
+			{#if contextGlowMsg}
+				<div class="context-glow-msg" role="status">
+					<span class="cgm-dot"></span>
+					<span class="cgm-text">
+						Context increased. New nodes are shown glowing until this message is dismissed. Nodes
+						that were previously shown as alt nodes but now appear in the reference walk are shown
+						with a <span class="cgm-green">green glow</span>.
+					</span>
+					<button class="cgm-dismiss" onclick={dismissContextGlow} aria-label="Dismiss">Dismiss</button>
+				</div>
+			{/if}
+			{#snippet graphSettings()}
 			<!-- Pinned primary controls: Simplify and the Load MSA button, the two
 			     most-reached-for actions, share one box. Simplify offers On / Off on the
 			     hosted locus browser (they swap the parent's reduced and full graphs); a
@@ -3319,14 +3427,6 @@
 								</span>
 							</label>
 						{/if}
-						<label class="switch" title="Render on a white background for figures and publication screenshots">
-							<input type="checkbox" bind:checked={lightMode} />
-							<span class="track"><span class="thumb"></span></span>
-							<span class="switch-text">
-								<span class="switch-label">Light mode</span>
-								<span class="switch-sub">white background for figures</span>
-							</span>
-						</label>
 						{#if windowedSubgraph}
 							<label
 								class="switch"
@@ -3362,35 +3462,21 @@
 								{#each LENGTH_LABEL_STEPS as bp (bp)}<span>{fmtStep(bp)}</span>{/each}
 							</span>
 						</label>
-						<button class="action" onclick={exportImage} title="Download the current view as a high-resolution PNG (the link to this view is embedded in the file)">
-							⬇ Export PNG
-						</button>
-						<button
-							class="action"
-							onclick={copyLink}
-							title="Copy a link that reopens exactly this view: query, layout, theme, zoom, selection, and marks"
-						>
-							{linkCopied ? '✓ Copied' : '🔗 Copy link to this view'}
-						</button>
 			</section>
-			{/if}
-			</div>
-		</aside>
-		{/if}
-
-	<div class="stage-col">
-			{#if contextGlowMsg}
-				<div class="context-glow-msg" role="status">
-					<span class="cgm-dot"></span>
-					<span class="cgm-text">
-						Context increased. New nodes are shown glowing until this message is dismissed. Nodes
-						that were previously shown as alt nodes but now appear in the reference walk are shown
-						with a <span class="cgm-green">green glow</span>.
-					</span>
-					<button class="cgm-dismiss" onclick={dismissContextGlow} aria-label="Dismiss">Dismiss</button>
-				</div>
-			{/if}
+			{/snippet}
 			<div class="stage" class:msa-open={msaOpen || pileupOpen}>
+				<div class="graph-tools">
+					<button class="gt-btn" onclick={() => exportImage()} title="Download the graph view, and the read pileup when it is open, as a high-resolution PNG (the link to this view is embedded in the file)" aria-label="Export PNG"><svg class="cam" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" /><circle cx="12" cy="13" r="3" /></svg></button>
+					<button
+						class="gt-btn"
+						class:active={graphSettingsOpen}
+						bind:this={graphGearBtn}
+						onclick={() => (graphSettingsOpen = !graphSettingsOpen)}
+						title="Graph view settings: simplify, layout, genes, exits, length labels"
+						aria-label="Graph view settings"
+						aria-expanded={graphSettingsOpen}>⚙</button
+					>
+				</div>
 				{#if displayLayout}
 					<GraphCanvas
 						layout={displayLayout}
@@ -3626,6 +3712,7 @@
 					<div class="msa-split-inner">
 						<PileupPanel
 							onReady={(api) => (pileupApi = api)}
+							onExport={exportImage}
 							gfa={msaGfa}
 							{referenceSample}
 							placed={readTrack?.placed ?? []}
@@ -5149,6 +5236,83 @@
 	.action:hover {
 		border-color: #9aa0aa;
 		background: #f6f7f9;
+	}
+	/* The graph view's own buttons, top right over the graph: export and its ⚙ menu. */
+	.hl-count {
+		flex: 0 0 auto;
+		min-width: 2.4em;
+		font-variant-numeric: tabular-nums;
+		font-weight: 600;
+		color: #6b7280;
+	}
+	.hl-more {
+		margin-left: 0.3em;
+		color: #9aa0aa;
+		font-weight: 400;
+	}
+	.graph-tools {
+		position: absolute;
+		top: 6px;
+		right: 6px;
+		z-index: 6;
+		display: flex;
+		gap: 4px;
+	}
+	.gt-btn {
+		font: inherit;
+		font-size: 0.72rem;
+		font-weight: 600;
+		cursor: pointer;
+		background: rgba(18, 21, 28, 0.85);
+		color: #e6ebf5;
+		border: 1px solid rgba(140, 155, 180, 0.35);
+		border-radius: 6px;
+		padding: 0.15rem 0.45rem;
+	}
+	.gt-btn {
+		display: inline-flex;
+		align-items: center;
+	}
+	:global(svg.cam) {
+		display: block;
+	}
+	.gt-btn:hover,
+	.gt-btn.active {
+		background: rgba(56, 189, 248, 0.25);
+		border-color: rgba(56, 189, 248, 0.7);
+	}
+	.graph-settings-pop {
+		position: fixed;
+		z-index: 40;
+		width: 300px;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		background: #fff;
+		color: #1f2937;
+		border: 1px solid #e5e7eb;
+		border-radius: 9px;
+		padding: 0.5rem 0.75rem 0.6rem;
+		box-shadow: 0 8px 26px rgba(0, 0, 0, 0.25);
+		font-size: 0.8rem;
+		display: flex;
+		flex-direction: column;
+	}
+	.graph-settings-pop .layout-panel {
+		min-height: 0;
+		overflow: visible;
+	}
+	.gsp-title {
+		font-size: 0.72rem;
+		font-weight: 700;
+		letter-spacing: 0.04em;
+		text-transform: uppercase;
+		color: #9aa0aa;
+	}
+	.settings-moved {
+		margin: 0;
+		font-size: 0.72rem;
+		color: #6b7280;
+		line-height: 1.4;
 	}
 	.stage {
 		flex: 1 1 auto;
