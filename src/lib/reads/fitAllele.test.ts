@@ -1,0 +1,81 @@
+import { describe, expect, it } from 'vitest';
+import { blockEdges, fitAllele, type TrackBlock } from './genotypeTrack';
+
+// The reference AAAT CCGGG, and a node TTATTA off it between T and C (an insertion).
+function graph() {
+	const blocks: TrackBlock[] = [
+		{ segId: '1', colStart: 0, bpLen: 4, isBackbone: true, seq: 'AAAT' },
+		{ segId: '2', colStart: 4, bpLen: 6, isBackbone: false, seq: 'TTATTA' },
+		{ segId: '3', colStart: 10, bpLen: 5, isBackbone: true, seq: 'CCGGG' }
+	];
+	const edges = blockEdges(blocks, [
+		{ from: '1', to: '2' },
+		{ from: '2', to: '3' },
+		{ from: '1', to: '3' }
+	]);
+	return { blocks, edges };
+}
+
+/** Read the drawn allele back, left to right: the bases on its columns (or the
+ * allele's own over them), less deleted columns, with inserted bases. */
+function spell(p: NonNullable<ReturnType<typeof fitAllele>>, blocks: TrackBlock[]) {
+	const subs = new Map(p.subs.map((s) => [s.col, s.base]));
+	const dels = new Set<number>();
+	for (const [a, b] of p.dels) for (let c = a; c < b; c++) dels.add(c);
+	const ins = new Map(p.ins.map((q) => [q.col, q.seq]));
+	const base = (c: number) => {
+		const b = blocks.find((x) => c >= x.colStart && c < x.colStart + x.bpLen)!;
+		return b.seq[c - b.colStart];
+	};
+	// Inserted bases go in right after the column before `col`.
+	let out = ins.get(p.spans[0][0]) ?? '';
+	for (const [a, b] of p.spans)
+		for (let c = a; c < b; c++) {
+			if (!dels.has(c)) out += subs.get(c) ?? base(c);
+			out += ins.get(c + 1) ?? '';
+		}
+	return out;
+}
+
+describe('fitAllele', () => {
+	it('puts an insertion the graph has on its node', () => {
+		const { blocks, edges } = graph();
+		const p = fitAllele(blocks, edges, { c0: 3, c1: 10, refSeq: 'TC' }, 'TTTATTAC')!;
+		expect(p.how).toBe('graph');
+		expect(p.ins).toEqual([]);
+		expect(spell(p, blocks)).toBe('TTTATTAC');
+	});
+	it('keeps the record bases where the node has them shifted by one', () => {
+		const { blocks, edges } = graph();
+		// TATTAT put in after the T; the node has TTATTA.
+		const p = fitAllele(blocks, edges, { c0: 3, c1: 10, refSeq: 'TC' }, 'TTATTATC')!;
+		expect(spell(p, blocks)).toBe('TTATTATC');
+		expect(p.how).toBe('graph');
+		expect(p.ins.reduce((n, q) => n + q.seq.length, 0) + p.subs.length).toBeLessThanOrEqual(2);
+	});
+	it('stays on the reference, with inserted bases, when nothing matches', () => {
+		const { blocks, edges } = graph();
+		const p = fitAllele(blocks, edges, { c0: 3, c1: 10, refSeq: 'TC' }, 'TGGGC')!;
+		expect(spell(p, blocks)).toBe('TGGGC');
+		expect(p.ins.map((q) => q.seq).join('')).toBe('GGG');
+	});
+	it('slides a deletion onto a deletion edge of the graph when widened', () => {
+		// AAAT C CGGG with an edge skipping the first C (node 2 is one C).
+		const blocks: TrackBlock[] = [
+			{ segId: '1', colStart: 0, bpLen: 4, isBackbone: true, seq: 'ACGT' },
+			{ segId: '2', colStart: 4, bpLen: 2, isBackbone: true, seq: 'CA' },
+			{ segId: '3', colStart: 6, bpLen: 4, isBackbone: true, seq: 'CATG' }
+		];
+		const edges = blockEdges(blocks, [
+			{ from: '1', to: '2' },
+			{ from: '2', to: '3' },
+			{ from: '1', to: '3' }
+		]);
+		// The record deletes CA at columns 6-7 (written right of the graph's edge, in the CA repeat).
+		const p = fitAllele(blocks, edges, { c0: 5, c1: 8, refSeq: 'ACAT' }, 'AT', 3)!;
+		expect(p.dels).toEqual([]);
+		expect(p.how).toBe('graph');
+		const q = fitAllele(blocks, edges, { c0: 5, c1: 8, refSeq: 'ACAT' }, 'AT', 0)!;
+		expect(q.dels.reduce((n, [a, b]) => n + b - a, 0)).toBe(2);
+	});
+});

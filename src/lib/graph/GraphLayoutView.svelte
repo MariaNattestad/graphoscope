@@ -31,7 +31,7 @@
 	import CallCard from '../reads/CallCard.svelte';
 	import VcfVariantCard from '../reads/VcfVariantCard.svelte';
 	import { buildNodePlaces, buildReadTrack, complement, LOW_MAPQ, revcomp, type PlacedRead } from '../reads/model';
-	import { placeCalls, vcfExactCall, vcfGraphCall, vcfOffPanelCall, vcfPositionCall, type GraphCall, type RefBase } from '../reads/calls';
+	import { placeCalls, vcfExactCall, vcfGraphCall, vcfPositionCall, type GraphCall, type RefBase } from '../reads/calls';
 	import {
 		addGrefWalks,
 		addVcfRecord,
@@ -413,13 +413,21 @@
 	// The sidebar's two top-level tabs: Inspect (Simplify, the node inspector,
 	// haplotypes) and Settings (layout and view options). Settings sits beside the
 	// graph rather than over it, so a change can be watched as it lands.
-	let sideTab = $state<'inspect' | 'sample' | 'settings'>('inspect');
+	let sideTab = $state<'inspect' | 'walks' | 'sample' | 'settings'>('inspect');
 	// A sample that arrives (a dataset loaded, an example picked) brings its tab forward.
 	let hadSample = false;
 	$effect(() => {
 		const has = !!sample;
 		if (has && !hadSample) sideTab = 'sample';
 		hadSample = has;
+	});
+	// The inspectors live in the Inspect tab: selecting something brings it forward.
+	$effect(() => {
+		const subject = selectedCallKey ?? selectedVariantKey ?? (hoverMode !== 'none' ? selected : null) ?? selectedFeature ?? selectedSkip ?? selectedExit;
+		if (subject != null && !untrack(() => inspectorDismissed)) untrack(() => (sideTab = 'inspect'));
+	});
+	$effect(() => {
+		if (sideTab === 'walks' && !showHaploBox) untrack(() => (sideTab = 'inspect'));
 	});
 
 	// Label nodes on screen with their length (e.g. "6 kb"): those at least the
@@ -525,6 +533,8 @@
 	let pileupSquish = $state(untrack(() => initialView.squish) ?? false);
 	let pileupReadColor = $state<'strand' | 'ref'>(untrack(() => initialView.readcolor) ?? 'ref');
 	let pileupColumns = $state<'graph' | 'reference'>(untrack(() => initialView.columns) ?? 'graph');
+	/** How calls are drawn: as their records state them, or moved onto the graph's alleles. */
+	let callDraw = $state<'record' | 'graph'>(untrack(() => initialView.callview) ?? 'graph');
 	const foldBp = $derived(showingAllNodes ? 0 : Math.max(50, sitesThreshold));
 	const readsTrack = $derived(
 		sample?.reads
@@ -673,40 +683,59 @@
 	const callSets = $derived(
 		(sample?.vcf?.sets ?? []).map((c, index) => ({ index, name: c.name })).filter((c) => !hiddenSets.has(c.index))
 	);
-	/** Call sets (by index) whose records name no place in the graph. */
-	const refOnlySets = $derived(
-		new Set((sample?.vcf?.sets ?? []).flatMap((c, i) => (c.onGraph || c.error ? [] : [i])))
-	);
-	/** The call sets with dots on the graph, in order: each has a lane of its own. */
-	const graphSets = $derived(callSets.filter((c) => !refOnlySets.has(c.index)));
+	/** gRef contigs as sorted runs of nodes, for placing a record by its position
+	 * on an `_alt` contig. */
+	const grefRuns = $derived.by(() => {
+		const by = new Map<string, { start: number; len: number; node: string; orient: '+' | '-' }[]>();
+		for (const [node, p] of grefIndex?.byNode ?? []) {
+			let r = by.get(p.contig);
+			if (!r) by.set(p.contig, (r = []));
+			r.push({ start: p.start, len: p.len, node, orient: p.orient });
+		}
+		for (const r of by.values()) r.sort((x, y) => x.start - y.start);
+		return by;
+	});
+	function grefAt(contig: string, pos0: number): { node: string; orient: '+' | '-'; offset: number } | null {
+		const runs = grefRuns.get(contig);
+		if (!runs) return null;
+		let lo = 0;
+		let hi = runs.length - 1;
+		while (lo <= hi) {
+			const mid = (lo + hi) >> 1;
+			const r = runs[mid];
+			if (pos0 < r.start) hi = mid - 1;
+			else if (pos0 >= r.start + r.len) lo = mid + 1;
+			else return { node: r.node, orient: r.orient, offset: pos0 - r.start };
+		}
+		return null;
+	}
+	// Every caller's records are read the same way, by what the record states:
+	// 1. node walks (INFO AT) that spell exactly its REF and ALT: on those nodes;
+	// 2. a graph place (INFO GRAPH): there;
+	// 3. a position on a gRef `_alt` contig: on the node at that position;
+	// 4. a position on the reference: on the reference walk (`byPosition`; in the
+	//    graph view these are drawn in the band under the graph).
 	const vcfOnGraph = $derived.by(() => {
 		const calls: GraphCall[] = [];
 		const keys = new Set<string>();
-		const byPosition = !!sample?.vcf?.onGraph;
 		for (const v of sample?.vcf?.variants ?? []) {
 			if (hiddenSets.has(v.set ?? 0)) continue;
-			const c = v.at
-				? vcfExactCall(v, origBase, isAltContig(v.contig) ? undefined : refAt)
-				: v.graph
-				? v.id.startsWith('op')
-					? // vg call's off-panel record: its walks are the reference's for
-						// every allele. On the reference contig POS, REF and ALT say what it
-						// is (the offset in its ID is where the reads have the change, which
-						// in a repeat is not where the left-aligned record is written); inside
-						// an insertion it goes where its ID says.
-						isAltContig(v.contig)
-						? vcfOffPanelCall(v, origBase, origLen)
-						: (vcfPositionCall(v, refAt) ?? vcfOffPanelCall(v, origBase, origLen, refAt))
-					: /_\d+$/.test(v.id) && !isAltContig(v.contig)
-						? // One difference block of a snarl vg call wrote as several records
-							// (INFO SB; the ID is the snarl's with _n): its walks are the block's
-							// own nodes, with no shared node either side, and its ID names the
-							// whole snarl. REF and ALT at POS say what it is.
-							vcfPositionCall(v, refAt)
-						: vcfGraphCall(v, origBase, origLen)
-				: byPosition && !isAltContig(v.contig)
-					? vcfPositionCall(v, refAt)
-					: null;
+			const alt = isAltContig(v.contig);
+			let c = v.graph ? vcfGraphCall(v, origBase, origLen) : null;
+			if (!c && v.at) c = vcfExactCall(v, origBase, alt ? undefined : refAt);
+			if (!c && alt) {
+				const s = grefAt(v.contig, v.pos - 1);
+				const e = grefAt(v.contig, v.pos - 1 + v.ref.length);
+				if (s && e) {
+					c = vcfExactCall({ ...v, at: { start: s, end: e } }, origBase);
+					const nest = v.graph?.nest;
+					if (c?.vcf && nest) {
+						c.vcf.ch = nest.ch;
+						c.vcf.anchor = nest.rc && nest.rs != null && nest.rd != null ? { contig: nest.rc, start: nest.rs, end: nest.rd } : c.vcf.anchor;
+					}
+				}
+			}
+			if (!c && !alt) c = vcfPositionCall(v, refAt);
 			if (!c) continue;
 			if (v.set != null) c.set = v.set;
 			calls.push(c);
@@ -714,6 +743,15 @@
 		}
 		return { calls, keys };
 	});
+	/** Call sets (by index) with records placed by a reference position: those
+	 * records are drawn in the band under the graph. */
+	const refOnlySets = $derived(
+		new Set(vcfOnGraph.calls.filter((c) => c.vcf?.byPosition).map((c) => c.set ?? 0))
+	);
+	/** The call sets with dots on the graph, in order: each has a lane of its own. */
+	const graphSets = $derived(
+		callSets.filter((s) => vcfOnGraph.calls.some((c) => (c.set ?? 0) === s.index && !c.vcf?.byPosition))
+	);
 	const vcfGraphCalls = $derived(vcfOnGraph.calls);
 	const siteCalls = $derived(
 		sample?.calls || vcfGraphCalls.length > 0
@@ -767,6 +805,19 @@
 	 * reads that carry the allele run, not on the reference node before the site.
 	 */
 	function alleleNode(c: (typeof siteCalls)[number]): string | null {
+		if (callDraw === 'record') {
+			// As written: only where the record itself names the allele's nodes (a
+			// walk), on the first of them that the reference allele's walk lacks.
+			const k = c.alleles.findIndex((a) => a.change.kind !== 'ref');
+			const walk = k >= 0 ? c.call.walks?.[k] : null;
+			if (!walk) return null;
+			const refIds = new Set((c.call.walks?.[1 - k] && c.alleles[1 - k].change.kind === 'ref' ? c.call.walks[1 - k]! : []).map((s) => s.id));
+			for (const st of walk.slice(1, -1)) {
+				const shown = fullToShown.get(st.id);
+				if (shown && !refIds.has(st.id) && !refCoords.has(shown)) return shown;
+			}
+			return null;
+		}
 		const alt = c.alleles.find((a) => a.change.kind !== 'ref')?.change.alt.toUpperCase();
 		if (!alt) return null;
 		const cands = new Set([...(altNeighbours.after.get(c.seg) ?? []), ...(c.endSeg ? (altNeighbours.before.get(c.endSeg) ?? []) : [])]);
@@ -781,7 +832,7 @@
 		return null;
 	}
 	const canvasCalls = $derived.by((): CanvasCall[] =>
-		siteCalls.filter((c) => !refOnlySets.has(c.call.set ?? 0)).map((c) => {
+		siteCalls.filter((c) => !c.call.vcf?.byPosition).map((c) => {
 			const own = alleleNode(c);
 			return {
 			key: c.call.key,
@@ -807,13 +858,16 @@
 	// caller's VCF beside graph callers'): the caller said nothing about nodes, so
 	// in the graph view its calls stay off them, in the band. The pileup still
 	// gives it a row, drawn outlined.
+	const byPositionKeys = $derived(
+		new Set(vcfOnGraph.calls.filter((c) => c.vcf?.byPosition).map((c) => c.key.replace(/^vcf:/, '')))
+	);
 	const refVariants = $derived.by(() => {
 		if (!sample?.vcf) return null;
 		const rest = (sample.vcf.variants ?? []).filter(
 			(v) =>
 				!isAltContig(v.contig) &&
 				!hiddenSets.has(v.set ?? 0) &&
-				(refOnlySets.has(v.set ?? 0) || !vcfOnGraph.keys.has(v.key))
+				(byPositionKeys.has(v.key) || !vcfOnGraph.keys.has(v.key))
 		);
 		return rest.length === 0 && vcfOnGraph.keys.size > 0 ? null : rest;
 	});
@@ -1042,8 +1096,9 @@
 			: selected && !(viewRange && viewFitsMsa)
 				? { segIds: [...fullIdsOf(selected)], nonce: ++pileNonce }
 				: null;
-		// Reads need more rows than the alignment view's haplotypes.
-		msaHeight = Math.max(msaHeight, 440);
+		// Reads need more rows than the alignment view's haplotypes: about two thirds
+		// of the window, the graph keeping the rest.
+		msaHeight = Math.max(msaHeight, Math.min(Math.round(window.innerHeight * 0.64), window.innerHeight - 260));
 		if (!msaGfa && discoAvailable && !discoLoading) onRequestDiscoGraph?.();
 	}
 	/** Select a call, bring it into view and show its reads. */
@@ -1169,7 +1224,7 @@
 		const startH = msaHeight;
 		const onMove = (ev: PointerEvent) => {
 			// Drag up grows the panel; clamp so neither the graph nor the panel vanish.
-			msaHeight = Math.max(160, Math.min(720, startH + (startY - ev.clientY)));
+			msaHeight = Math.max(160, Math.min(Math.max(720, window.innerHeight - 220), startH + (startY - ev.clientY)));
 		};
 		const onUp = () => {
 			window.removeEventListener('pointermove', onMove);
@@ -2247,6 +2302,7 @@
 			squish: pileupSquish ? '1' : null,
 			readcolor: pileupReadColor === 'ref' ? null : pileupReadColor,
 			columns: pileupColumns === 'graph' ? null : pileupColumns,
+			callview: callDraw === 'graph' ? null : callDraw,
 			depth: showDepth ? null : '0',
 			select: selected,
 			pin: pinsApplied ? (pinnedKeys.length ? pinnedKeys.map(pinName) : null) : (initialView.pin ?? null),
@@ -2451,7 +2507,26 @@
 			end = Math.max(end, c.end);
 			contig = c.contig;
 		}
-		return contig && end > start ? { contig, start, end, label: 'Simplify off here', quiet: true } : null;
+		return contig && end > start ? { contig, start, end, label: '', quiet: true } : null;
+	});
+	/** Simplify off where the reads are: the switch in Settings and the pileup's gear. */
+	const simplifyOffCtl = $derived.by(() => {
+		if (!pileupOpen || !inputGfa.reduced) return null;
+		const on = !!opened && opened.raw.size > 0;
+		return {
+			on,
+			count: on ? opened!.raw.size : openAsk,
+			canForce: !on && !openOff && openAsk > 0,
+			note: on || openOff ? '' : openNote,
+			set: (v: boolean) => {
+				openOff = !v;
+				if (!v) openForce = false;
+			},
+			force: () => {
+				openOff = false;
+				openForce = true;
+			}
+		};
 	});
 	// Opening or closing a stretch lays the graph out again. The view stays on the
 	// stretch of reference it was on, where it had been moved.
@@ -2598,12 +2673,20 @@
 					class:active={sideTab === 'inspect'}
 					onclick={() => (sideTab = 'inspect')}>Inspect</button
 				>
+				{#if showHaploBox}
+					<button
+						role="tab"
+						aria-selected={sideTab === 'walks'}
+						class:active={sideTab === 'walks'}
+						onclick={() => (sideTab = 'walks')}>Walks</button
+					>
+				{/if}
 				{#if sample || onAddSample || samplePageHref}
 					<button
 						role="tab"
 						aria-selected={sideTab === 'sample'}
 						class:active={sideTab === 'sample'}
-						onclick={() => (sideTab = 'sample')}>Sample</button
+						onclick={() => (sideTab = 'sample')}>Reads</button
 					>
 				{/if}
 				<button
@@ -2748,6 +2831,7 @@
 					>
 				{/if}
 			</section>
+			<div class="insp-dock">{@render inspectors()}</div>
 			<section class="group hover-group">
 				<span class="group-title">Node inspector</span>
 				<div class="seg" role="radiogroup" aria-label="Node inspector mode">
@@ -2822,30 +2906,9 @@
 						>
 					{/if}
 				{/if}
-				<label
-					class="length-labels"
-					title="Label every node on screen at least this long with its length. Where labels would overlap the longer node wins; zoom in to make room. In the assembly view, deletion arcs get what they skip."
-				>
-					<span class="length-labels-head">
-						<span class="switch-label">Length labels</span>
-						<span class="length-labels-value"
-							>{lengthLabelMinBp == null ? 'none' : `nodes ≥ ${fmtStep(lengthLabelMinBp)}`}</span
-						>
-					</span>
-					<input
-						type="range"
-						min="0"
-						max={LENGTH_LABEL_STEPS.length - 1}
-						step="1"
-						bind:value={lengthLabelStep}
-						aria-valuetext={lengthLabelMinBp == null ? 'none' : `nodes at least ${fmtStep(lengthLabelMinBp)}`}
-					/>
-					<span class="length-labels-ticks" aria-hidden="true">
-						{#each LENGTH_LABEL_STEPS as bp (bp)}<span>{fmtStep(bp)}</span>{/each}
-					</span>
-				</label>
 			</section>
 
+			{:else if sideTab === 'walks'}
 			<!-- Haplotypes: the disco-walks spotlight and the per-walk list live in one
 			     box. On the hosted locus browser the walks live only in the unsimplified
 			     graph (loaded on demand), so before that's fetched this offers to load
@@ -3077,6 +3140,35 @@
 								: 'too slow to render in full'}</span
 						>
 					{/if}
+					{#if simplifyOffCtl}
+						<label
+							class="switch"
+							title="Where the read pileup is, draw the graph node for node inside the simplified graph, so the two line up."
+						>
+							<input
+								type="checkbox"
+								checked={simplifyOffCtl.on}
+								onchange={(e) => simplifyOffCtl?.set(e.currentTarget.checked)}
+							/>
+							<span class="track"><span class="thumb"></span></span>
+							<span class="switch-text">
+								<span class="switch-label">Off where the reads are</span>
+								{#if simplifyOffCtl.on}
+									<span class="switch-sub">{simplifyOffCtl.count.toLocaleString()} nodes in full</span>
+								{:else if simplifyOffCtl.note}
+									<span class="switch-sub note">{simplifyOffCtl.note}</span>
+								{/if}
+							</span>
+						</label>
+						{#if simplifyOffCtl.canForce}
+							<button
+								class="action"
+								onclick={simplifyOffCtl.force}
+								title="More than the {OPEN_AUTO_NODES} nodes drawn in full without asking"
+								>Show every node ({simplifyOffCtl.count.toLocaleString()})</button
+							>
+						{/if}
+					{/if}
 				</div>
 			</section>
 
@@ -3221,6 +3313,28 @@
 								</span>
 							</label>
 						{/if}
+						<label
+							class="length-labels"
+							title="Label every node on screen at least this long with its length. Where labels would overlap the longer node wins; zoom in to make room. In the assembly view, deletion arcs get what they skip."
+						>
+							<span class="length-labels-head">
+								<span class="switch-label">Length labels</span>
+								<span class="length-labels-value"
+									>{lengthLabelMinBp == null ? 'none' : `nodes ≥ ${fmtStep(lengthLabelMinBp)}`}</span
+								>
+							</span>
+							<input
+								type="range"
+								min="0"
+								max={LENGTH_LABEL_STEPS.length - 1}
+								step="1"
+								bind:value={lengthLabelStep}
+								aria-valuetext={lengthLabelMinBp == null ? 'none' : `nodes at least ${fmtStep(lengthLabelMinBp)}`}
+							/>
+							<span class="length-labels-ticks" aria-hidden="true">
+								{#each LENGTH_LABEL_STEPS as bp (bp)}<span>{fmtStep(bp)}</span>{/each}
+							</span>
+						</label>
 						<button class="action" onclick={exportImage} title="Download the current view as a high-resolution PNG (the link to this view is embedded in the file)">
 							⬇ Export PNG
 						</button>
@@ -3299,6 +3413,7 @@
 						}}
 						{refVariants}
 						refVariantsColor={refOnlySets.size > 0 ? callSetColor([...refOnlySets][0]) : null}
+						refVariantColorOf={callSets.length > 1 ? (v) => callSetColor(v.set ?? 0) : null}
 						refVariantsLabel={refOnlySets.size > 0
 							? `${callSets.filter((c) => refOnlySets.has(c.index)).map((c) => c.name).join(', ') || 'VCF'} · ${referenceSample ?? 'reference'} positions`
 							: sample?.vcf?.sample
@@ -3338,29 +3453,6 @@
 							}
 						}}
 					/>
-					{#if opened && opened.raw.size > 0}
-						<button
-							class="open-chip"
-							class:light={lightMode}
-							onclick={() => (openForce ? (openForce = false) : (openOff = true))}
-							title="Where the reads are, the graph is drawn node for node ({opened.raw.size.toLocaleString()} nodes), inside the simplified graph. Click to simplify it again."
-							>Simplify off where the reads are ×</button
-						>
-					{:else if openOff && pileupOpen && inputGfa.reduced}
-						<button class="open-chip" class:light={lightMode} onclick={() => (openOff = false)}
-							>Show every node where the reads are</button
-						>
-					{:else if openAsk && pileupOpen}
-						<button
-							class="open-chip"
-							class:light={lightMode}
-							onclick={() => (openForce = true)}
-							title="The reads show {openAsk.toLocaleString()} nodes here: more than the {OPEN_AUTO_NODES} that are drawn unsimplified without asking."
-							>Show every node where the reads are ({openAsk.toLocaleString()})</button
-						>
-					{:else if openNote}
-						<div class="open-chip" class:light={lightMode}>{openNote}</div>
-					{/if}
 				{/if}
 				{#if fetchingRegion}
 					<div class="overlay fetching">
@@ -3532,6 +3624,8 @@
 							bind:squish={pileupSquish}
 							bind:readColor={pileupReadColor}
 							bind:columns={pileupColumns}
+							bind:callDraw
+							simplifyOff={simplifyOffCtl}
 							onClose={() => {
 								pileupOpen = false;
 								pileupRegion = null;
@@ -3552,6 +3646,14 @@
 				</div>
 			{/if}
 
+				<!-- Embedded (bare) view: no side panel, so the inspector floats here. -->
+				{#if bare}{@render inspectors()}{/if}
+	</div>
+	</div>
+</div>
+
+<!-- The inspectors: in the side panel's Inspect tab (floating only when bare). -->
+{#snippet inspectors()}
 				{#if selectedCall && !inspectorDismissed}
 					<div class="inspector">
 						<div class="insp-head">
@@ -3768,7 +3870,10 @@
 									<button
 										class="ni-haplo-btn"
 										class:active={nodeFilter === selected}
-										onclick={() => (nodeFilter = nodeFilter === selected ? null : selected)}
+										onclick={() => {
+									nodeFilter = nodeFilter === selected ? null : selected;
+									if (nodeFilter) sideTab = 'walks';
+								}}
 									>
 										{#if nodeFilter === selected}
 											✓ showing {selectedThroughCount} haplotype{selectedThroughCount === 1 ? '' : 's'} through
@@ -3955,9 +4060,7 @@
 						{/if}
 					</div>
 				{/if}
-	</div>
-	</div>
-</div>
+{/snippet}
 
 <style>
 	.wrap {
@@ -3970,7 +4073,6 @@
 	}
 	/* The graph view's key, at the top of the Inspect tab. */
 	.view-key {
-		background: #fff;
 		gap: 0.4rem;
 	}
 	.vk-head {
@@ -4139,14 +4241,13 @@
 		opacity: 0.4;
 		pointer-events: none;
 	}
+	/* Side panel sections sit directly in the panel: no card, a rule between them. */
 	.group {
 		display: flex;
 		flex-direction: column;
 		gap: 0.45rem;
-		padding: 0.5rem 0.6rem;
-		background: #fafafa;
-		border: 1px solid #eee;
-		border-radius: 8px;
+		padding: 0.5rem 0.1rem 0.6rem;
+		border-bottom: 1px solid #eee;
 	}
 	.group-title {
 		font-size: 0.68rem;
@@ -4154,9 +4255,6 @@
 		letter-spacing: 0.04em;
 		text-transform: uppercase;
 		color: #9aa0aa;
-	}
-	.hover-group {
-		background: #fff;
 	}
 	/* Segmented control (Info / Bubbles / Walks) for the hover mode. */
 	.seg {
@@ -4190,7 +4288,6 @@
 
 	/* Pinned primary controls sit a touch brighter than the tabbed panel below. */
 	.primary {
-		background: #fff;
 		gap: 0.5rem;
 	}
 
@@ -5035,28 +5132,6 @@
 	/* When the MSA panel is open below it, the graph must be free to shrink so the
 	   two together don't overflow the column (which would flicker a scrollbar and
 	   thrash both canvases' resize observers). */
-	/* Says that the stretch the reads show is drawn unsimplified, and switches it. */
-	.open-chip {
-		position: absolute;
-		top: 8px;
-		right: 44px;
-		z-index: 7;
-		font: inherit;
-		font-size: 0.68rem;
-		padding: 2px 8px;
-		border: 1px dashed rgba(125, 211, 252, 0.6);
-		border-radius: 6px;
-		color: #7dd3fc;
-		background: rgba(11, 13, 18, 0.85);
-	}
-	button.open-chip {
-		cursor: pointer;
-	}
-	.open-chip.light {
-		color: #0369a1;
-		background: rgba(255, 255, 255, 0.9);
-		border-color: #0284c7;
-	}
 	.stage.msa-open {
 		min-height: 140px;
 	}
@@ -5297,6 +5372,23 @@
 			max-width: 100%;
 			max-height: none;
 		}
+	}
+	/* Docked in the Inspect tab: in the panel's flow, not over the graph. */
+	.insp-dock:empty {
+		display: none;
+	}
+	.insp-dock .inspector {
+		position: static;
+		width: auto;
+		max-width: none;
+		max-height: none;
+		overflow: visible;
+		box-shadow: none;
+		border: none;
+		border-bottom: 1px solid #eee;
+		border-radius: 0;
+		padding: 0.5rem 0.1rem 0.6rem;
+		background: transparent;
 	}
 	.insp-head {
 		display: flex;

@@ -223,7 +223,7 @@
 	<p>
 		Graphoscope checks this itself. Every alignment records the length of the walk it was aligned to, and in
 		the right graph that is exactly the sum of the nodes' lengths. If the reads on a window disagree with the
-		graph shown, the Sample tab says so in red, with one read as the example, instead of drawing a picture
+		graph shown, the Reads tab says so in red, with one read as the example, instead of drawing a picture
 		that looks right and is not. Coverage is checked the same way, against the bases its reads left
 		uncovered on each node.
 	</p>

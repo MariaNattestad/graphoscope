@@ -303,10 +303,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: 0.4rem;
-		padding: 0.5rem 0.6rem;
-		background: #f0fbfd;
-		border: 1px solid #b6e6ef;
-		border-radius: 8px;
+		padding: 0.5rem 0.1rem;
 		flex: 0 0 auto;
 	}
 	.head {

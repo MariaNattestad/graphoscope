@@ -36,6 +36,33 @@ describe('placeAllele', () => {
 		expect(p.subs).toEqual([{ col: 3, base: 'C' }]);
 	});
 
+	it('as written: stays on the record\'s own site though a path of the graph spells the allele', () => {
+		const p = placeAllele(snv.blocks, snv.edges, { c0: 3, c1: 4, refSeq: 'GT' }, 'AT', { search: false });
+		expect(p.how).toBe('record');
+		expect(p.spans).toEqual([[3, 5]]);
+		expect(p.subs).toEqual([{ col: 3, base: 'A' }]);
+	});
+
+	it('as written: is drawn on the nodes the record names, with no search', () => {
+		// The site runs from A of CA to T of TA; the record's walk goes through the allele's node.
+		const p = placeAllele(snv.blocks, snv.edges, { c0: 1, c1: 4, refSeq: 'AGT' }, 'AAT', {
+			walk: [{ id: '0' }, { id: '1' }, { id: '3' }],
+			search: false
+		});
+		expect(p.how).toBe('graph');
+		expect(p.spans).toEqual([[1, 2], [2, 3], [4, 5]]);
+	});
+
+	it('draws a replacement of another length as its bases gone and the new ones put in', () => {
+		const g = graph(['R:ACGTAC'], []);
+		// CGT > CTTTTA within A..C: after the shared C, GT is replaced by TTTTA.
+		const p = placeAllele(g.blocks, g.edges, { c0: 0, c1: 4, refSeq: 'ACGTA' }, 'ACTTTTAA');
+		expect(p.how).toBe('record');
+		expect(p.subs).toEqual([]);
+		expect(p.dels).toEqual([[2, 4]]);
+		expect(p.ins).toEqual([{ col: 2, seq: 'TTTTA' }]);
+	});
+
 	it('draws a deletion and an insertion the graph lacks', () => {
 		const g = graph(['R:ACGTAC'], []);
 		const del = placeAllele(g.blocks, g.edges, { c0: 1, c1: 4, refSeq: 'CGTA' }, 'CA');

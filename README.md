@@ -60,7 +60,7 @@ comparison of haplotypes.
 **This lives on its own page, [Graphoscope experimental](https://graphoscope.omgenomics.com/experimental)
 (`/experimental`), while it is in beta.** Variant calling within a pangenome graph is still
 being developed, and so are its formats, so what follows may change. The main locus
-browser at `/` stays the graph alone; its query menu and Sample tab link here.
+browser at `/` stays the graph alone; its query menu and Reads tab link here.
 
 Give `/experimental` a database of reads aligned to the graph and a table of variant
 calls in graph coordinates, and it draws them on the graph itself. Nothing is surjected
@@ -77,10 +77,10 @@ onto the linear reference first, so what the graph knows is kept:
 - **The pileup shows reads base by base on the graph's node columns**, under the
   reference and the pangenome's haplotype groups. A read is grey where it matches the
   reference and base-coloured where it does not, so a read on an alternate allele shows
-  that allele's bases. Right-click a haplotype row and choose "Compare reads to this
-  haplotype" to grey the reads along that haplotype instead; right-click the reference
-  row to go back. Shift-click two or more haplotype rows to split the reads between
-  them: each read goes with the haplotype it fits best, and a strip above the reads
+  that allele's bases. Shift-click a haplotype row (or right-click it and choose
+  "Compare reads to this haplotype") to grey the reads along that haplotype instead;
+  shift-click it again, or right-click the reference row, to go back. With one row
+  compared, shift-click more rows to split the reads between them: each read goes with the haplotype it fits best, and a strip above the reads
   gives each group's share. The pileup opens on what the graph shows and then stays
   put while the graph is panned or zoomed; hovering a node or a call in either view
   marks it in the other, and a click in the graph moves the pileup only to something
@@ -163,7 +163,7 @@ never uploaded):
 build, so Graphoscope checks (`src/lib/reads/graphCheck.ts`): a GAF record's walk length
 must equal the sum of its nodes' lengths in the graph shown, and a coverage track cannot
 leave more of a node uncovered than the node has. A mismatch shows a red warning in the
-Sample tab of the sidebar (and in `window.graphoscope.warnings`) instead of a convincing wrong picture.
+Reads tab of the sidebar (and in `window.graphoscope.warnings`) instead of a convincing wrong picture.
 HG002's example reads are on the `hprc-v2.1-mc-grch38-eval` benchmark build, not the
 stock graph: on the stock one, 48 of 162 nodes of a 3 kb window fail the coverage check
 and every read fails the length check.
@@ -245,7 +245,7 @@ A manifest names a dataset in one URL:
 
 `calls` can also be a list, to lay several callers' VCFs of one sample side by side:
 `"calls": [{ "name": "vg call", "url": "a.vcf.gz" }, { "name": "DeepVariant", "url": "b.vcf.gz" }]`.
-Each call set gets its own row in the read pileup and a switch in the Sample tab.
+Each call set gets its own row in the read pileup and a switch in the Reads tab.
 
 Reads are standard [GAF](https://github.com/vgteam/vg/blob/master/doc/static/GAF.md), and
 GAF-base is GBZ-base's own index for them, so the query stays what it was: a few range
@@ -390,7 +390,7 @@ The parsed `Gfa` (from `src/lib/gfa.ts`) drives several views:
     and indexes it once. (A *walk* is one W-line; a haplotype can be fragmented
     across several, so the counts are of walks, not haplotypes.)
 
-  A **Haplotypes** box holds the disco-walks spotlight and a per-walk list. The walks
+  The side panel's **Walks** tab holds the disco-walks spotlight and a per-walk list. The walks
   live only in the full (unsimplified) graph, so the box loads it — automatically when
   that graph is light enough that the fetch + parse costs nothing noticeable, and behind
   an explicit "Load haplotypes" button past a size threshold (the full graph is walks

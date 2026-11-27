@@ -182,6 +182,13 @@ export const PARAMS: ParamDoc[] = [
 			'What gets columns in the pileup. `graph` (default): every node of the graph, so each allele has columns of its own. `reference`: reference-centric, alleles of up to 10 bp are drawn as marks on the reference columns (a coloured base, a deletion line, an insertion tick) and longer alleles keep their columns.'
 	},
 	{
+		name: 'callview',
+		pages: ['experimental'],
+		values: 'record | graph',
+		description:
+			'How a call is drawn. `record` (default): exactly as its VCF record states it, on the nodes the record names or at its own position as REF and ALT write the change. `graph`: moved onto a path of the graph that spells the same sequence, when one is found, so the same variant from two callers lines up.'
+	},
+	{
 		name: 'call',
 		pages: ['experimental'],
 		values: 'contig:position',
@@ -314,6 +321,8 @@ export interface GraphViewParams {
 	readcolor?: 'strand' | 'ref';
 	/** What gets columns in the pileup. */
 	columns?: 'graph' | 'reference';
+	/** How calls are drawn: as written, or on the graph's alleles. */
+	callview?: 'record' | 'graph';
 	/** A variant call to point at, by its record's CHROM and POS. */
 	call?: { contig: string; pos: number };
 	marks: Mark[];
@@ -390,6 +399,11 @@ export function parseParams(p: URLSearchParams, page: ParamPage): ParsedParams {
 		const c = v.toLowerCase();
 		if (c === 'strand' || c === 'ref') graph.readcolor = c;
 		else bad('readcolor', v, 'ref or strand');
+	}
+	if (known.has('callview') && (v = one('callview'))) {
+		const c = v.toLowerCase();
+		if (c === 'record' || c === 'graph') graph.callview = c;
+		else bad('callview', v, 'record or graph');
 	}
 	if (known.has('call') && (v = one('call'))) {
 		const m = /^([^:]+):([\d,]+)$/.exec(v.trim());

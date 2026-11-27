@@ -143,7 +143,8 @@ test.describe('links for agents', () => {
 		expect(new URL(page.url()).searchParams.get('theme')).toBe('light');
 		expect(new URL(page.url()).searchParams.get('mark')).toBe('chr2:238,000,000-238,001,000,test');
 		expect(new URL(page.url()).searchParams.get('labels')).toBe('none');
-		// The Length labels slider shows the linked stop, and moving it rewrites the link.
+		// The Length labels slider (Settings tab) shows the linked stop, and moving it rewrites the link.
+		await page.getByRole('tablist', { name: 'Sidebar' }).getByRole('tab', { name: 'Settings' }).click();
 		const slider = page.getByRole('slider');
 		await expect(slider).toHaveAttribute('aria-valuetext', 'none');
 		await slider.fill('2');
@@ -202,7 +203,7 @@ test('a graph caller\'s VCF is drawn on the graph', async ({ page }) => {
 		'/experimental?ref=grch38&db=/examples/micb-kir3dl1.gbz.db&coverage=/examples/micb-kir3dl1_HG003.cov.db&calls=/examples/micb-kir3dl1_HG003.vcf.bgz&sample=HG003&locus=chr6:31500000-31506000'
 	);
 	await waitForDone(page);
-	await page.getByRole('tab', { name: 'Sample' }).click();
+	await page.getByRole('tab', { name: 'Reads' }).click();
 	// Three records; the third's only ALT is `*`, which the VCF reader leaves out.
 	await expect(page.locator('.calls-head', { hasText: /2\s+variants\s+from\s+the\s+VCF\s+here,\s+on\s+the\s+graph/ })).toBeVisible();
 	await expect(page.getByText('VCF · HG003')).toHaveCount(0);

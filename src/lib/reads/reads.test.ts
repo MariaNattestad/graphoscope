@@ -404,7 +404,7 @@ describe('split reads and graph-call spelling', () => {
 		expect(assignReads(short, [a, b])).toBe(2);
 	});
 
-	it('spells a graph record from its walks when the record was left-aligned', () => {
+	it('leaves a record whose walks do not spell its REF and ALT to be placed by position', () => {
 		// Nodes: s = ACGC, x = ATAC (the deleted one), e = GT. Reference s>x>e.
 		const seq: Record<string, string> = { s: 'ACGC', x: 'ATAC', e: 'GT' };
 		const call = vcfGraphCall(
@@ -441,8 +441,7 @@ describe('split reads and graph-call spelling', () => {
 			(node, _o, off) => seq[node]?.[off] ?? null,
 			(node) => seq[node]?.length
 		);
-		expect(call?.alleles).toEqual(['CG', 'CATACG']);
-		expect(call?.vcf?.ref).toBe('CATACG');
-		expect(call?.phased).toBe(true);
+		// Its bases are never taken from the walks: it is placed by its POS instead.
+		expect(call).toBeNull();
 	});
 });

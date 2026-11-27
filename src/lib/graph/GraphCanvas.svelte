@@ -154,6 +154,7 @@
 		pointCallKeys = null,
 		refVariantsLabel = 'VCF',
 		refVariantsColor = null,
+		refVariantColorOf = null,
 		activeRefVariantKey = null,
 		onSelectRefVariant,
 		onReady,
@@ -281,6 +282,8 @@
 		refVariantsLabel?: string;
 		/** The band's colour: the call set's own, where callers are told apart by colour. */
 		refVariantsColor?: string | null;
+		/** Each record's colour, when the band holds several call sets. */
+		refVariantColorOf?: ((v: VcfVariant) => string) | null;
 		activeRefVariantKey?: string | null;
 		onSelectRefVariant?: (key: string | null) => void;
 		onReady?: (api: CanvasApi) => void;
@@ -1986,6 +1989,7 @@
 
 	function drawRefVariants(ctx: CanvasRenderingContext2D, width: number, height: number) {
 		refVariantHits = [];
+		const colorOf = (v: VcfVariant) => refVariantColorOf?.(v) ?? VCF_COLOR;
 		if (!refVariants || !vcfBand) return;
 		const anchors = buildRefAnchors();
 		if (anchors.length === 0) return;
@@ -2012,6 +2016,7 @@
 			`${contig}:${v.pos.toLocaleString()}`;
 		const points: { x: number; v: VcfVariant }[] = [];
 		for (const v of refVariants) {
+			const VCF_COLOR = colorOf(v);
 			const s = Math.min(...v.alleles.map((a) => a.start));
 			const e = Math.max(...v.alleles.map((a) => a.end));
 			const x0 = gx(s);
@@ -2054,6 +2059,7 @@
 			const x = (group[0].x + group[group.length - 1].x) / 2;
 			if (group.length === 1) {
 				const v = group[0].v;
+				const VCF_COLOR = colorOf(v);
 				const active = v.key === activeRefVariantKey;
 				const r = active ? R + 1.5 : R;
 				const ins = v.alleles.every((a) => a.end === a.start);
@@ -2089,7 +2095,7 @@
 				const w = Math.max(R * 2 + 2, ctx.measureText(text).width + 8);
 				ctx.beginPath();
 				ctx.roundRect(x - w / 2, y - R - 1, w, R * 2 + 2, R + 1);
-				ctx.fillStyle = VCF_COLOR;
+				ctx.fillStyle = colorOf(group[0].v);
 				ctx.fill();
 				ctx.fillStyle = '#0b0d12';
 				ctx.textAlign = 'center';

@@ -55,6 +55,11 @@
 	const depth = $derived(vcf?.ch ?? gref?.seg?.level ?? null);
 	// The assembly an alt contig's sequence comes from: `HG00126#2#CM090124.1`.
 	const source = $derived((vcf?.source ?? gref?.seg?.sourcePath ?? '').split('#').slice(0, 2).join(' haplotype ') || null);
+	/** What the record says of an allele: its PH, when the caller wrote one. */
+	const recordPh = (a: { seq: string }) => {
+		const k = site.alleles.findIndex((x) => x.seq === a.seq);
+		return k >= 0 ? (vcf?.ph?.[k] ?? null) : null;
+	};
 	const short = (s: string) => (s.length > 34 ? `${s.slice(0, 16)}…${s.slice(-14)} (${s.length} bp)` : s || '(empty)');
 </script>
 
@@ -105,6 +110,11 @@
 			<b>{a.change.label}</b>
 		</div>
 		<div class="seq">{short(a.seq)}</div>
+		{#if a.change.kind !== 'ref' && recordPh(a) != null}
+			<div class="carry" title="The record's own INFO PH: pangenome haplotypes the caller found carrying this allele.">
+				<b>{caller ?? 'caller'}:</b> {recordPh(a) === 0 ? 'new to the pangenome' : `${recordPh(a)!.toLocaleString()} haplotypes`}
+			</div>
+		{/if}
 		{#if a.carriers != null && site.haplotypes != null}
 			{#if a.change.kind === 'ref'}
 				<div class="carry">{a.carriers.toLocaleString()} of {site.haplotypes.toLocaleString()} haplotypes</div>
@@ -114,7 +124,9 @@
 					<b>{a.carriers.toLocaleString()}</b> of {site.haplotypes.toLocaleString()} haplotypes
 				</div>
 			{:else}
-				<div class="carry"><b>New:</b> 0 of {site.haplotypes.toLocaleString()} haplotypes</div>
+				<div class="carry" title="Counted by Graphoscope between the site's two ends. A haplotype that spells the same sequence through nodes outside them is not counted.">
+					0 of {site.haplotypes.toLocaleString()} haplotypes spell it at this site
+				</div>
 			{/if}
 		{/if}
 	</div>

@@ -33,6 +33,9 @@ export interface GraphCall {
 	depth: number;
 	/** Which of several call sets laid side by side the call is from. */
 	set?: number;
+	/** The node walk the record gives for each of the two alleles (a vg record's
+	 * AT), first and last node of the site included. Null where it gives none. */
+	walks?: [{ id: string; orient: Orient }[] | null, { id: string; orient: Orient }[] | null];
 	/** The record is phased (GT `0|1`): `alleles` are in haplotype order. `ps` is
 	 * its phase set, when the record names one. */
 	phased?: boolean;
@@ -58,6 +61,11 @@ export interface GraphCall {
 		/** The assembly sequence a gRef alt contig was cut from, when known: the
 		 * haplotype whose bases are the record's REF. */
 		source?: string | null;
+		/** What the record itself says of each of the two alleles: pangenome
+		 * haplotypes that carry it (INFO PH; null for the reference allele or when
+		 * not given), and whether the record carries the caller's NOVEL flag. */
+		ph?: [number | null, number | null];
+		novelFlag?: boolean;
 	};
 }
 
@@ -152,11 +160,10 @@ export function vcfGraphCall(
 	const oneCopy = present.length === 1;
 	const pick = oneCopy ? [present[0], present[0]] : [present[0], present[1]];
 	if (pick.every((i) => i === 0)) return null;
-	// The record's walks say what each allele is on the graph, so an allele is
-	// spelled from its walk's nodes when they can all be read. REF and ALT are
-	// the same bases unless the record was left-aligned afterwards: a deletion in
-	// a repeat is then written a few bases left of the site its walks name, and
-	// its text no longer lines up with that site.
+	// The record's walks are where it says each allele is on the graph. They are
+	// used only when they spell exactly the bases REF and ALT list: a record whose
+	// text was moved afterwards (left-aligned in a repeat), or whose walks are the
+	// same for every allele, is placed by its position instead (null here).
 	const walkSeq = (i: number): string | null => {
 		const w = g.walks?.[i];
 		if (!w || w.length < 2) return null;
@@ -172,9 +179,11 @@ export function vcfGraphCall(
 		}
 		return lastA + q + firstB;
 	};
-	const fromWalks = new Map<number, string | null>([0, pick[0], pick[1]].map((i) => [i, walkSeq(i)]));
-	const useWalks = [...fromWalks.values()].every((q) => q != null);
-	const spellAllele = (i: number) => (useWalks ? fromWalks.get(i)! : spellText(seqs[i] ?? v.ref));
+	for (const i of new Set([0, pick[0], pick[1]])) {
+		const q = walkSeq(i);
+		if (q == null || q !== spellText(seqs[i] ?? v.ref)) return null;
+	}
+	const spellAllele = (i: number) => spellText(seqs[i] ?? v.ref);
 	const nest = g.nest;
 	return {
 		key: `vcf:${v.key}`,
@@ -185,6 +194,7 @@ export function vcfGraphCall(
 		endOrient: g.end.orient,
 		endOffset: 0,
 		alleles: [spellAllele(pick[0]), spellAllele(pick[1])],
+		walks: [g.walks?.[pick[0]] ?? null, g.walks?.[pick[1]] ?? null],
 		gq: v.gq ?? 0,
 		qual: v.qual ?? 0,
 		depth: v.dp ?? 0,
@@ -346,6 +356,8 @@ export function vcfExactCall(
 		dp: number | null;
 		at: { start: { node: string; orient: Orient; offset: number }; end: { node: string; orient: Orient; offset: number } } | null;
 		altContig?: { source: string | null; anchor: { contig: string; start: number; end: number } | null } | null;
+		panelHaps?: (number | null)[] | null;
+		novel?: boolean;
 	},
 	base: (node: string, orient: Orient, offset: number) => string | null,
 	/** The reference base at a 0-based position of the record's contig, when the
@@ -401,7 +413,9 @@ export function vcfExactCall(
 			oneCopy,
 			ch: null,
 			anchor: v.altContig?.anchor ?? null,
-			source: v.altContig?.source ?? null
+			source: v.altContig?.source ?? null,
+			ph: v.panelHaps ? [pick[0] > 0 ? (v.panelHaps[pick[0] - 1] ?? null) : null, pick[1] > 0 ? (v.panelHaps[pick[1] - 1] ?? null) : null] : undefined,
+			novelFlag: v.panelHaps ? !!v.novel : undefined
 		}
 	};
 }
@@ -708,7 +722,10 @@ export function placeCalls(
 		})) as [CalledAllele, CalledAllele];
 		const nonRef = alleles.filter((a) => a.change.kind !== 'ref');
 		const hom = nonRef.length === 2 && !call.vcf?.oneCopy;
-		const novel = haplotypes == null ? null : nonRef.some((a) => a.carriers === 0);
+		// The caller's own word on it comes first (its record's NOVEL flag): the
+		// count made here looks only between the site's two ends, and misses a
+		// haplotype that spells the same sequence through nodes outside them.
+		const novel = call.vcf?.novelFlag ?? (haplotypes == null ? null : nonRef.some((a) => a.carriers === 0));
 		const names = [...new Set(nonRef.map((a) => a.change.label))];
 		const zyg = call.vcf?.oneCopy ? 'one copy' : !hom ? 'het' : alleles[0].seq === alleles[1].seq ? 'hom' : 'two alt alleles';
 		const where =

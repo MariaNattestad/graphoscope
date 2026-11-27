@@ -153,6 +153,8 @@ describe('parseParams', () => {
 		expect(parse('call=chr20_622_alt:3', 'experimental').graph.call).toEqual({ contig: 'chr20_622_alt', pos: 3 });
 		expect(parse('call=chr20:36,396,348', 'experimental').graph.call).toEqual({ contig: 'chr20', pos: 36396348 });
 		expect(parse('call=here', 'experimental').warnings[0]).toMatch(/contig:position/);
+		expect(parse('callview=graph', 'experimental').graph.callview).toBe('graph');
+		expect(parse('callview=best', 'experimental').warnings[0]).toMatch(/record or graph/);
 		expect(parse('columns=igv', 'experimental').warnings[0]).toMatch(/graph or reference/);
 		expect(parse('layout=strands&gene=SMN1', 'experimental').warnings).toEqual([]);
 		expect(parse('dataset=https://h/d.json').warnings[0]).toMatch(/only applies to the \/experimental page/);

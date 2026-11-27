@@ -138,11 +138,22 @@ function findPath(
  * widens the ends along the reference, a node at a time, and asks again for
  * the allele with the reference bases added either side.
  */
+export interface PlaceOptions {
+	/** The nodes the record itself gives for this allele, first and last node of
+	 * the site included (a vg record's AT walk): the allele is drawn on exactly
+	 * those, with no search. */
+	walk?: readonly { id: string }[] | null;
+	/** False: never look for a path of the graph that spells the allele. It is
+	 * drawn on the columns of its site as the record writes the change. */
+	search?: boolean;
+}
+
 export function placeAllele(
 	blocks: TrackBlock[],
 	edges: number[][],
 	site: SiteInColumns,
-	allele: string
+	allele: string,
+	opts: PlaceOptions = {}
 ): AllelePlacement {
 	const none: AllelePlacement = { how: 'unplaced', spans: [[site.c0, site.c1 + 1]], subs: [], dels: [], ins: [] };
 	const at = (col: number) => blocks.findIndex((b) => col >= b.colStart && col < b.colStart + b.bpLen);
@@ -180,10 +191,29 @@ export function placeAllele(
 
 	if (allele === site.refSeq && refPieces) return { how: 'ref', spans: toSpans(refPieces), subs: [], dels: [], ins: [] };
 
+	// The record names the allele's nodes: it is drawn on them. The site takes
+	// one base of its first and of its last node.
+	if (opts.walk && opts.walk.length >= 2) {
+		const byId = new Map(blocks.map((b, i) => [b.segId, i]));
+		const pieces: Piece[] = [];
+		let ok = true;
+		opts.walk.forEach((st, k) => {
+			const i = k === 0 ? ia : k === opts.walk!.length - 1 ? ib : byId.get(st.id);
+			if (i == null) ok = false;
+			else if (k === 0) pieces.push({ block: i, from: oa, to: oa + 1 });
+			else if (k === opts.walk!.length - 1) pieces.push({ block: i, from: ob, to: ob + 1 });
+			else pieces.push({ block: i, from: 0, to: blocks[i].bpLen });
+		});
+		if (ok) {
+			const spans: [number, number][] = pieces.map((p) => [blocks[p.block].colStart + p.from, blocks[p.block].colStart + p.to]);
+			return { how: 'graph', spans, subs: [], dels: [], ins: [] };
+		}
+	}
+
 	// A path of the graph's own nodes.
-	const direct = findPath(blocks, edges, ia, oa, ib, ob, allele);
+	const direct = opts.search === false ? null : findPath(blocks, edges, ia, oa, ib, ob, allele);
 	if (direct) return { how: allele === site.refSeq ? 'ref' : 'graph', spans: toSpans(direct), subs: [], dels: [], ins: [] };
-	if (blocks[ia].isBackbone && blocks[ib].isBackbone) {
+	if (opts.search !== false && blocks[ia].isBackbone && blocks[ib].isBackbone) {
 		const bb = blocks.map((b, i) => (b.isBackbone ? i : -1)).filter((i) => i >= 0);
 		const pa = bb.indexOf(ia);
 		const pb = bb.indexOf(ib);
@@ -237,6 +267,14 @@ export function placeAllele(
 	const r = ref.slice(pre, ref.length - suf);
 	const a = allele.slice(pre, allele.length - suf);
 	const out: AllelePlacement = { how: 'record', spans: toSpans(refPieces), subs: [], dels: [], ins: [] };
+	// A replacement by a different number of bases says nothing of which new base
+	// stands for which old one: lining them up would be a guess. It is drawn as
+	// the record states it, the REF bases gone and the ALT bases put in.
+	if (r.length > 0 && a.length > 0 && r.length !== a.length) {
+		out.dels.push([refCols[pre], refCols[pre + r.length - 1] + 1]);
+		out.ins.push({ col: refCols[pre], seq: a });
+		return out;
+	}
 	const n = Math.min(r.length, a.length);
 	for (let j = 0; j < n; j++) if (r[j] !== a[j]) out.subs.push({ col: refCols[pre + j], base: a[j] });
 	for (let j = n; j < r.length; j++) {
@@ -249,5 +287,183 @@ export function placeAllele(
 		const col = pre + n < refCols.length ? refCols[pre + n] : refCols[refCols.length - 1] + 1;
 		out.ins.push({ col, seq: a.slice(n) });
 	}
+	return out;
+}
+
+/**
+ * Fit one allele onto the columns, keeping its bases exactly: every base of the
+ * allele is drawn, in order, either on a column (the column's own base, or the
+ * allele's base over it where they differ) or between two columns as an inserted
+ * base. Columns the path passes without a base of the allele are deleted. Of the
+ * paths from the site's first column to its last, the one that needs the fewest
+ * such changes wins, so an allele the graph has lands on the graph's own nodes,
+ * and one it lacks stays where the record writes it. `widen` lets the site grow
+ * by up to that many reference columns either side (the reference bases there
+ * are added to the allele), so a record written a few bases from the graph's
+ * node for the same change (an indel in a repeat) can slide onto it; ties go to
+ * the record's own place.
+ */
+export function fitAllele(
+	blocks: TrackBlock[],
+	edges: number[][],
+	site: SiteInColumns,
+	allele: string,
+	widen = 0,
+	maxCells = 4_000_000
+): AllelePlacement | null {
+	const at = (col: number) => blocks.findIndex((b) => col >= b.colStart && col < b.colStart + b.bpLen);
+	const ia = at(site.c0);
+	const ib = at(site.c1);
+	if (ia < 0 || ib < 0) return null;
+	const total = blocks.reduce((m, b) => Math.max(m, b.colStart + b.bpLen), 0);
+	const blockOf = new Int32Array(total).fill(-1);
+	blocks.forEach((b, i) => blockOf.fill(i, b.colStart, b.colStart + b.bpLen));
+	const baseAt = (c: number) => blocks[blockOf[c]].seq[c - blocks[blockOf[c]].colStart] ?? 'N';
+	const isBb = (c: number) => blockOf[c] >= 0 && blocks[blockOf[c]].isBackbone;
+	// Widen along the reference, a column at a time, only from a site on it.
+	let lo = site.c0;
+	let hi = site.c1;
+	let prefix = '';
+	let suffix = '';
+	if (widen > 0 && isBb(site.c0) && isBb(site.c1)) {
+		for (let c = site.c0 - 1, n = 0; c >= 0 && n < widen; c--) {
+			if (!isBb(c)) continue;
+			prefix = baseAt(c) + prefix;
+			lo = c;
+			n++;
+		}
+		for (let c = site.c1 + 1, n = 0; c < total && n < widen; c++) {
+			if (!isBb(c)) continue;
+			suffix += baseAt(c);
+			hi = c;
+			n++;
+		}
+	}
+	const T = prefix + allele + suffix;
+	const n = T.length;
+	const flank = (i: number) => i < prefix.length || i >= prefix.length + allele.length;
+	const cols = hi - lo + 1;
+	if (cols * (n + 1) > maxCells) return null;
+	// Predecessors of a column: the one before it in its node, or the last column
+	// of every node linked into its node.
+	const into: number[][] = blocks.map(() => []);
+	edges.forEach((outs, i) => {
+		for (const j of outs) into[j].push(i);
+	});
+	const preds = (c: number): number[] => {
+		const bi = blockOf[c];
+		if (bi < 0) return [];
+		if (c > blocks[bi].colStart) return [c - 1];
+		return into[bi].map((j) => blocks[j].colStart + blocks[j].bpLen - 1);
+	};
+	const INF = 1e18;
+	const W = n + 1;
+	const D = new Float64Array(cols * W).fill(INF);
+	// How each cell was reached: 0 match/sub from pred, 1 deleted from pred, 2 inserted base.
+	const op = new Uint8Array(cols * W);
+	const from = new Int32Array(cols * W).fill(-1);
+	// A base put in or a column deleted costs a hair more than a base changed, so
+	// an SNV is never drawn as a base elsewhere and a deletion.
+	const insCost = (i: number) => (flank(i) ? 1.011 : 1.01);
+	const delCost = (c: number) => (c < site.c0 || c > site.c1 ? 1.011 : 1.01) + (isBb(c) ? 0 : 0.0001);
+	// A base off the reference costs a hair more than the same base on it: an
+	// allele leaves the reference only where that saves a change.
+	const subCost = (c: number, i: number) => (baseAt(c) === T[i] ? 0 : 1) + (isBb(c) ? 0 : 0.0001);
+	for (let c = lo; c <= hi; c++) {
+		if (blockOf[c] < 0) continue;
+		const row = (c - lo) * W;
+		if (c === lo) {
+			// The first column: some bases may go in before it (none, at best).
+			let ins = 0;
+			for (let i = 0; i <= n; i++) {
+				if (i > 0) {
+					D[row + i] = ins + subCost(c, i - 1);
+					op[row + i] = 0;
+				}
+				if (ins + delCost(c) < D[row + i]) {
+					D[row + i] = ins + delCost(c);
+					op[row + i] = 1;
+				}
+				if (i < n) ins += insCost(i);
+			}
+		} else {
+			const ps = preds(c).filter((p) => p >= lo && p < c);
+			if (ps.length === 0) continue;
+			for (let i = 0; i <= n; i++) {
+				for (const p of ps) {
+					const prow = (p - lo) * W;
+					if (i > 0 && D[prow + i - 1] < INF) {
+						const v = D[prow + i - 1] + subCost(c, i - 1);
+						if (v < D[row + i]) {
+							D[row + i] = v;
+							op[row + i] = 0;
+							from[row + i] = p;
+						}
+					}
+					if (D[prow + i] < INF) {
+						const v = D[prow + i] + delCost(c);
+						if (v < D[row + i]) {
+							D[row + i] = v;
+							op[row + i] = 1;
+							from[row + i] = p;
+						}
+					}
+				}
+			}
+		}
+		// Bases put in after this column.
+		for (let i = 1; i <= n; i++) {
+			const v = D[row + i - 1] + insCost(i - 1);
+			if (v < D[row + i]) {
+				D[row + i] = v;
+				op[row + i] = 2;
+				from[row + i] = c;
+			}
+		}
+	}
+	if (D[(hi - lo) * W + n] >= INF) return null;
+	// Trace back: the path's columns, each with the allele base drawn on it (or
+	// none), and the bases inserted after it.
+	const steps: { col: number; base: number; after: string }[] = [];
+	let c = hi;
+	let i = n;
+	let pending = '';
+	for (;;) {
+		const cell = (c - lo) * W + i;
+		const o = op[cell];
+		if (o === 2) {
+			pending = T[i - 1] + pending;
+			i--;
+			continue;
+		}
+		steps.push({ col: c, base: o === 0 ? i - 1 : -1, after: pending });
+		pending = '';
+		if (o === 0) i--;
+		const p = from[cell];
+		if (c === lo || p < 0) break;
+		c = p;
+	}
+	const lead = pending; // bases before the first column
+	steps.reverse();
+	const out: AllelePlacement = { how: 'record', spans: [], subs: [], dels: [], ins: [] };
+	for (let s = 0; s < steps.length; s++) {
+		const st = steps[s];
+		const last = out.spans[out.spans.length - 1];
+		if (last && last[1] === st.col) last[1] = st.col + 1;
+		else out.spans.push([st.col, st.col + 1]);
+		if (!isBb(st.col)) out.how = 'graph';
+		if (s > 0 && st.col !== steps[s - 1].col + 1) {
+			// The path jumps: through an edge of the graph. Reference columns it goes
+			// round are the graph's own deletion.
+			for (let x = steps[s - 1].col + 1; x < st.col; x++) if (isBb(x)) out.how = 'graph';
+		}
+		if (st.base < 0) {
+			const d = out.dels[out.dels.length - 1];
+			if (d && d[1] === st.col) d[1] = st.col + 1;
+			else out.dels.push([st.col, st.col + 1]);
+		} else if (T[st.base] !== baseAt(st.col)) out.subs.push({ col: st.col, base: T[st.base] });
+		if (st.after) out.ins.push({ col: st.col + 1, seq: st.after });
+	}
+	if (lead) out.ins.unshift({ col: steps[0].col, seq: lead });
 	return out;
 }

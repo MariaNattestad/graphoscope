@@ -14,7 +14,7 @@
 	import type { PlacedRead } from './model';
 	import type { SiteCall } from './calls';
 	import { callSetColor } from './sample';
-	import { blockEdges, placeAllele, type AllelePlacement, type TrackBlock } from './genotypeTrack';
+	import { blockEdges, fitAllele, placeAllele, type AllelePlacement, type TrackBlock } from './genotypeTrack';
 	import { revcomp } from './model';
 
 	let {
@@ -40,6 +40,7 @@
 		squish = $bindable(false),
 		readColor = $bindable('ref'),
 		columns = $bindable('graph'),
+		callDraw = $bindable('graph'),
 		onClose,
 		onNodeFlash,
 		onReadSelect,
@@ -51,8 +52,11 @@
 		pointCallKeys = null,
 		onHoverCall,
 		onVisible,
-		onMatchGraph
+		onMatchGraph,
+		simplifyOff = null
 	}: {
+		/** The graph view's "simplify off where the reads are": a switch in the gear menu. */
+		simplifyOff?: { on: boolean; count: number; canForce: boolean; set: (on: boolean) => void; force: () => void } | null;
 		/** The full graph (every node and haplotype walk), or null while it loads. */
 		gfa: Gfa | null;
 		referenceSample?: string;
@@ -95,6 +99,10 @@
 		 * its own. `reference`: reference-centric, small alleles are folded onto the
 		 * reference columns they replace and drawn as marks (fold.ts). */
 		columns?: 'graph' | 'reference';
+		/** How a call is drawn. `record`: exactly as its VCF record states it. `graph`:
+		 * moved onto a path of the graph that spells the same sequence, when one is
+		 * found, so the same variant from two callers lines up. */
+		callDraw?: 'record' | 'graph';
 		onClose?: () => void;
 		/** A node column was clicked; flash it in the graph. */
 		onNodeFlash?: (segId: string) => void;
@@ -252,7 +260,9 @@
 	const compareRow = $derived(pickedRows.length === 1 ? pickedRows[0] : refRow);
 	const splitRows = $derived(pickedRows.length >= 2 ? pickedRows : []);
 	const SPLIT_COLORS = ['#22d3ee', '#e879f9', '#facc15', '#4ade80'];
-	const SPLIT_TIE = '#94a3b8';
+	const SPLIT_TIE = '#64748b';
+	/** A picked row's colour: the reference stays grey, the others are colourful. */
+	const splitColor = (i: number) => (splitRows[i]?.isReference ? '#cbd5e1' : SPLIT_COLORS[i % SPLIT_COLORS.length]);
 	const rowName = (r: (typeof hapRows)[number]) => (r.isReference ? refName : `×${r.multiplicity}`);
 	/** Per column, whether a row has the column's own base there: it passes
 	 * through, and (reference-centric) carries no mark on it. `subs` are the
@@ -357,7 +367,7 @@
 	/** Bring the next (or previous) difference to the middle, at base level. */
 	function stepDiff(dir: 1 | -1) {
 		if (!steppable.length) return;
-		const mid = (matrixW / 2 - panX) / pxPerBp;
+		const mid = ucol((matrixW / 2 - panX) / pxPerBp);
 		const at = diffAt != null ? steppable.findIndex((d) => d.c0 === diffAt) : -1;
 		let i: number;
 		if (at >= 0) i = (at + dir + steppable.length) % steppable.length;
@@ -374,7 +384,7 @@
 		diffAt = d.c0;
 		userAdjusted = true;
 		pxPerBp = Math.max(pxPerBp, 10);
-		panX = matrixW / 2 - ((d.c0 + d.c1) / 2) * pxPerBp;
+		panX = matrixW / 2 - ((dcol(d.c0) + dend(d.c1)) / 2) * pxPerBp;
 		clamp();
 	}
 	const diffLabel = (d: (typeof diffs)[number]) =>
@@ -517,8 +527,21 @@
 			const turn = (q: string) => (band.flip ? revcomp(q) : q);
 			const full = fullBands[at];
 			const site = { c0: full.c0, c1: full.c1 - 1, refSeq: turn(band.site.refSeq) };
-			const placed2 = band.site.alleles.map((a) => {
-				const p = placeAllele(tb, edges, site, turn(a.seq));
+			// Every base of a record is drawn, in its order. A record that names its
+			// allele's nodes (a walk that spells exactly its REF and ALT) is drawn on
+			// them. Any other is fitted onto the columns (fitAllele): its bases go on the
+			// graph's nodes where those have them and between columns where not, never
+			// changed. Fitted to the graph (the default), it may slide a few reference
+			// bases off its written place onto the graph's node for the same change;
+			// at its place (`record`), it stays on its own site.
+			const asWritten = callDraw === 'record';
+			const placed2 = band.site.alleles.map((a, ai) => {
+				const walk = band.flip ? null : (band.site.call.walks?.[ai] ?? null);
+				const seq = turn(a.seq);
+				const p =
+					(walk ? placeAllele(tb, edges, site, seq, { walk, search: false }) : null) ??
+					(seq === site.refSeq ? null : fitAllele(tb, edges, site, seq, asWritten ? 0 : 30)) ??
+					placeAllele(tb, edges, site, seq, { search: false });
 				// Reference-centric: through a folded node, along the reference with its marks.
 				if (!folded) return p;
 				const q = foldPlacement(folded, p);
@@ -530,7 +553,7 @@
 				if (!inOrder && foldedTb) {
 					const fc0 = foldCol(folded, full.c0);
 					const fc1 = Math.max(fc0, foldRun(folded, [full.c0, full.c1])[1] - 1);
-					const r = placeAllele(foldedTb.tb, foldedTb.edges, { c0: fc0, c1: fc1, refSeq: site.refSeq }, turn(a.seq));
+					const r = placeAllele(foldedTb.tb, foldedTb.edges, { c0: fc0, c1: fc1, refSeq: site.refSeq }, turn(a.seq), asWritten ? { search: false } : {});
 					if (r.how !== 'unplaced') return r;
 				}
 				return q.spans.length ? q : { ...q, spans: [[band.c0, band.c1]] as [number, number][] };
@@ -606,7 +629,14 @@
 			// nothing, so the alternate allele always goes on top.
 			const phased = !!band.site.call.phased;
 			const order: [number, number] = !phased && isRef[0] && !isRef[1] ? [1, 0] : [0, 1];
-			return { band, copies, lo, hi, hot, hotLo, hotHi, order, isRef, phased, lane: 0 };
+			// As written, an allele may still be one the graph has, written elsewhere:
+			// said in the tooltip, not drawn.
+			const sameAsPath =
+				asWritten &&
+				band.site.alleles.some(
+					(a, ai) => !isRef[ai] && placed2[ai].how === 'record' && placeAllele(tb, edges, site, turn(a.seq)).how === 'graph'
+				);
+			return { band, copies, lo, hi, hot, hotLo, hotHi, order, isRef, phased, sameAsPath, lane: 0 };
 		});
 		// Records of one caller that change the same bases go on further rows.
 		const ends = new Map<number, number[]>();
@@ -630,10 +660,61 @@
 	});
 	const hotOf = (band: (typeof callBands)[number]) => hotByKey.get(band.key) ?? band.hot;
 
+	// Bases the reads or the calls put in that no node of the graph has: they get
+	// columns of their own, on a white background, so they can be read like the
+	// rest. An insertion longer than its columns is a bar with its length.
+	let expandIns = $state(true);
+	const INS_MAX = 24;
+	/** Inserted columns before a column: column → how many. */
+	const slots = $derived.by(() => {
+		const m = new Map<number, number>();
+		if (!expandIns || !pile) return m;
+		const want = (col: number, len: number) => m.set(col, Math.max(m.get(col) ?? 0, Math.min(len, INS_MAX)));
+		for (const t of genoTracks)
+			t.copies.forEach((p, i) => {
+				if (!t.isRef[i] && p.how !== 'unplaced') for (const q of p.ins) want(q.col, q.seq.length);
+			});
+		// A read's own insertion gets columns when another read has one there too.
+		for (const r of pile.reads) for (const q of r.ins) if (!q.clip && pile.inserted[q.col] >= 2) want(q.col, q.seq.length);
+		return m;
+	});
+	const slotIdx = $derived.by(() => {
+		const cols = [...slots.keys()].sort((a, b) => a - b);
+		const cum = [0];
+		for (const c of cols) cum.push(cum[cum.length - 1] + (slots.get(c) ?? 0));
+		return { cols, cum };
+	});
+	/** Inserted columns before column `col` (`incl`: and the ones just before it). */
+	function slotsBefore(col: number, incl: boolean): number {
+		const { cols, cum } = slotIdx;
+		let lo = 0;
+		let hi = cols.length;
+		while (lo < hi) {
+			const mid = (lo + hi) >> 1;
+			if (incl ? cols[mid] <= col : cols[mid] < col) lo = mid + 1;
+			else hi = mid;
+		}
+		return cum[lo];
+	}
+	/** Where a column starts on screen, in columns, after any inserted ones before it. */
+	const dcol = (col: number) => col + slotsBefore(Math.floor(col), true);
+	/** Where a stretch that ends before `col` ends: before any inserted columns there. */
+	const dend = (col: number) => col + slotsBefore(Math.ceil(col), false);
+	/** The column at a place on screen (inside inserted columns: the column after them). */
+	function ucol(d: number): number {
+		const { cols, cum } = slotIdx;
+		for (let i = 0; i < cols.length; i++) {
+			const start = cols[i] + cum[i];
+			if (d < start) return d - cum[i];
+			if (d < start + (slots.get(cols[i]) ?? 0)) return cols[i] - 0.01;
+		}
+		return d - cum[cols.length];
+	}
+
 	// --- geometry ---------------------------------------------------------------
 	const GUTTER = 76;
 	// The ruler holds, top to bottom: coordinates, the calls' markers, the node track.
-	const RULER_H = 48;
+	const RULER_H = 40;
 	/** The node track: one pill per node, just above its bases. Nodes are hovered here only. */
 	const NODE_H = 13;
 	/** Bottom of the calls' markers. */
@@ -695,7 +776,7 @@
 	let hover = $state<{ x: number; y: number; lines: string[] } | null>(null);
 
 	const matrixW = $derived(Math.max(10, width - GUTTER));
-	const stackRowH = $derived(pxPerBp >= LETTER_MIN_PX ? 13 : pxPerBp >= 2 ? 8 : 5);
+	const stackRowH = $derived(pxPerBp >= LETTER_MIN_PX ? 9 : pxPerBp >= 2 ? 5 : 3);
 	/** Squished: the row height at which the last row ends at the bottom edge,
 	 * and never taller than a stacked row. */
 	// Split reads: a heading over each group of rows.
@@ -708,6 +789,8 @@
 			: stackRowH
 	);
 	const totalBp = $derived(grid?.totalBp ?? 0);
+	/** Columns on screen end to end, inserted ones included. */
+	const dispTotal = $derived(totalBp + (slotIdx.cum[slotIdx.cum.length - 1] ?? 0));
 	/** Where each group's first row starts, below READS_TOP. */
 	const groupTops = $derived.by(() => {
 		const tops: number[] = [];
@@ -722,7 +805,7 @@
 	const maxScrollY = $derived(Math.max(0, Math.ceil(groupTops.total - (height - READS_TOP) + 8)));
 
 	function clamp() {
-		const minPan = matrixW - totalBp * pxPerBp - 30;
+		const minPan = matrixW - dispTotal * pxPerBp - 30;
 		panX = Math.min(30, Math.max(Math.min(30, minPan), panX));
 		scrollY = Math.min(maxScrollY, Math.max(0, scrollY));
 	}
@@ -742,9 +825,11 @@
 				Math.min(...sel.map((b) => b.colStart)) - 40,
 				Math.max(...sel.map((b) => b.colStart + b.bpLen)) + 40
 			];
-		const span = Math.max(40, c1 - c0);
+		const d0 = dcol(Math.max(0, c0)) + Math.min(0, c0);
+		const d1 = dend(Math.min(totalBp, c1)) + Math.max(0, c1 - totalBp);
+		const span = Math.max(40, d1 - d0);
 		pxPerBp = Math.min(26, Math.max(0.02, matrixW / span));
-		panX = matrixW / 2 - ((c0 + c1) / 2) * pxPerBp;
+		panX = matrixW / 2 - ((d0 + d1) / 2) * pxPerBp;
 		scrollY = 0;
 		clamp();
 	}
@@ -752,7 +837,7 @@
 		userAdjusted = true;
 		const px = aboutPx ?? matrixW / 2;
 		const bp = (px - panX) / pxPerBp;
-		pxPerBp = Math.min(26, Math.max(Math.min(0.5, matrixW / Math.max(1, totalBp)), pxPerBp * f));
+		pxPerBp = Math.min(26, Math.max(Math.min(0.5, matrixW / Math.max(1, dispTotal)), pxPerBp * f));
 		panX = px - bp * pxPerBp;
 		clamp();
 	}
@@ -769,7 +854,7 @@
 		untrack(() => {
 			if (mode !== lastColumns && userAdjusted && lastBlocks.length && blocks.length) {
 				// Other columns for the same window: keep the place that was in the middle.
-				const mid = (matrixW / 2 - panX) / pxPerBp;
+				const mid = ucol((matrixW / 2 - panX) / pxPerBp);
 				const at = Math.max(0, lastBlocks.findIndex((b) => mid < b.colStart + b.bpLen));
 				let off = Math.max(0, mid - lastBlocks[at].colStart);
 				let now = blocks.find((b) => b.segId === lastBlocks[at].segId);
@@ -778,7 +863,7 @@
 					now = next && blocks.find((b) => b.segId === next.segId);
 					off = 0;
 				}
-				if (now) panX = matrixW / 2 - (now.colStart + off) * pxPerBp;
+				if (now) panX = matrixW / 2 - dcol(now.colStart + off) * pxPerBp;
 				clamp();
 				lastKey = key;
 			} else if (key !== lastKey || !userAdjusted) {
@@ -791,7 +876,7 @@
 	});
 
 	/** Columns on screen. */
-	const visibleCols = $derived([Math.max(0, -panX / pxPerBp), Math.min(totalBp, (matrixW - panX) / pxPerBp)] as const);
+	const visibleCols = $derived([Math.max(0, ucol(-panX / pxPerBp)), Math.min(totalBp, ucol((matrixW - panX) / pxPerBp))] as const);
 	// Tell the graph view what is on screen here, so it can say what a click would do.
 	$effect(() => {
 		if (!grid || !ok) return;
@@ -846,7 +931,7 @@
 			const [v0, v1] = visibleCols;
 			if (lo < v1 && hi > v0) return;
 			userAdjusted = true;
-			panX = matrixW / 2 - ((lo + hi) / 2) * pxPerBp;
+			panX = matrixW / 2 - ((dcol(lo) + dend(hi)) / 2) * pxPerBp;
 			clamp();
 		});
 	});
@@ -946,6 +1031,7 @@
 		readColor;
 		onCompare;
 		compareRow;
+		slots;
 		// A timer, not an animation frame: frames stop in a hidden tab, and the page's
 		// ready signal waits for this draw.
 		if (raf) return;
@@ -980,9 +1066,37 @@
 		if (!grid || !ok || !pile) return;
 
 		const k = pxPerBp;
-		const X = (col: number) => GUTTER + panX + col * k;
-		const c0 = Math.max(0, Math.floor(-panX / k));
-		const c1 = Math.min(totalBp, Math.ceil((matrixW - panX) / k));
+		const X = (col: number) => GUTTER + panX + dcol(col) * k;
+		/** The right edge of a stretch ending before `col`. */
+		const XE = (col: number) => GUTTER + panX + dend(col) * k;
+		/**
+		 * Columns a read or a call skips, from `a` to `b`: where they are on the
+		 * compared row (`on`; null: all of them), a deletion, dark with a bright
+		 * line; elsewhere (another allele's node it goes round), a faint hairline.
+		 */
+		const gapMarks = (a: number, b: number, y: number, h: number, on: Uint8Array | null, fill: string, alpha: number) => {
+			for (let c = a; c < b; ) {
+				const del = !on || !!on[c];
+				let e = c + 1;
+				while (e < b && (!on || !!on[e]) === del) e++;
+				const x0 = X(c);
+				const w = XE(e) - x0;
+				if (del) {
+					ctx.fillStyle = theme.background;
+					ctx.fillRect(x0, y, w, h);
+					ctx.fillStyle = strand.del;
+					ctx.fillRect(x0, y + h / 2 - 1, w, 2);
+				} else {
+					ctx.fillStyle = fill;
+					ctx.globalAlpha = 0.3 * alpha;
+					ctx.fillRect(x0, y + h / 2 - 0.5, w, 1);
+					ctx.globalAlpha = 1;
+				}
+				c = e;
+			}
+		};
+		const c0 = Math.max(0, Math.floor(ucol(-panX / k)));
+		const c1 = Math.min(totalBp, Math.ceil(ucol((matrixW - panX) / k)));
 		const letters = k >= LETTER_MIN_PX;
 		const byRef = readColor === 'ref';
 		const cmp = onCompare;
@@ -997,7 +1111,7 @@
 		grid.blocks.forEach((b, i) => {
 			if (b.colStart + b.bpLen < c0 || b.colStart > c1) return;
 			const x0 = X(b.colStart);
-			const x1 = X(b.colStart + b.bpLen);
+			const x1 = XE(b.colStart + b.bpLen);
 			const g = groupIdx[i] ?? i;
 			ctx.fillStyle = g % 2 ? theme.nodeBandOdd : theme.nodeBandEven;
 			ctx.fillRect(x0, RULER_H, x1 - x0, height - RULER_H);
@@ -1023,7 +1137,7 @@
 		grid.blocks.forEach((b) => {
 			if (b.colStart + b.bpLen < c0 || b.colStart > c1) return;
 			const x0 = X(b.colStart);
-			const w = b.bpLen * k;
+			const w = XE(b.colStart + b.bpLen) - x0;
 			const gap = w > 5 ? 1 : 0;
 			const hov = linked(b);
 			const sel = selSet.has(b.segId);
@@ -1058,34 +1172,9 @@
 			const link = linkSet.has(f.segId);
 			if ((!sel && !link) || f.c1 < c0 || f.c0 > c1) continue;
 			const x0 = f.c1 > f.c0 ? X(f.c0) : X(f.c0) - 1.5;
-			const w = f.c1 > f.c0 ? Math.max(2, (f.c1 - f.c0) * k) : 3;
+			const w = f.c1 > f.c0 ? Math.max(2, (XE(f.c1) - X(f.c0))) : 3;
 			ctx.fillStyle = link ? hoverColor : selColor;
 			ctx.fillRect(x0, RULER_H - 3, w, 3);
-		}
-
-		// Called sites: a strip in the ruler, just above the bases. Nothing is drawn
-		// over the rows below.
-		for (const band of callBands) {
-			if (band.c1 < c0 || band.c0 > c1) continue;
-			const novel = band.site.novel;
-			const color = novel === true ? '244,114,182' : novel === false ? '163,230,53' : '163,163,163';
-			const active = band.key === activeCallKey;
-			// The whole site as a thin line; the bases the call changes, as a bar.
-			const hot = hotOf(band);
-			const whole = hot.length === 0;
-			const tall = active ? 8 : 6;
-			for (const [a, b] of band.runs) {
-				const x0 = X(a);
-				const w = Math.max(2, X(b) - x0);
-				ctx.fillStyle = `rgba(${color},${whole ? (active ? 1 : 0.8) : 0.4})`;
-				ctx.fillRect(x0, MARK_Y - (whole ? tall : 2), w, whole ? tall : 2);
-			}
-			for (const [a, b] of hot) {
-				const x0 = b > a ? X(a) : X(a) - 1.5;
-				const w = b > a ? Math.max(2, X(b) - x0) : 3;
-				ctx.fillStyle = `rgba(${color},${active ? 1 : 0.8})`;
-				ctx.fillRect(x0, MARK_Y - tall, w, tall);
-			}
 		}
 
 		// The variant a link points at: an arrow down onto its marker, and a
@@ -1134,7 +1223,7 @@
 		for (const b of grid.blocks) {
 			if (b.colStart + b.bpLen < c0 || b.colStart > c1) continue;
 			const x0 = Math.max(GUTTER, X(b.colStart));
-			const x1 = X(b.colStart + b.bpLen);
+			const x1 = XE(b.colStart + b.bpLen);
 			if (x1 - x0 < 16) continue;
 			ctx.fillStyle = theme.rulerText;
 			ctx.textAlign = 'left';
@@ -1159,7 +1248,7 @@
 			const j1 = Math.min(b.bpLen, c1 - b.colStart + 1);
 			if (k < 1.5 || !seq) {
 				ctx.fillStyle = theme.gap;
-				ctx.fillRect(X(b.colStart + j0), yRef + 2, (j1 - j0) * k, REF_H - 4);
+				ctx.fillRect(X(b.colStart + j0), yRef + 2, XE(b.colStart + j1) - X(b.colStart + j0), REF_H - 4);
 				return;
 			}
 			for (let j = j0; j < j1; j++) {
@@ -1182,7 +1271,7 @@
 			grid.blocks.forEach((b, i) => {
 				if (b.colStart + b.bpLen < c0 || b.colStart > c1) return;
 				const x0 = X(b.colStart);
-				const w = b.bpLen * k;
+				const w = XE(b.colStart + b.bpLen) - x0;
 				if (row.cells[i] == null) {
 					ctx.fillStyle = theme.gap;
 					ctx.fillRect(x0, y + HAP_H / 2 - 0.5, w, 1);
@@ -1194,7 +1283,7 @@
 					// way across, fainter where it runs along the reference.
 					const pick = splitRows.indexOf(row);
 					if (pick >= 0) {
-						ctx.fillStyle = SPLIT_COLORS[pick];
+						ctx.fillStyle = splitColor(pick);
 						ctx.globalAlpha = b.isBackbone ? 0.5 : 1;
 					} else
 						ctx.fillStyle =
@@ -1209,9 +1298,9 @@
 			for (const [a, b] of mk.dels) {
 				if (b < c0 || a > c1) continue;
 				ctx.fillStyle = theme.background;
-				ctx.fillRect(X(a), y + 1, (b - a) * k, HAP_H - 2);
+				ctx.fillRect(X(a), y + 1, (XE(b) - X(a)), HAP_H - 2);
 				ctx.fillStyle = strand.del;
-				ctx.fillRect(X(a), y + HAP_H / 2 - 0.75, (b - a) * k, 1.5);
+				ctx.fillRect(X(a), y + HAP_H / 2 - 0.75, (XE(b) - X(a)), 1.5);
 			}
 			for (const q of mk.subs) {
 				if (q.col < c0 || q.col > c1) continue;
@@ -1284,13 +1373,13 @@
 		for (const d of diffs) {
 			if (d.c1 < c0 || d.c0 > c1) continue;
 			const x0 = X(d.c0);
-			const w = Math.max(3, (d.c1 - d.c0) * k);
+			const w = Math.max(3, (XE(d.c1) - X(d.c0)));
 			ctx.fillStyle = d.alt ? '#f43f5e' : lightMode ? '#fb7185' : '#9f1239';
 			ctx.fillRect(x0 + (k * (d.c1 - d.c0)) / 2 - w / 2, yCov - 1, w, d.alt ? 5 : 3);
 			if (d.c0 === diffAt) {
 				ctx.strokeStyle = lightMode ? '#111827' : '#ffffff';
 				ctx.lineWidth = 1;
-				ctx.strokeRect(x0 - 1.5, yCov - 2.5, Math.max(3, (d.c1 - d.c0) * k) + 3, COV_H + 2);
+				ctx.strokeRect(x0 - 1.5, yCov - 2.5, Math.max(3, (XE(d.c1) - X(d.c0))) + 3, COV_H + 2);
 			}
 		}
 
@@ -1314,7 +1403,7 @@
 					const inLane = mine.filter((t) => t.lane === lane).sort((a, b) => a.lo - b.lo);
 					const yTop = genoY(yGeno, slot, lane, 0);
 					ctx.fillStyle = theme.gap;
-					ctx.fillRect(X(c0), yTop + GH - 0.5, (c1 - c0) * k, 1);
+					ctx.fillRect(X(c0), yTop + GH - 0.5, (XE(c1) - X(c0)), 1);
 					for (let row = 0; row < 2; row++) {
 						const y = yTop + row * GH;
 						// Phased records, one after another: each half is one haplotype, so
@@ -1326,8 +1415,8 @@
 						for (const t of inLane) {
 							if (!t.phased) continue;
 							if (prev && prev.band.site.call.ps === t.band.site.call.ps && t.lo > prev.hi && t.lo >= c0 && prev.hi <= c1)
-								ctx.fillRect(X(prev.hi), y + GH / 2 - 0.75, X(t.lo) - X(prev.hi), 1.5);
-							if (t.isRef[t.order[row]]) ctx.fillRect(X(t.lo), y + GH / 2 - 0.75, (t.hi - t.lo) * k, 1.5);
+								ctx.fillRect(XE(prev.hi), y + GH / 2 - 0.75, X(t.lo) - XE(prev.hi), 1.5);
+							if (t.isRef[t.order[row]]) ctx.fillRect(X(t.lo), y + GH / 2 - 0.75, (XE(t.hi) - X(t.lo)), 1.5);
 							prev = t;
 						}
 						ctx.globalAlpha = 1;
@@ -1340,28 +1429,19 @@
 								ctx.strokeStyle = rowFill;
 								ctx.lineWidth = 1;
 								ctx.setLineDash([2, 2]);
-								for (const [a, b] of p.spans) ctx.strokeRect(X(a) + 0.5, y + 0.5, Math.max(2, (b - a) * k) - 1, GH - 1);
+								for (const [a, b] of p.spans) ctx.strokeRect(X(a) + 0.5, y + 0.5, Math.max(2, (XE(b) - X(a))) - 1, GH - 1);
 								ctx.setLineDash([]);
 								continue;
 							}
-							const hollow = !!t.band.site.call.vcf?.byPosition;
 							// What the copy skips between its spans: a thin bar, like a read going round.
-							if (p.spans.length > 1) {
-								ctx.fillStyle = rowFill;
-								const xa = X(p.spans[0][1]);
-								ctx.fillRect(xa, y + GH / 2 - 1, X(p.spans[p.spans.length - 1][0]) - xa, 2);
-							}
+							for (let i = 0; i + 1 < p.spans.length; i++)
+								gapMarks(p.spans[i][1], p.spans[i + 1][0], y, GH, cmp.byCol, rowFill, 1);
 							for (const [a, b] of p.spans) {
 								for (let c = a; c < b; ) {
 									if (cmp.byCol[c]) {
 										let e = c + 1;
 										while (e < b && cmp.byCol[e]) e++;
-										if (hollow) {
-											// A record with a reference position only: an outline.
-											ctx.strokeStyle = rowFill;
-											ctx.lineWidth = 1;
-											ctx.strokeRect(X(c) + 0.5, y + 0.5, Math.max(1, (e - c) * k) - 1, GH - 1);
-										} else if (e - c > 2) {
+										if (e - c > 2) {
 											// A record that changes bases in several places (a caller that
 											// writes neighbouring variants as one): the bases it leaves as
 											// they are, between its changes, are drawn faint, so the changes
@@ -1370,18 +1450,20 @@
 											ctx.fillRect(X(c), y, Math.max(1, k), GH);
 											ctx.fillRect(X(e - 1), y, Math.max(1, k), GH);
 											ctx.globalAlpha = 0.32;
-											ctx.fillRect(X(c + 1), y + 1, (e - c - 2) * k, GH - 2);
+											ctx.fillRect(X(c + 1), y + 1, XE(e - 1) - X(c + 1), GH - 2);
 											ctx.globalAlpha = 1;
 										} else {
 											ctx.fillStyle = rowFill;
-											ctx.fillRect(X(c), y, Math.max(1, (e - c) * k), GH);
+											ctx.fillRect(X(c), y, Math.max(1, (XE(e) - X(c))), GH);
 										}
 										c = e;
 									} else {
-										ctx.fillStyle = baseFill(colSeq[c] ?? 'N', theme);
+										// On a node off the compared row: the alt colour, as in the
+										// haplotype rows and the reads, with the base it carries.
+										ctx.fillStyle = strand.alt;
 										ctx.fillRect(X(c), y, Math.max(1.5, k), GH);
 										if (letters) {
-											ctx.fillStyle = theme.letter;
+											ctx.fillStyle = strand.altText;
 											ctx.fillText(colSeq[c] ?? '', X(c) + k / 2, y + GH / 2 + 0.5);
 										}
 										c++;
@@ -1390,9 +1472,9 @@
 							}
 							for (const [a, b] of p.dels) {
 								ctx.fillStyle = theme.background;
-								ctx.fillRect(X(a), y, (b - a) * k, GH);
+								ctx.fillRect(X(a), y, (XE(b) - X(a)), GH);
 								ctx.fillStyle = strand.del;
-								ctx.fillRect(X(a), y + GH / 2 - 0.75, (b - a) * k, 1.5);
+								ctx.fillRect(X(a), y + GH / 2 - 0.75, (XE(b) - X(a)), 1.5);
 							}
 							for (const sub of p.subs) {
 								ctx.fillStyle = baseFill(sub.base, theme);
@@ -1403,9 +1485,18 @@
 								}
 							}
 							for (const ins of p.ins) {
+								if (slots.has(ins.col)) continue;
 								ctx.fillStyle = strand.ins;
 								ctx.fillRect(X(ins.col) - 1, y, 2, GH);
 								ctx.fillRect(X(ins.col) - 3, y, 6, 1.5);
+								// How many bases go in there: a tick alone hides an 89 bp insertion.
+								if (ins.seq.length > 1) {
+									ctx.save();
+									ctx.font = '600 8px ui-sans-serif, system-ui, sans-serif';
+									ctx.textAlign = 'left';
+									ctx.fillText(`+${ins.seq.length}`, X(ins.col) + 4, y + GH / 2 + 0.5);
+									ctx.restore();
+								}
 							}
 						}
 					}
@@ -1416,7 +1507,7 @@
 						if ((!active && !hot) || t.hi < c0 || t.lo > c1) continue;
 						ctx.strokeStyle = active ? outline : lightMode ? '#0284c7' : '#7dd3fc';
 						ctx.lineWidth = active ? 1 : 1.5;
-						ctx.strokeRect(X(t.lo) - 2, yTop - 1.5, (t.hi - t.lo) * k + 4, 2 * GH + 3);
+						ctx.strokeRect(X(t.lo) - 2, yTop - 1.5, (XE(t.hi) - X(t.lo)) + 4, 2 * GH + 3);
 					}
 				}
 			});
@@ -1427,13 +1518,14 @@
 		ctx.beginPath();
 		ctx.rect(GUTTER, READS_TOP, matrixW, height - READS_TOP);
 		ctx.clip();
-		const H = rowH - (rowH > 6 ? 2 : rowH > 3 ? 1 : 0);
-		const readLetters = letters && H >= 9;
+		// The gap between rows: thin, and thinner still when squished.
+		const H = rowH - (squish ? (rowH > 4 ? 0.5 : 0) : rowH > 4 ? 1 : rowH > 2.5 ? 0.5 : 0);
+		const readLetters = letters && H >= 7;
 		// Thin rows: marks keep to their own row.
 		const pad = H >= 3 ? 1 : 0;
 		const baseStep = Math.max(1, Math.floor(1 / k));
 		if (letters) {
-			ctx.font = `${Math.min(10, Math.floor(k))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+			ctx.font = `${Math.min(8, Math.floor(k))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
 			ctx.textAlign = 'center';
 		}
 		// Split reads: a heading over each group, with how many reads fit that
@@ -1444,7 +1536,7 @@
 			pile.groupReads.forEach((n, g) => {
 				const y = READS_TOP + groupTops.tops[g] - GROUP_H - scrollY;
 				if (y + GROUP_H < READS_TOP || y > height) return;
-				const color = g < splitRows.length ? SPLIT_COLORS[g] : SPLIT_TIE;
+				const color = g < splitRows.length ? splitColor(g) : SPLIT_TIE;
 				ctx.fillStyle = color;
 				ctx.globalAlpha = 0.16;
 				ctx.fillRect(GUTTER, y + 1, matrixW, GROUP_H - 3);
@@ -1473,7 +1565,7 @@
 				ctx.fillText(text, bx + barW + 8, y + GROUP_H / 2);
 			});
 			if (letters) {
-				ctx.font = `${Math.min(10, Math.floor(k))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+				ctx.font = `${Math.min(8, Math.floor(k))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
 				ctx.textAlign = 'center';
 			}
 		}
@@ -1481,21 +1573,16 @@
 			if (r.maxCol < c0 || r.minCol > c1) continue;
 			const y = READS_TOP + (groupTops.tops[r.group] ?? 0) + r.row * rowH - scrollY;
 			// Split reads are compared to the haplotype of their own group.
-			const own = groupCmp ? (groupCmp[r.group] ?? cmp) : cmp;
+			const own = cmp;
 			const mask = own.byCol;
 			if (y + rowH < READS_TOP || y > height) continue;
 			const isSel = selectedRead?.read === r.read;
 			const lowMq = r.read.aln.mapq < 10;
-			// Connector across what the read skips: other alleles' columns, or a deletion edge.
-			// In the read's own colour, so it reads as one read going round the node.
-			if (r.spans.length > 1) {
-				ctx.fillStyle = byRef ? matchFill : r.reverse ? strand.rev : strand.fwd;
-				ctx.globalAlpha = lowMq ? 0.35 : 1;
-				const t = Math.max(1.5, Math.round(H * 0.4));
-				const xa = X(r.spans[0].c1);
-				ctx.fillRect(xa, y + (H - t) / 2, X(r.spans[r.spans.length - 1].c0) - xa, t);
-				ctx.globalAlpha = 1;
-			}
+			// What the read skips between its pieces: a deletion where it skips bases
+			// of the compared row, and next to nothing where it only goes round
+			// another allele's node.
+			for (let i = 0; i + 1 < r.spans.length; i++)
+				gapMarks(r.spans[i].c1, r.spans[i + 1].c0, y, H, mask, byRef ? matchFill : r.reverse ? strand.rev : strand.fwd, lowMq ? 0.35 : 1);
 			ctx.fillStyle = r.reverse ? strand.rev : strand.fwd;
 			ctx.globalAlpha = lowMq ? 0.35 : 1;
 			for (const s of r.spans) {
@@ -1509,12 +1596,16 @@
 							let e = c + 1;
 							while (e < b && mask[e]) e++;
 							ctx.fillStyle = matchFill;
-							ctx.fillRect(X(c), y, Math.max(1, (e - c) * k), H);
+							ctx.fillRect(X(c), y, Math.max(1, (XE(e) - X(c))), H);
 							c = e;
 						} else {
-							ctx.fillStyle = baseFill(colSeq[c] ?? 'N', theme);
-							ctx.fillRect(X(c), y, Math.max(1, Math.min(b - c, baseStep) * k), H);
-							c += baseStep;
+							// On a node off the compared row, agreeing with it: the alt
+							// colour. Only a base that differs from its column gets its own.
+							let e = c + 1;
+							while (e < b && !mask[e]) e++;
+							ctx.fillStyle = strand.alt;
+							ctx.fillRect(X(c), y, Math.max(1, XE(e) - X(c)), H);
+							c = e;
 						}
 					}
 					continue;
@@ -1522,23 +1613,10 @@
 				// On an allele off the reference: gold, the colour of those alleles in
 				// the haplotype rows above. The read agrees with the graph here.
 				ctx.fillStyle = s.alt ? strand.alt : r.reverse ? strand.rev : strand.fwd;
-				ctx.fillRect(X(s.c0), y, Math.max(s.alt ? 2 : 1, (s.c1 - s.c0) * k), H);
+				ctx.fillRect(X(s.c0), y, Math.max(s.alt ? 2 : 1, (XE(s.c1) - X(s.c0))), H);
 			}
 			ctx.globalAlpha = 1;
-			if (readLetters) {
-				ctx.fillStyle = byRef ? theme.letter : strand.altText;
-				for (const s of r.spans) {
-					if (!byRef && !s.alt) continue;
-					for (let c = Math.max(s.c0, c0); c < Math.min(s.c1, c1); c++)
-						if (!byRef || !mask[c]) ctx.fillText(colSeq[c] ?? '', X(c) + k / 2, y + H / 2 + 0.5);
-				}
-			}
-			for (const d of r.dels) {
-				ctx.fillStyle = theme.background;
-				ctx.fillRect(X(d.c0), y, (d.c1 - d.c0) * k, H);
-				ctx.fillStyle = strand.del;
-				ctx.fillRect(X(d.c0), y + H / 2 - 0.75, (d.c1 - d.c0) * k, 1.5);
-			}
+			for (const d of r.dels) gapMarks(d.c0, d.c1, y, H, null, '', 1);
 			for (const s of r.subs) {
 				if (s.col < c0 || s.col > c1) continue;
 				if (byRef && own.subs.get(s.col) === s.base) {
@@ -1557,7 +1635,7 @@
 				}
 			}
 			for (const s of r.ins) {
-				if (s.col < c0 - 1 || s.col > c1 + 1) continue;
+				if (s.col < c0 - 1 || s.col > c1 + 1 || (!s.clip && slots.has(s.col))) continue;
 				ctx.fillStyle = s.clip ? strand.clip : strand.ins;
 				ctx.fillRect(X(s.col) - 1, y - pad, 2, H + 2 * pad);
 				if (!s.clip && k >= 4 && H >= 4) {
@@ -1568,10 +1646,89 @@
 			if (isSel) {
 				ctx.strokeStyle = lightMode ? '#111827' : '#ffffff';
 				ctx.lineWidth = 1.5;
-				ctx.strokeRect(X(r.minCol) - 1, y - 1, (r.maxCol - r.minCol) * k + 2, H + 2);
+				ctx.strokeRect(X(r.minCol) - 1, y - 1, (XE(r.maxCol) - X(r.minCol)) + 2, H + 2);
 			}
 		}
 		ctx.restore();
+
+		// Inserted columns: white, with the bases the calls and the reads put in
+		// there. Rows that pass without bases there get a hairline across.
+		if (slots.size) {
+			const slotBg = '#f8fafc';
+			const drawBases = (x: number, w: number, y: number, h: number, seq: string, withLetters: boolean) => {
+				if (seq.length * k > w + 0.5) {
+					// Longer than its columns: a bar with its length.
+					ctx.fillStyle = strand.ins;
+					ctx.fillRect(x, y, w, h);
+					if (h >= 6 && w >= 18) {
+						ctx.save();
+						ctx.font = '600 8px ui-sans-serif, system-ui, sans-serif';
+						ctx.textAlign = 'center';
+						ctx.fillStyle = '#ffffff';
+						ctx.fillText(`+${seq.length}`, x + w / 2, y + h / 2 + 0.5);
+						ctx.restore();
+					}
+					return;
+				}
+				for (let j = 0; j < seq.length; j++) {
+					ctx.fillStyle = baseFill(seq[j], theme);
+					ctx.fillRect(x + j * k, y, Math.max(1, k - (withLetters ? 0.5 : 0)), h);
+					if (withLetters) {
+						ctx.fillStyle = theme.letter;
+						ctx.fillText(seq[j], x + j * k + k / 2, y + h / 2 + 0.5);
+					}
+				}
+			};
+			ctx.textAlign = 'center';
+			ctx.textBaseline = 'middle';
+			for (const [col, n] of slots) {
+				if (col < c0 - 1 || col > c1 + 1) continue;
+				const x = XE(col);
+				const w = X(col) - x;
+				if (x > GUTTER + matrixW || x + w < GUTTER) continue;
+				ctx.fillStyle = slotBg;
+				ctx.fillRect(x, RULER_H, w, height - RULER_H);
+				// Haplotype rows run across: none of them has these bases.
+				ctx.fillStyle = '#94a3b8';
+				hapRows.forEach((_, r) => ctx.fillRect(x, yHap + hapY(r) + HAP_H / 2 - 0.5, w, 1));
+				// The calls.
+				if (showGeno) {
+					ctx.font = `${Math.min(8, Math.floor(k))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+					setRows.forEach((cs, slot) => {
+						for (const t of genoTracks) {
+							if (callSets.length > 1 && setOf(t) !== cs.index) continue;
+							for (let row = 0; row < 2; row++) {
+								const copy = t.order[row];
+								if (t.isRef[copy]) continue;
+								const p = t.copies[copy];
+								const y = genoY(yGeno, slot, t.lane, row);
+								const q = p.ins.find((i) => i.col === col);
+								if (q) drawBases(x, w, y, GENO_H, q.seq, letters);
+								else if (p.spans.some(([a, b]) => a < col && b >= col)) ctx.fillRect(x, y + GENO_H / 2 - 0.5, w, 1);
+							}
+						}
+					});
+				}
+				// The reads.
+				ctx.save();
+				ctx.beginPath();
+				ctx.rect(GUTTER, READS_TOP, matrixW, height - READS_TOP);
+				ctx.clip();
+				ctx.font = `${Math.min(8, Math.floor(k))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+				for (const r of pile.reads) {
+					if (r.maxCol < col - 1 || r.minCol > col) continue;
+					const y = READS_TOP + (groupTops.tops[r.group] ?? 0) + r.row * rowH - scrollY;
+					if (y + rowH < READS_TOP || y > height) continue;
+					const q = r.ins.find((i) => i.col === col && !i.clip);
+					if (q) drawBases(x, w, y, H, q.seq, readLetters);
+					else if (r.minCol < col && r.maxCol >= col) {
+						ctx.fillStyle = '#94a3b8';
+						ctx.fillRect(x, y + H / 2 - 0.5, w, 1);
+					}
+				}
+				ctx.restore();
+			}
+		}
 		ctx.restore();
 
 		// Split reads: every group's share of the reads, side by side. It stays in
@@ -1586,7 +1743,7 @@
 			ctx.textAlign = 'left';
 			pile.groupReads.forEach((n, g) => {
 				const part = (n / all) * w;
-				ctx.fillStyle = g < splitRows.length ? SPLIT_COLORS[g] : SPLIT_TIE;
+				ctx.fillStyle = g < splitRows.length ? splitColor(g) : SPLIT_TIE;
 				ctx.fillRect(x, y, Math.max(0, part - 2), SHARE_H - 6);
 				const text = `${g < splitRows.length ? rowName(splitRows[g]) : 'either'} · ${n.toLocaleString()}`;
 				if (ctx.measureText(text).width < part - 10) {
@@ -1605,7 +1762,6 @@
 		ctx.textAlign = 'right';
 		ctx.textBaseline = 'middle';
 		ctx.fillText(grid.contig ?? 'position', GUTTER - 6, 11);
-		if (callBands.length) ctx.fillText('calls', GUTTER - 6, MARK_Y - 3);
 		ctx.fillText('sequence', GUTTER - 6, yRef + REF_H / 2);
 		ctx.fillText('nodes', GUTTER - 6, RULER_H - NODE_H + (NODE_H - 3) / 2 + 0.5);
 		ctx.font = '8.5px ui-sans-serif, system-ui, sans-serif';
@@ -1626,7 +1782,7 @@
 				ctx.fill();
 			}
 			if (pick >= 0) {
-				ctx.fillStyle = SPLIT_COLORS[pick];
+				ctx.fillStyle = splitColor(pick);
 				ctx.fillRect(GUTTER - 4, y + 1, 3, HAP_H - 2);
 				ctx.fillRect(17, y + 2, 6, HAP_H - 4);
 			}
@@ -1679,7 +1835,7 @@
 			ctx.clip();
 			pile.groupRows.forEach((n, g) => {
 				const y = READS_TOP + groupTops.tops[g] - GROUP_H - scrollY;
-				ctx.fillStyle = g < splitRows.length ? SPLIT_COLORS[g] : SPLIT_TIE;
+				ctx.fillStyle = g < splitRows.length ? splitColor(g) : SPLIT_TIE;
 				ctx.fillRect(GUTTER - 4, y + 1, 3, GROUP_H + n * rowH);
 				ctx.fillStyle = theme.gutterText;
 				ctx.fillText(g < splitRows.length ? rowName(splitRows[g]).slice(0, 9) : 'either', GUTTER - 8, y + GROUP_H / 2);
@@ -1702,7 +1858,7 @@
 		while (g > 0 && yy < tops[g]) g--;
 		const row = Math.floor((yy - tops[g]) / rowH);
 		if (row < 0 || row >= (pile.groupRows[g] ?? 0)) return null;
-		const col = (px - GUTTER - panX) / pxPerBp;
+		const col = ucol((px - GUTTER - panX) / pxPerBp);
 		for (const r of pile.reads)
 			if (r.group === g && r.row === row && col >= r.minCol - 0.5 && col <= r.maxCol + 0.5) return r;
 		return null;
@@ -1723,9 +1879,9 @@
 	/** The call under the pointer: on its marker in the ruler, or on its two rows. */
 	function callAt(px: number, py: number) {
 		if (px < GUTTER) return null;
-		const col = (px - GUTTER - panX) / pxPerBp;
+		const col = ucol((px - GUTTER - panX) / pxPerBp);
 		const yGeno = RULER_H + REF_H + hapBand + COV_H + 5;
-		if (py >= MARK_Y - 9 && py < MARK_Y + 1) {
+		if (pointCallKeys?.size && py >= MARK_Y - 9 && py < MARK_Y + 1) {
 			const slack = 2 / pxPerBp;
 			const band =
 				callBands.find((c) => hotOf(c).some(([a, b]) => col >= a - slack && col < Math.max(b, a) + slack)) ??
@@ -1759,14 +1915,16 @@
 		const tags: string[] = [];
 		if (v) tags.push(`${v.contig}:${v.pos.toLocaleString()}`);
 		if (site.call.phased) tags.push('phased');
-		if (t?.copies.some((c, i) => !t.isRef[i] && c.how === 'record')) tags.push('no graph path, drawn as written');
+		const added = t ? Math.max(...t.copies.map((c, i) => (t.isRef[i] ? 0 : c.ins.reduce((n, q) => n + q.seq.length, 0)))) : 0;
+		if (added) tags.push(`${added} base${added === 1 ? '' : 's'} not in the graph`);
+		if (t?.sameAsPath) tags.push('a path of the graph spells the same sequence');
 		if (t?.copies.some((c) => c.how === 'unplaced')) tags.push('could not be placed');
 		if (tags.length) lines.push(tags.join(' · '));
 		return lines;
 	}
 	function blockAt(px: number) {
 		if (!grid) return null;
-		const col = (px - GUTTER - panX) / pxPerBp;
+		const col = ucol((px - GUTTER - panX) / pxPerBp);
 		return grid.blocks.find((b) => col >= b.colStart && col < b.colStart + b.bpLen) ?? null;
 	}
 	function onWheel(e: WheelEvent) {
@@ -1838,8 +1996,12 @@
 					splitRows.includes(hap)
 						? 'The reads that fit it best are grouped below. Shift-click to take it out.'
 						: readColor === 'ref' && hap === compareRow
-							? 'The reads are compared to it. Shift-click another row to split the reads between the two.'
-							: 'Right-click to compare the reads to it. Shift-click to split the reads between it and the row they are compared to.'
+							? picked.length
+								? 'The reads are compared to it. Shift-click another row to split the reads between the two.'
+								: 'The reads are compared to it.'
+							: picked.length
+								? 'Shift-click to split the reads between it and the compared row.'
+								: 'Shift-click to compare the reads to it.'
 				);
 		} else if (r) {
 			const a = r.read.aln;
@@ -1850,7 +2012,7 @@
 			if (r.offRef) lines.push('follows an allele that is not on the reference');
 			if (a.clipStart || a.clipEnd) lines.push(`soft-clipped: ${a.clipStart + a.clipEnd} bp`);
 		} else if (b && px >= GUTTER && (onNodes || onDepth)) {
-			const col = Math.floor((px - GUTTER - panX) / pxPerBp);
+			const col = Math.floor(ucol((px - GUTTER - panX) / pxPerBp));
 			const j = col - b.colStart;
 			const where =
 				b.isBackbone && b.refStart != null && grid?.contig
@@ -1890,7 +2052,8 @@
 		}
 		const hap = hapRowAt(py);
 		if (hap) {
-			if (e.shiftKey) togglePick(hap);
+			// Shift-click: compare the reads to a row; with one already compared, split between the two.
+			if (e.shiftKey) picked.length || hap.isReference ? togglePick(hap) : compareTo(hap);
 			return;
 		}
 		if (splitRows.length && pile && py >= READS_TOP - SHARE_H && py < READS_TOP && px >= GUTTER) {
@@ -1967,17 +2130,12 @@
 			{#if ok}
 				{#if readColor === 'ref'}
 					<span class="key"><i style="background:{matchFill}"></i>matches {compareLabel}</span>
-					<span class="key"
-						>{#each ['A', 'C', 'G', 'T'] as const as ch (ch)}<i class="base" style="background:{theme[ch]}">{ch}</i
-							>{/each}differs from it</span
-					>
+					<span class="key"><i style="background:{strand.alt}"></i>another allele</span>
 				{:else}
 					<span class="key"><i style="background:{strand.fwd}"></i>forward</span>
 					<span class="key"><i style="background:{strand.rev}"></i>reverse</span>
-					<span class="key"><i style="background:{strand.alt}"></i>on a pangenome allele</span>
-					<span class="key"><i style="background:{theme.T}"></i>differs from the graph</span>
 				{/if}
-				<span class="key"><i style="background:{strand.ins}"></i>insertion</span>
+				<span class="key"><i style="background:#f8fafc"></i>not in the graph</span>
 				{#if diffs.length}
 					<span class="diffs" title="Places where at least 4 reads, and a quarter of the reads there, carry the same difference from the node they lie on">
 						<button onclick={() => stepDiff(-1)} title="Previous difference" aria-label="Previous difference">‹</button>
@@ -2051,14 +2209,36 @@
 								></span
 							>
 						</label>
+						{#if simplifyOff}
+							<div class="set-group">Graph</div>
+							<label class="set-row">
+								<input type="checkbox" checked={simplifyOff.on} onchange={(e) => simplifyOff?.set(e.currentTarget.checked)} />
+								<span>Simplify off where the reads are{#if simplifyOff.on}<span class="set-sub">{simplifyOff.count.toLocaleString()} nodes in full</span>{/if}</span>
+							</label>
+							{#if simplifyOff.canForce}
+								<button class="set-force" onclick={simplifyOff.force}>Show every node ({simplifyOff.count.toLocaleString()})</button>
+							{/if}
+						{/if}
+						<div class="set-group">Calls</div>
+						<label class="set-row">
+							<input type="radio" name="pile-calls" checked={callDraw === 'graph'} onchange={() => (callDraw = 'graph')} />
+							<span>Fitted to the graph<span class="set-sub">Every base as written; may slide onto the graph's node for the same change.</span></span>
+						</label>
+						<label class="set-row">
+							<input type="radio" name="pile-calls" checked={callDraw === 'record'} onchange={() => (callDraw = 'record')} />
+							<span>At the record's place<span class="set-sub">Every base as written, on its own site.</span></span>
+						</label>
+						<label class="set-row">
+							<input type="checkbox" bind:checked={expandIns} />
+							<span>Inserted bases in columns<span class="set-sub">Bases not in the graph, on white.</span></span>
+						</label>
 						<div class="set-group">Read colour</div>
 						<label class="set-row">
 							<input type="radio" name="pile-color" checked={readColor === 'ref'} onchange={() => (readColor = 'ref')} />
 							<span
 								>Compared to a haplotype<span class="set-sub"
-									>Grey where a read matches {compareLabel}, base colours where it does not. Right-click a row
-									of the haplotypes above the reads to compare to that one. Shift-click two or more rows to
-									split the reads between them: each read goes with the haplotype it fits best.</span
+									>Grey where a read matches {compareLabel}, base colours where it does not. Shift-click a
+									haplotype row to compare to it; shift-click a second to split the reads between them.</span
 								></span
 							>
 						</label>
@@ -2254,18 +2434,6 @@
 	.menu button:hover {
 		background: rgba(148, 163, 184, 0.25);
 	}
-	.key i.base {
-		width: 11px;
-		height: 11px;
-		border-radius: 0;
-		font-style: normal;
-		font-size: 0.56rem;
-		font-weight: 700;
-		line-height: 11px;
-		text-align: center;
-		color: #0b0d12;
-		margin-right: 1px;
-	}
 	.gear-wrap {
 		position: relative;
 	}
@@ -2326,6 +2494,14 @@
 		font-size: 0.72rem;
 		opacity: 0.6;
 		margin-top: 2px;
+	}
+	.set-force {
+		font: inherit;
+		font-size: 0.76rem;
+		margin: 0.1rem 0 0.2rem 1.4rem;
+		padding: 0.15rem 0.5rem;
+		cursor: pointer;
+		border-radius: 5px;
 	}
 	.loading {
 		position: absolute;
