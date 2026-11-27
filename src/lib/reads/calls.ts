@@ -48,6 +48,8 @@ export interface GraphCall {
 		id: string;
 		/** The record's REF, spelled with the site's two flanking bases like the alleles. */
 		ref: string;
+		/** The record's REF column as written, to check against the reference. */
+		recRef?: string;
 		/** One copy has no allele at the site (GT `.|1`): inside an insertion,
 		 * the haplotype that doesn't carry the insertion. Both alleles are then
 		 * the one copy's. */
@@ -205,6 +207,7 @@ export function vcfGraphCall(
 			pos: v.pos,
 			id: v.id,
 			ref: spellAllele(0),
+			recRef: v.ref,
 			oneCopy,
 			ch: nest ? nest.ch : null,
 			anchor:
@@ -328,7 +331,7 @@ export function vcfPositionCall(
 		depth: v.dp ?? 0,
 		phased: !!v.phased && !oneCopy,
 		ps: v.ps,
-		vcf: { contig: v.contig, pos: v.pos, id: v.id, ref: spell(seqs[0]), oneCopy, ch: null, anchor: null, byPosition: true }
+		vcf: { contig: v.contig, pos: v.pos, id: v.id, ref: spell(seqs[0]), recRef: v.ref, oneCopy, ch: null, anchor: null, byPosition: true }
 	};
 }
 
@@ -410,6 +413,7 @@ export function vcfExactCall(
 			pos: v.pos,
 			id: v.id,
 			ref: spell(seqs[0]),
+			recRef: v.ref,
 			oneCopy,
 			ch: null,
 			anchor: v.altContig?.anchor ?? null,

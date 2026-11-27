@@ -309,7 +309,9 @@ export function fitAllele(
 	site: SiteInColumns,
 	allele: string,
 	widen = 0,
-	maxCells = 4_000_000
+	maxCells = 4_000_000,
+	/** The column of the record's POS on the reference (default: the site's first). */
+	anchor: number = site.c0
 ): AllelePlacement | null {
 	const at = (col: number) => blocks.findIndex((b) => col >= b.colStart && col < b.colStart + b.bpLen);
 	const ia = at(site.c0);
@@ -366,8 +368,11 @@ export function fitAllele(
 	// - The reference bases added on either side (when widened) must be matched
 	//   exactly: no base changed, put in or dropped there. So a call only moves
 	//   where the move spells the very same haplotype (a shift in a repeat).
-	// - A base of the allele never goes on an alt node left of the record's
-	//   anchor: the graph's alt there is a different event, not this one.
+	// - Nothing of the call is drawn left of its POS (`anchor`): no base changed,
+	//   put in or dropped there, no reference base skipped there, and no base on an
+	//   alt node that leaves the reference before it. Reference bases the record
+	//   shares left of POS are only matched. So a call never slides left; it may
+	//   slide right, in a repeat, onto the graph's node for the same change.
 	// - Following the graph costs something (0.3 to enter an alt node or take a
 	//   deletion edge), less than a change of its own (1 for a base changed,
 	//   1.01 for a base put in or a column dropped). So a 1 bp insertion is not
@@ -376,22 +381,37 @@ export function fitAllele(
 	// an SNV is never drawn as a base elsewhere and a deletion.
 	const a0 = prefix.length;
 	const a1 = prefix.length + allele.length;
-	const insCost = (i: number) => (flank(i) ? INF : 1.01);
+	const bbBefore = new Int32Array(total + 1); // reference columns left of each column
+	for (let c = 0; c < total; c++) bbBefore[c + 1] = bbBefore[c] + (isBb(c) ? 1 : 0);
+	// The last reference column before each column (-1: none).
+	const lastBb = new Int32Array(total).fill(-1);
+	for (let c = 0, last = -1; c < total; c++) {
+		lastBb[c] = last;
+		if (isBb(c)) last = c;
+	}
+	/** Column c lies left of POS: a reference column before it, or a column of an
+	 * alt node that leaves the reference before the base ahead of POS (an alt
+	 * node for POS itself, as in an SNV bubble, leaves from that base). */
+	const leftOfPos = (c: number) => c < 0 || (isBb(c) ? c < anchor : lastBb[c] < anchor - 1);
+	// A base put in after column c.
+	const insCost = (i: number, c: number) => (flank(i) || leftOfPos(c) ? INF : 1.01);
 	// Deleting column c with i bases spelled so far: only inside the allele or at its edges.
-	const delCost = (c: number, i: number) => (i < a0 || i > a1 ? INF : 1.01 + (isBb(c) ? 0 : 0.0001));
+	// (The base at POS itself is dropped only where nothing else does as well: a tie stays as written.)
+	const delCost = (c: number, i: number) =>
+		i < a0 || i > a1 || leftOfPos(c) ? INF : 1.01 + (isBb(c) ? 0 : 0.0001) + (c === anchor ? 0.00001 : 0);
 	// A base off the reference costs a hair more than the same base on it.
 	const subCost = (c: number, i: number) => {
 		const same = baseAt(c) === T[i];
 		if (!same && flank(i)) return INF;
-		if (!isBb(c) && !flank(i) && c < site.c0) return INF;
+		if (leftOfPos(c) && (!same || !isBb(c))) return INF;
 		return (same ? 0 : 1) + (isBb(c) ? 0 : 0.0001);
 	};
 	const FOLLOW = 0.3;
 	// Moving from column p to column c: entering an alt node, or jumping over
-	// reference columns on a deletion edge, costs FOLLOW.
-	const bbBefore = new Int32Array(total + 1); // reference columns left of each column
-	for (let c = 0; c < total; c++) bbBefore[c + 1] = bbBefore[c] + (isBb(c) ? 1 : 0);
+	// reference columns on a deletion edge, costs FOLLOW; skipping a reference
+	// column left of POS is not allowed.
 	const step = (p: number, c: number) => {
+		if (bbBefore[Math.min(c, anchor)] - bbBefore[Math.min(p + 1, anchor)] > 0) return INF;
 		if (!isBb(c)) return c === blocks[blockOf[c]].colStart ? FOLLOW : 0;
 		if (isBb(p) && bbBefore[c] - bbBefore[p + 1] > 0) return FOLLOW;
 		return 0;
@@ -413,7 +433,7 @@ export function fitAllele(
 					op[row + i] = 1;
 				}
 				insPrev = ins;
-				if (i < n) ins = Math.min(INF, ins + insCost(i));
+				if (i < n) ins = Math.min(INF, ins + insCost(i, c - 1));
 			}
 		} else {
 			const ps = preds(c).filter((p) => p >= lo && p < c);
@@ -443,7 +463,7 @@ export function fitAllele(
 		}
 		// Bases put in after this column.
 		for (let i = 1; i <= n; i++) {
-			const v = D[row + i - 1] + insCost(i - 1);
+			const v = D[row + i - 1] + insCost(i - 1, c);
 			if (v < D[row + i]) {
 				D[row + i] = v;
 				op[row + i] = 2;

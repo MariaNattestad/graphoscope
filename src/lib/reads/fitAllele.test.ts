@@ -110,7 +110,7 @@ describe('fitAllele', () => {
 		expect(spell(p, blocks)).toBe('ACTCATGGGGCA');
 		expect(p.ins).toEqual([{ col: 10, seq: 'GGGG' }]);
 	});
-	it('slides a deletion onto a deletion edge of the graph when widened', () => {
+	it('never slides a call left of its POS, even onto a deletion edge of the graph', () => {
 		// AAAT C CGGG with an edge skipping the first C (node 2 is one C).
 		const blocks: TrackBlock[] = [
 			{ segId: '1', colStart: 0, bpLen: 4, isBackbone: true, seq: 'ACGT' },
@@ -122,11 +122,28 @@ describe('fitAllele', () => {
 			{ from: '2', to: '3' },
 			{ from: '1', to: '3' }
 		]);
-		// The record deletes CA at columns 6-7 (written right of the graph's edge, in the CA repeat).
+		// The record deletes CA at columns 6-7, right of the graph's edge (columns 4-5).
 		const p = fitAllele(blocks, edges, { c0: 5, c1: 8, refSeq: 'ACAT' }, 'AT', 3)!;
+		expect(p.dels).toEqual([[6, 8]]);
+	});
+	it('slides a deletion right, in a repeat, onto a deletion edge of the graph', () => {
+		// GA CA CA TG: an edge from the first CA to TG skips the second CA.
+		const blocks: TrackBlock[] = [
+			{ segId: '1', colStart: 0, bpLen: 2, isBackbone: true, seq: 'GA' },
+			{ segId: '2', colStart: 2, bpLen: 2, isBackbone: true, seq: 'CA' },
+			{ segId: '3', colStart: 4, bpLen: 2, isBackbone: true, seq: 'CA' },
+			{ segId: '4', colStart: 6, bpLen: 2, isBackbone: true, seq: 'TG' }
+		];
+		const edges = blockEdges(blocks, [
+			{ from: '1', to: '2' },
+			{ from: '2', to: '3' },
+			{ from: '3', to: '4' },
+			{ from: '2', to: '4' }
+		]);
+		// POS at column 1 (A): ACA > A deletes the first CA (columns 2-3).
+		const p = fitAllele(blocks, edges, { c0: 1, c1: 4, refSeq: 'ACAC' }, 'AC', 3)!;
 		expect(p.dels).toEqual([]);
 		expect(p.how).toBe('graph');
-		const q = fitAllele(blocks, edges, { c0: 5, c1: 8, refSeq: 'ACAT' }, 'AT', 0)!;
-		expect(q.dels.reduce((n, [a, b]) => n + b - a, 0)).toBe(2);
+		expect(spell(p, blocks)).toBe('GACATG');
 	});
 });

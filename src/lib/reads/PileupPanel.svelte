@@ -409,6 +409,47 @@
 	);
 
 	/** Column range of each call that lies in the window, on the graph's own columns. */
+	/**
+	 * Records whose REF is not the reference's sequence at POS: invalid as written,
+	 * so they are flagged and not drawn. Checked where the window holds every base of
+	 * REF on the reference; N in REF (or in the reference) matches anything.
+	 * Call key → the reference's bases there.
+	 */
+	const badRef = $derived.by(() => {
+		const out = new Map<string, string>();
+		if (!fullGrid || !fullOk) return out;
+		const name = (c: string | null | undefined) => (c ?? '').split('#').pop()!.replace(/^chr/i, '');
+		const here = name(fullGrid.contig);
+		const bb = fullGrid.blocks
+			.map((b, i) => ({ b, seq: fullSeqs[i] ?? '' }))
+			.filter(({ b }) => b.isBackbone && b.refStart != null)
+			.sort((x, y) => x.b.refStart! - y.b.refStart!);
+		const refAt = (p0: number) => {
+			for (const { b, seq } of bb) if (p0 >= b.refStart! && p0 < b.refStart! + b.bpLen) return seq[p0 - b.refStart!] ?? null;
+			return null;
+		};
+		for (const site of calls) {
+			const v = site.call.vcf;
+			const rec = v?.recRef;
+			if (!v || !rec || name(v.contig) !== here) continue;
+			let genome = '';
+			let bad = false;
+			for (let i = 0; i < rec.length; i++) {
+				const g = refAt(v.pos - 1 + i);
+				if (g == null) {
+					bad = false;
+					genome = '';
+					break;
+				}
+				genome += g;
+				const r = rec[i].toUpperCase();
+				const G = g.toUpperCase();
+				if (r !== 'N' && G !== 'N' && r !== G) bad = true;
+			}
+			if (bad) out.set(site.call.key, genome);
+		}
+		return out;
+	});
 	const fullBands = $derived.by(() => {
 		const grid = fullGrid;
 		const reversed = fullReversed;
@@ -531,12 +572,17 @@
 			// bases off its written place onto the graph's node for the same change;
 			// at its place (`record`), it stays on its own site.
 			const asWritten = callDraw === 'record';
+			// The column of the record's POS: nothing of the call is drawn left of it.
+			const pos = band.flip ? null : band.site.call.vcf?.pos;
+			const posBlk =
+				pos == null ? null : fullGrid.blocks.find((b) => b.isBackbone && b.refStart != null && pos - 1 >= b.refStart && pos - 1 < b.refStart + b.bpLen);
+			const anchor = posBlk && pos != null ? Math.max(site.c0, posBlk.colStart + (pos - 1 - posBlk.refStart!)) : site.c0;
 			const placed2 = band.site.alleles.map((a, ai) => {
 				const walk = band.flip ? null : (band.site.call.walks?.[ai] ?? null);
 				const seq = turn(a.seq);
 				const p =
 					(walk ? placeAllele(tb, edges, site, seq, { walk, search: false }) : null) ??
-					(seq === site.refSeq ? null : fitAllele(tb, edges, site, seq, asWritten ? 0 : 30)) ??
+					(seq === site.refSeq ? null : fitAllele(tb, edges, site, seq, asWritten ? 0 : 30, undefined, anchor)) ??
 					placeAllele(tb, edges, site, seq, { search: false });
 				// Reference-centric: through a folded node, along the reference with its marks.
 				if (!folded) return p;
@@ -1030,6 +1076,12 @@
 		onCompare;
 		compareRow;
 		slots;
+		slotHover;
+		badRef;
+		minMapq;
+		shadeMapq;
+		shadeQual;
+		showClips;
 		// A timer, not an animation frame: frames stop in a hidden tab, and the page's
 		// ready signal waits for this draw.
 		if (raf) return;
@@ -1135,7 +1187,8 @@
 			const x0 = X(b.colStart);
 			const x1 = XE(b.colStart + b.bpLen);
 			const g = groupIdx[i] ?? i;
-			ctx.fillStyle = g % 2 ? theme.nodeBandOdd : theme.nodeBandEven;
+			// One shade for every node: the rules between drawn nodes tell them apart.
+			ctx.fillStyle = theme.nodeBandEven;
 			ctx.fillRect(x0, RULER_H, x1 - x0, height - RULER_H);
 			if (i > 0 && groupIdx[i - 1] === g) return;
 			ctx.strokeStyle = theme.nodeDivider;
@@ -1462,6 +1515,25 @@
 						ctx.globalAlpha = 1;
 						for (const t of inLane) {
 							if (t.hi < c0 || t.lo > c1) continue;
+							if (badRef.has(t.band.key)) {
+								// REF is not the reference's sequence: invalid as written. A
+								// dashed red box over its site, across both halves, and no bases.
+								if (row === 0) {
+									const bad = lightMode ? '#dc2626' : '#f87171';
+									ctx.save();
+									ctx.strokeStyle = bad;
+									ctx.lineWidth = 1.5;
+									ctx.setLineDash([3, 2]);
+									ctx.strokeRect(X(t.lo) + 0.75, y + 0.75, Math.max(4, XE(t.hi) - X(t.lo)) - 1.5, 2 * GH - 1.5);
+									ctx.setLineDash([]);
+									ctx.font = '600 8px ui-sans-serif, system-ui, sans-serif';
+									ctx.textAlign = 'left';
+									ctx.fillStyle = bad;
+									if (XE(t.hi) - X(t.lo) > 44) ctx.fillText('bad REF', X(t.lo) + 4, y + GH + 0.5);
+									ctx.restore();
+								}
+								continue;
+							}
 							const copy = t.order[row];
 							const p = t.copies[copy];
 							if (t.isRef[copy]) continue;
@@ -1722,10 +1794,10 @@
 		// Inserted columns: white, with the bases the calls and the reads put in
 		// there. Rows that pass without bases there get a hairline across.
 		if (slots.size) {
-			// A shade lighter (dark mode) or darker (light mode) than the page, edged
-			// with dotted rules: columns the graph does not have, without a white gap.
-			const slotBg = lightMode ? '#e9edf3' : '#1d2431';
-			const slotEdge = lightMode ? 'rgba(15,23,42,0.28)' : 'rgba(226,232,240,0.28)';
+			// Light grey, near white but not paper white: columns the graph does not
+			// have. Rows that cross without bases there get a dark hairline.
+			const slotBg = lightMode ? '#e3e8ef' : '#a9b3c1';
+			const slotEdge = 'rgba(15,23,42,0.4)';
 			const drawBases = (x: number, w: number, y: number, h: number, seq: string, withLetters: boolean) => {
 				if (seq.length * k > w + 0.5) {
 					// Longer than its columns: a bar with its length.
@@ -1759,11 +1831,12 @@
 				if (x > GUTTER + matrixW || x + w < GUTTER) continue;
 				ctx.fillStyle = slotBg;
 				ctx.fillRect(x, RULER_H, w, height - RULER_H);
-				ctx.fillStyle = slotEdge;
-				for (let yy = RULER_H; yy < height; yy += 4) {
-					ctx.fillRect(x, yy, 1, 2);
-					ctx.fillRect(x + w - 1, yy, 1, 2);
-				}
+				// On the node track, a white pill like a node's: hover it for what it is.
+				const pg = w > 5 ? 1 : 0;
+				ctx.fillStyle = slotHover === col ? (lightMode ? '#0284c7' : '#7dd3fc') : lightMode ? '#cbd5e1' : '#f1f5f9';
+				ctx.beginPath();
+				ctx.roundRect(x + pg, RULER_H - NODE_H + 1, Math.max(1, w - 2 * pg), NODE_H - 4, Math.min(3, w / 2));
+				ctx.fill();
 				// Haplotype rows run across: none of them has these bases.
 				ctx.fillStyle = slotEdge;
 				hapRows.forEach((_, r) => ctx.fillRect(x, yHap + hapY(r) + HAP_H / 2 - 0.5, w, 1));
@@ -1773,6 +1846,7 @@
 					setRows.forEach((cs, slot) => {
 						for (const t of genoTracks) {
 							if (callSets.length > 1 && setOf(t) !== cs.index) continue;
+							if (badRef.has(t.band.key)) continue;
 							for (let row = 0; row < 2; row++) {
 								const copy = t.order[row];
 								if (t.isRef[copy]) continue;
@@ -2000,10 +2074,53 @@
 		if (t?.sameAsPath) tags.push('a path of the graph spells the same sequence');
 		if (t?.copies.some((c) => c.how === 'unplaced')) tags.push('could not be placed');
 		if (tags.length) lines.push(tags.join(' · '));
+		const genome = badRef.get(site.call.key);
+		if (genome != null && v)
+			lines.push(`Invalid record: its REF ${v.recRef} is not ${refName}'s sequence here (${genome}), so it is not drawn.`);
 		return lines;
 	}
+	/** The inserted columns under the pointer: the column they go in before. */
+	function slotAt(px: number): number | null {
+		const d = (px - GUTTER - panX) / pxPerBp;
+		const { cols, cum } = slotIdx;
+		for (let i = 0; i < cols.length; i++) {
+			const start = cols[i] + cum[i];
+			if (d >= start && d < start + (slots.get(cols[i]) ?? 0)) return cols[i];
+		}
+		return null;
+	}
+	let slotHover = $state<number | null>(null);
+	/** What goes in at inserted columns: the calls and reads that put bases there. */
+	function slotLines(col: number): string[] {
+		const n = slots.get(col) ?? 0;
+		const out = [`${n} column${n === 1 ? '' : 's'} of sequence not in the graph`];
+		const from: string[] = [];
+		for (const t of genoTracks) {
+			if (badRef.has(t.band.key)) continue;
+			t.copies.forEach((p, i) => {
+				const q = !t.isRef[i] && p.how !== 'unplaced' ? p.ins.find((x) => x.col === col) : null;
+				if (!q) return;
+				const who = callSets.length > 1 ? (callSets.find((c) => c.index === setOf(t))?.name ?? 'a call') : 'the call';
+				const line = `${who}: +${q.seq.length} bp ${q.seq.length <= 12 ? q.seq : q.seq.slice(0, 12) + '…'}`;
+				if (!from.includes(line)) from.push(line);
+			});
+		}
+		let reads = 0;
+		const lens = new Set<number>();
+		if (pile)
+			for (const r of pile.reads)
+				for (const q of r.ins)
+					if (!q.clip && q.col === col) {
+						reads++;
+						lens.add(q.seq.length);
+					}
+		if (reads) from.push(`${reads} read${reads === 1 ? '' : 's'}: +${[...lens].sort((a, b) => a - b).join(', +')} bp`);
+		out.push(...from);
+		out.push('Put in here by these calls or reads; no node of the graph has it.');
+		return out;
+	}
 	function blockAt(px: number) {
-		if (!grid) return null;
+		if (!grid || slotAt(px) != null) return null;
 		const col = ucol((px - GUTTER - panX) / pxPerBp);
 		return grid.blocks.find((b) => col >= b.colStart && col < b.colStart + b.bpLen) ?? null;
 	}
@@ -2109,6 +2226,9 @@
 				for (const d of diffs) if (col >= d.c0 && col < d.c1) lines.push(diffLabel(d));
 			}
 		}
+		const overSlot = !call && !r && !hap && px >= GUTTER && (onNodes || onDepth) ? slotAt(px) : null;
+		if (overSlot != null) lines.push(...slotLines(overSlot));
+		slotHover = overSlot != null && onNodes ? overSlot : null;
 		hover = lines.length ? { x: px, y: py, lines } : null;
 		const overNode = px >= GUTTER && b && !call && onNodes ? b : null;
 		ownHoverSeg = overNode?.segId ?? null;
@@ -2377,6 +2497,7 @@
 			onpointerleave={() => {
 				hover = null;
 				ownHoverSeg = null;
+				slotHover = null;
 				setOwnHover(null, null);
 			}}
 			oncontextmenu={onContextMenu}
