@@ -14,7 +14,7 @@
 	import type { PlacedRead } from './model';
 	import type { SiteCall } from './calls';
 	import { callSetColor } from './sample';
-	import { blockEdges, fitAllele, placeAllele, type AllelePlacement, type TrackBlock } from './genotypeTrack';
+	import { blockEdges, placeAllele, placeRecordAllele, altNodesOf, type AllelePlacement, type TrackBlock } from './genotypeTrack';
 	import { revcomp } from './model';
 
 	let {
@@ -51,6 +51,7 @@
 		onHoverExact,
 		pointCallKeys = null,
 		onHoverCall,
+		onAlleleNodes,
 		onVisible,
 		onMatchGraph,
 		simplifyOff = null
@@ -122,6 +123,9 @@
 		/** Calls a link points at: each gets an arrow over its marker. */
 		pointCallKeys?: ReadonlySet<string> | null;
 		onHoverCall?: (key: string | null) => void;
+		/** Every call drawn here → the nodes off the reference (ids in `gfa`) its
+		 * alternate alleles are drawn on; none when they stay on the reference. */
+		onAlleleNodes?: (byCall: Map<string, string[]>) => void;
 		/** What is on screen, and what the window holds off screen. */
 		onVisible?: (v: { segs: Set<string>; calls: Set<string>; windowSegs: Set<string>; windowCalls: Set<string> }) => void;
 		/** Move the window to what the graph view shows. */
@@ -612,19 +616,15 @@
 			const posBlk =
 				pos == null ? null : fullGrid.blocks.find((b) => b.isBackbone && b.refStart != null && pos - 1 >= b.refStart && pos - 1 < b.refStart + b.bpLen);
 			const anchor = posBlk && pos != null ? Math.max(site.c0, posBlk.colStart + (pos - 1 - posBlk.refStart!)) : site.c0;
+			const fullPlaced: AllelePlacement[] = [];
 			const placed2 = band.site.alleles.map((a, ai) => {
 				const walk = band.flip ? null : (band.site.call.walks?.[ai] ?? null);
 				const seq = turn(a.seq);
 				// A walk is used only where it spells the record's bases on the columns: a
 				// node the walk reads on its other strand shows the haplotypes' strand
 				// there, so the record is then fitted with its own bases instead.
-				const onWalk = walk ? placeAllele(tb, edges, site, seq, { walk, search: false }) : null;
-				const p =
-					(onWalk && onWalk.how !== 'unplaced' && spellOnColumns(onWalk, fullColSeq) === seq ? onWalk : null) ??
-					(seq === site.refSeq ? onWalk : null) ??
-					(seq === site.refSeq ? null : fitAllele(tb, edges, site, seq, asWritten ? 0 : 30, undefined, anchor)) ??
-					onWalk ??
-					placeAllele(tb, edges, site, seq, { search: false });
+				const p = placeRecordAllele(tb, edges, site, seq, { walk, asWritten, anchor, colSeq: fullColSeq });
+				fullPlaced[ai] = p;
 				// Reference-centric: through a folded node, along the reference with its marks.
 				if (!folded) return p;
 				const q = foldPlacement(folded, p);
@@ -740,7 +740,10 @@
 				band.site.alleles.some(
 					(a, ai) => !isRef[ai] && placed2[ai].how === 'record' && placeAllele(tb, edges, site, turn(a.seq)).how === 'graph'
 				);
-			return { band, copies, lo, hi, hot, hotLo, hotHi, order, isRef, phased, sameAsPath, lane: 0 };
+			// The nodes off the reference its alternate alleles are drawn on: the
+			// graph view puts the call's dot on the first of them.
+			const altNodes = band.flip ? [] : fullPlaced.flatMap((p, i) => (isRef[i] ? [] : altNodesOf(p, tb)));
+			return { band, copies, fullPlaced, lo, hi, hot, hotLo, hotHi, order, isRef, phased, sameAsPath, altNodes, lane: 0 };
 		});
 		// Records of one caller that change the same bases go on further rows.
 		const ends = new Map<number, number[]>();
@@ -754,6 +757,17 @@
 			t.lane = lane;
 		}
 		return tracks;
+	});
+
+	// Tell the graph view where each call's alleles are drawn here, so its dot
+	// goes on the same node: one placement for both views.
+	$effect(() => {
+		const m = new Map<string, string[]>();
+		for (const t of genoTracks) {
+			const k = t.band.site.call.key;
+			m.set(k, [...(m.get(k) ?? []), ...t.altNodes]);
+		}
+		untrack(() => onAlleleNodes?.(m));
 	});
 
 	/** What each call's marker covers: the columns where a called copy leaves the reference. */
@@ -820,11 +834,54 @@
 	// --- geometry ---------------------------------------------------------------
 	const GUTTER = 76;
 	// The ruler holds, top to bottom: coordinates, the calls' markers, the node track.
-	const RULER_H = 40;
+	/**
+	 * The node track is a small graph: the reference's nodes in a row just above
+	 * their bases, a node off it raised one level per node between it and the
+	 * reference, and lines for the edges that are not two nodes side by side.
+	 */
+	const LEVEL_H = 15;
+	const MAX_LEVEL = 3;
+	const nodeGraph = $derived.by(() => {
+		const level = new Map<string, number>();
+		if (!grid || !ok || !gfa) return { level, edges: [] as [number, number][], top: 0 };
+		const blocks = grid.blocks;
+		const adj = blockEdges(blocks as unknown as TrackBlock[], gfa.links);
+		const nbr: number[][] = blocks.map(() => []);
+		const edges: [number, number][] = [];
+		adj.forEach((out, a) =>
+			out.forEach((b) => {
+				nbr[a].push(b);
+				nbr[b].push(a);
+				edges.push([a, b]);
+			})
+		);
+		// Levels: steps from the reference, over the edges in the window.
+		const lv = blocks.map((b) => (b.isBackbone ? 0 : Infinity));
+		let queue = blocks.map((_, i) => i).filter((i) => lv[i] === 0);
+		while (queue.length) {
+			const next: number[] = [];
+			for (const a of queue)
+				for (const b of nbr[a])
+					if (lv[b] > lv[a] + 1) {
+						lv[b] = lv[a] + 1;
+						next.push(b);
+					}
+			queue = next;
+		}
+		let top = 0;
+		blocks.forEach((b, i) => {
+			const l = Math.min(MAX_LEVEL, Number.isFinite(lv[i]) ? lv[i] : 1);
+			level.set(b.segId, l);
+			top = Math.max(top, l);
+		});
+		return { level, edges, top };
+	});
+	const GRAPH_H = $derived(nodeGraph.top * LEVEL_H);
+	const RULER_H = $derived(40 + GRAPH_H);
 	/** The node track: one pill per node, just above its bases. Nodes are hovered here only. */
 	const NODE_H = 13;
 	/** Bottom of the calls' markers. */
-	const MARK_Y = RULER_H - NODE_H - 2;
+	const MARK_Y = $derived(RULER_H - NODE_H - GRAPH_H - 2);
 	const REF_H = 16;
 	const HAP_H = 8;
 	const COV_H = 46;
@@ -1302,7 +1359,7 @@
 						? lightMode ? '#94a3b8' : '#64748b'
 						: lightMode ? '#f59e0b' : '#d9a21b';
 			ctx.beginPath();
-			ctx.roundRect(x0 + gap, yNode + 1, Math.max(1, w - 2 * gap), NODE_H - 4, Math.min(3, w / 2));
+			ctx.roundRect(x0 + gap, yNode + 1 - (nodeGraph.level.get(b.segId) ?? 0) * LEVEL_H, Math.max(1, w - 2 * gap), NODE_H - 4, Math.min(3, w / 2));
 			ctx.fill();
 			if ((hov && (ownHoverSeg != null || lined)) || (sel && lined)) {
 				// Its edges, as two hairlines down the view.
@@ -1318,6 +1375,37 @@
 				ctx.globalAlpha = 1;
 			}
 		});
+		// The edges, over the pills in a light grey: from the end of one node to the start of the
+		// next, except two nodes that touch on the same level.
+		{
+			const yMid = (l: number) => yNode + 1 + (NODE_H - 4) / 2 - l * LEVEL_H;
+			ctx.save();
+			ctx.beginPath();
+			ctx.rect(GUTTER, 0, matrixW, RULER_H);
+			ctx.clip();
+			ctx.strokeStyle = lightMode ? '#334155' : '#cbd5e1';
+			ctx.lineWidth = 1;
+			ctx.beginPath();
+			for (const [a, b] of nodeGraph.edges) {
+				const A = grid.blocks[a];
+				const B = grid.blocks[b];
+				if (Math.max(A.colStart + A.bpLen, B.colStart + B.bpLen) < c0 || Math.min(A.colStart, B.colStart) > c1) continue;
+				const la = nodeGraph.level.get(A.segId) ?? 0;
+				const lb = nodeGraph.level.get(B.segId) ?? 0;
+				const xa = XE(A.colStart + A.bpLen);
+				const xb = X(B.colStart);
+				if (la === lb && Math.abs(xb - xa) < 3) continue;
+				const ya = yMid(la);
+				const yb = yMid(lb);
+				// Up out of one node and over whatever lies between, down into the
+				// other: an edge never runs under a node it does not touch.
+				const yTop = Math.min(ya, yb) - (la === lb ? LEVEL_H / 2 : 0);
+				ctx.moveTo(xa - 2, ya);
+				ctx.bezierCurveTo(xa + 3, yTop, xb - 3, yTop, xb + 2, yb);
+			}
+			ctx.stroke();
+			ctx.restore();
+		}
 		// A folded node, selected or under the pointer in the graph view: a bar under
 		// the pills of the reference columns it replaces.
 		for (const f of folded?.folds.values() ?? []) {
@@ -2247,7 +2335,7 @@
 		const call = callAt(px, py);
 		// A node is hovered on its own track only (its pill and its bases), and the
 		// depth on the depth track: the pointer over an empty part of the view does nothing.
-		const onNodes = py >= RULER_H - NODE_H && py < RULER_H + REF_H;
+		const onNodes = py >= RULER_H - NODE_H - GRAPH_H && py < RULER_H + REF_H;
 		const yCov0 = RULER_H + REF_H + hapBand;
 		const onDepth = py >= yCov0 && py < yCov0 + COV_H;
 		if (call) {
@@ -2333,7 +2421,7 @@
 			if (e.shiftKey) picked.length || hap.isReference ? togglePick(hap) : compareTo(hap);
 			return;
 		}
-		if (py >= RULER_H - NODE_H && py < RULER_H + REF_H) {
+		if (py >= RULER_H - NODE_H - GRAPH_H && py < RULER_H + REF_H) {
 			const b = blockAt(px);
 			if (b) onNodeFlash?.(b.segId);
 			return;

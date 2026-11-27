@@ -8,6 +8,8 @@
 //
 // Pure (no Svelte, no DOM) so it is unit-tested directly.
 
+import { spellOnColumns } from './fold';
+
 /** A column block of the pileup: one node. */
 export interface TrackBlock {
 	segId: string;
@@ -563,5 +565,54 @@ export function fitAllele(
 		if (st.after) out.ins.push({ col: st.col + 1, seq: st.after });
 	}
 	if (lead) out.ins.unshift({ col: steps[0].col, seq: lead });
+	return out;
+}
+
+/**
+ * Where a record's allele is drawn: the one placement the pileup draws and the
+ * graph view's call dot follows. A record that names its allele's nodes (a walk)
+ * is drawn on them when they spell its bases on the columns; any other allele is
+ * fitted onto the columns with its own bases (fitAllele), never left of POS.
+ */
+export function placeRecordAllele(
+	blocks: TrackBlock[],
+	edges: number[][],
+	site: SiteInColumns,
+	seq: string,
+	opts: {
+		walk?: readonly { id: string }[] | null;
+		/** `record` drawing: the allele stays on its own site. */
+		asWritten?: boolean;
+		/** The column of the record's POS. */
+		anchor?: number;
+		/** Every column's base, left to right. */
+		colSeq: string;
+	}
+): AllelePlacement {
+	const onWalk = opts.walk ? placeAllele(blocks, edges, site, seq, { walk: opts.walk, search: false }) : null;
+	return (
+		(onWalk && onWalk.how !== 'unplaced' && spellOnColumns(onWalk, opts.colSeq) === seq ? onWalk : null) ??
+		(seq === site.refSeq ? onWalk : null) ??
+		(seq === site.refSeq ? null : fitAllele(blocks, edges, site, seq, opts.asWritten ? 0 : 30, undefined, opts.anchor ?? site.c0)) ??
+		onWalk ??
+		placeAllele(blocks, edges, site, seq, { search: false })
+	);
+}
+
+/** The nodes off the reference an allele's placement is drawn on: each block
+ * whose columns it runs through and does not delete. */
+export function altNodesOf(p: AllelePlacement, blocks: TrackBlock[]): string[] {
+	if (p.how !== 'graph' && p.how !== 'record') return [];
+	const gone = new Set<number>();
+	for (const [a, b] of p.dels) for (let c = a; c < b; c++) gone.add(c);
+	const out: string[] = [];
+	for (const b of blocks) {
+		if (b.isBackbone) continue;
+		const hit = p.spans.some(([x, y]) => {
+			for (let c = Math.max(x, b.colStart); c < Math.min(y, b.colStart + b.bpLen); c++) if (!gone.has(c)) return true;
+			return false;
+		});
+		if (hit) out.push(b.segId);
+	}
 	return out;
 }

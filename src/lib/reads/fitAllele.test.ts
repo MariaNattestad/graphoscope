@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blockEdges, fitAllele, type TrackBlock } from './genotypeTrack';
+import { altNodesOf, blockEdges, fitAllele, placeRecordAllele, type TrackBlock } from './genotypeTrack';
 
 // The reference AAAT CCGGG, and a node TTATTA off it between T and C (an insertion).
 function graph() {
@@ -164,5 +164,36 @@ describe('fitAllele', () => {
 		expect(p.dels).toEqual([]);
 		expect(p.how).toBe('graph');
 		expect(spell(p, blocks)).toBe('GACATG');
+	});
+});
+
+describe('placeRecordAllele and altNodesOf', () => {
+	// chr20:5,749,565: T A T T with an alt T that replaces the A (entered from the
+	// first T, rejoining at the second), laid out after the A.
+	function bubble() {
+		const blocks: TrackBlock[] = [
+			{ segId: 't0', colStart: 0, bpLen: 3, isBackbone: true, seq: 'GCT' },
+			{ segId: 'a', colStart: 3, bpLen: 1, isBackbone: true, seq: 'A' },
+			{ segId: 'alt', colStart: 4, bpLen: 1, isBackbone: false, seq: 'T' },
+			{ segId: 't1', colStart: 5, bpLen: 4, isBackbone: true, seq: 'TTTG' }
+		];
+		const edges = blockEdges(blocks, [
+			{ from: 't0', to: 'a' },
+			{ from: 't0', to: 'alt' },
+			{ from: 'alt', to: 't1' },
+			{ from: 'a', to: 't1' }
+		]);
+		return { blocks, edges, colSeq: blocks.map((b) => b.seq).join('') };
+	}
+	it('keeps an inserted T off the alt T that replaces the A', () => {
+		const { blocks, edges, colSeq } = bubble();
+		// A>AT at the A (column 3), the record's site A plus the next T.
+		const p = placeRecordAllele(blocks, edges, { c0: 3, c1: 5, refSeq: 'AT' }, 'ATT', { anchor: 3, colSeq });
+		expect(altNodesOf(p, blocks)).toEqual([]);
+	});
+	it('puts the A>T change on the alt T', () => {
+		const { blocks, edges, colSeq } = bubble();
+		const p = placeRecordAllele(blocks, edges, { c0: 2, c1: 5, refSeq: 'TAT' }, 'TTT', { anchor: 3, colSeq });
+		expect(altNodesOf(p, blocks)).toEqual(['alt']);
 	});
 });

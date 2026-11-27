@@ -10,6 +10,9 @@
 		colorForSegment,
 		darkTheme,
 		lightTheme,
+		baseThemeDark,
+		baseThemeLight,
+		baseFill,
 		type ColorMode
 	} from './colors';
 	import type { Transcript } from '../geneTrack';
@@ -136,6 +139,7 @@
 		bubbleLongestBySeg = null,
 		maxBubbleLongest = 0,
 		nodeLabels = null,
+		nodeBases = null,
 		flashSegment = null,
 		flashNonce = 0,
 		glowSegments = null,
@@ -232,6 +236,9 @@
 		/** Displayed segment id → short label (R1/A1/…) to draw on the node, mirroring
 		 * the MSA window's simplified names. Null draws no such labels. */
 		nodeLabels?: Map<string, string> | null;
+		/** Displayed segment id → its bases, read left to right, for nodes short
+		 * enough to spell out above the strand. Null draws none. */
+		nodeBases?: Map<string, string> | null;
 		/** A displayed segment id to flash (a fading white glow), or null. */
 		flashSegment?: string | null;
 		/** Bumps on every flash request so re-flashing the same node re-triggers. */
@@ -1147,6 +1154,7 @@
 		drawRefVariants(ctx, width, height);
 		drawFlash(ctx);
 		drawMsaLabels(ctx);
+		drawNodeBases(ctx, width, height);
 		drawLinkCounts(ctx, linkCountLabels, width, height);
 		drawCalls(ctx);
 	}
@@ -1306,7 +1314,11 @@
 			if (!raw) continue;
 			const pts = onCurve(raw);
 			const p = alongPts(pts, c.frac);
-			placed.push({ x: p.x, y: p.y - (c.lane ?? 0) * (R * 2 + 3), c });
+			// Over a node's base tags, not on them (under, at the top of the view).
+			let y = p.y - (c.lane ?? 0) * (R * 2 + 3);
+			for (const b of baseTagBoxes)
+				if (p.x > b.x0 - R && p.x < b.x1 + R && y > b.y0 - R - 1 && y < b.y1 + R) y = b.y0 - R - 2 >= R + 1 ? b.y0 - R - 2 : b.y1 + R + 2;
+			placed.push({ x: p.x, y, c });
 			// The stretch of reference the site covers: a bracket under it, from the
 			// dot at its start. The alleles differ somewhere in there, not at the dot.
 			const endRaw = c.end ? chainScreenPts(c.end.seg) : null;
@@ -1488,6 +1500,58 @@
 			}
 			ctx.fillStyle = flashing ? '#0b0d12' : theme.coordText;
 			ctx.fillText(label, mid.x, mid.y - 8.5);
+		}
+		ctx.restore();
+	}
+
+	// A short node's bases, one IGV-coloured tag each, on the middle of its
+	// strand. Tags that would overlap ones already placed
+	// are left out; zooming in makes room for them.
+	/** Where drawNodeBases put its tags, so a call's dot can sit over them. */
+	let baseTagBoxes: { x0: number; y0: number; x1: number; y1: number }[] = [];
+	function drawNodeBases(ctx: CanvasRenderingContext2D, width: number, height: number) {
+		baseTagBoxes = [];
+		if (!nodeBases || nodeBases.size === 0) return;
+		const bt = lightMode ? baseThemeLight : baseThemeDark;
+		const W = 14;
+		const H = 15;
+		const placed: { x0: number; y0: number; x1: number; y1: number }[] = [];
+		ctx.save();
+		ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+		ctx.textAlign = 'center';
+		ctx.textBaseline = 'middle';
+		for (const [segId, seq] of nodeBases) {
+			const pts = chainScreenPts(segId);
+			if (!pts || pts.length === 0 || !seq) continue;
+			// The middle of the strand, halfway along its length.
+			let total = 0;
+			for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+			let mid = pts[0];
+			let run = 0;
+			for (let i = 1; i < pts.length; i++) {
+				const d = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+				if (run + d >= total / 2 && d > 0) {
+					const f = (total / 2 - run) / d;
+					mid = { x: pts[i - 1].x + f * (pts[i].x - pts[i - 1].x), y: pts[i - 1].y + f * (pts[i].y - pts[i - 1].y) };
+					break;
+				}
+				run += d;
+			}
+			const x0 = mid.x - (seq.length * W) / 2;
+			const y0 = mid.y - H / 2;
+			const box = { x0: x0 - 1, y0: y0 - 1, x1: x0 + seq.length * W + 1, y1: y0 + H + 1 };
+			if (box.x1 < 0 || box.x0 > width || box.y1 < 0 || box.y0 > height) continue;
+			if (placed.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0)) continue;
+			placed.push(box);
+			baseTagBoxes.push(box);
+			for (let i = 0; i < seq.length; i++) {
+				ctx.fillStyle = baseFill(seq[i], bt);
+				ctx.beginPath();
+				ctx.roundRect(x0 + i * W + 0.5, y0, W - 1, H, 3);
+				ctx.fill();
+				ctx.fillStyle = bt.letter;
+				ctx.fillText(seq[i], x0 + i * W + W / 2, y0 + H / 2 + 0.5);
+			}
 		}
 		ctx.restore();
 	}
@@ -2587,6 +2651,7 @@
 		bubbleLongestBySeg;
 		maxBubbleLongest;
 		nodeLabels;
+		nodeBases;
 		glowSegments;
 		glowGreenSegments;
 		sampleDepth;

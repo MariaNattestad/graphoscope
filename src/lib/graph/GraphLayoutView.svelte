@@ -783,51 +783,21 @@
 			inspectorDismissed = false;
 		});
 	});
-	/** Nodes drawn off the reference, by the drawn nodes they follow and lead to. */
-	const altNeighbours = $derived.by(() => {
-		const after = new Map<string, string[]>();
-		const before = new Map<string, string[]>();
-		const push = (m: Map<string, string[]>, k: string, v: string) => {
-			const a = m.get(k);
-			if (a) a.push(v);
-			else m.set(k, [v]);
-		};
-		for (const l of gfa.links) {
-			if (!refCoords.has(l.to)) push(after, l.from, l.to);
-			if (!refCoords.has(l.from)) push(before, l.to, l.from);
-		}
-		return { after, before };
-	});
+	/** Each call the pileup draws → the nodes off the reference its alternate
+	 * alleles are drawn on there (ids in the full graph). */
+	let pileAlleleNodes = $state.raw<Map<string, string[]>>(new Map());
 	/**
-	 * The drawn node that is a call's alternate allele, when there is one: a node
-	 * off the reference, beside the site, whose bases are the bases the allele adds
-	 * or puts in place of the reference's. The call's dot goes on it, where the
-	 * reads that carry the allele run, not on the reference node before the site.
+	 * The drawn node a call's dot goes on: the first node off the reference that
+	 * the pileup draws its alternate allele on, as the graph view draws it. One
+	 * placement for both views: a call the pileup does not draw (outside its
+	 * stretch, or with the pileup closed), or draws on the reference, has its
+	 * dot on the reference at the site's start.
 	 */
 	function alleleNode(c: (typeof siteCalls)[number]): string | null {
-		if (callDraw === 'record') {
-			// As written: only where the record itself names the allele's nodes (a
-			// walk), on the first of them that the reference allele's walk lacks.
-			const k = c.alleles.findIndex((a) => a.change.kind !== 'ref');
-			const walk = k >= 0 ? c.call.walks?.[k] : null;
-			if (!walk) return null;
-			const refIds = new Set((c.call.walks?.[1 - k] && c.alleles[1 - k].change.kind === 'ref' ? c.call.walks[1 - k]! : []).map((s) => s.id));
-			for (const st of walk.slice(1, -1)) {
-				const shown = fullToShown.get(st.id);
-				if (shown && !refIds.has(st.id) && !refCoords.has(shown)) return shown;
-			}
-			return null;
-		}
-		const alt = c.alleles.find((a) => a.change.kind !== 'ref')?.change.alt.toUpperCase();
-		if (!alt) return null;
-		const cands = new Set([...(altNeighbours.after.get(c.seg) ?? []), ...(c.endSeg ? (altNeighbours.before.get(c.endSeg) ?? []) : [])]);
-		const turns = (q: string) => q.length === alt.length && (q + q).includes(alt);
-		for (const id of cands) {
-			if (id === c.seg || id === c.endSeg) continue;
-			const q = gfa.segments.get(id)?.seq?.toUpperCase();
-			// In a repeat the same inserted bases can be written from any of its
-			// positions, and a node can lie on the other strand.
-			if (q && (turns(q) || turns(revcomp(q)))) return id;
+		if (!pileupOpen) return null;
+		for (const id of pileAlleleNodes.get(c.call.key) ?? []) {
+			const shown = gfa.segments.has(id) ? id : fullToShown.get(id);
+			if (shown && !refCoords.has(shown)) return shown;
 		}
 		return null;
 	}
@@ -2177,6 +2147,33 @@
 	// we fall back to the provisional backbone for the new locus rather than showing
 	// the stale graph. `usingProvisional` drives the lighter "still computing" badge
 	// (instead of the full blanking overlay) so the preview stays visible.
+	/**
+	 * Nodes under 5 bp, spelled out on the graph: the bases as the haplotypes read
+	 * them, so a node the graph stores on its reverse strand (every link enters it
+	 * on that strand) reads as the bases it adds.
+	 */
+	const NODE_BASES_MAX = 4;
+	const nodeBases = $derived.by(() => {
+		const out = new Map<string, string>();
+		if (!gfa) return out;
+		const strands = new Map<string, Set<string>>();
+		const note = (id: string, o: string) => {
+			let set = strands.get(id);
+			if (!set) strands.set(id, (set = new Set()));
+			set.add(o);
+		};
+		for (const l of gfa.links) {
+			note(l.from, l.fromOrient);
+			note(l.to, l.toOrient);
+		}
+		for (const [id, seg] of gfa.segments) {
+			const seq = (seg.seq ?? '').toUpperCase();
+			if (!seq || seq === '*' || seq.length > NODE_BASES_MAX) continue;
+			const st = strands.get(id);
+			out.set(id, st && st.has('-') && !st.has('+') ? revcomp(seq) : seq);
+		}
+		return out;
+	});
 	const layoutIsCurrent = $derived(layout != null && layoutGfa === gfa);
 	const displayLayout = $derived(layoutIsCurrent ? layout : (provisionalLayout ?? layout));
 	const usingProvisional = $derived(displayLayout != null && displayLayout === provisionalLayout);
@@ -2495,21 +2492,6 @@
 			300
 		);
 		return () => clearTimeout(t);
-	});
-	/** The stretch of reference drawn node for node: framed on the graph. */
-	const openMark = $derived.by(() => {
-		if (!opened || opened.raw.size === 0) return null;
-		let start = Infinity;
-		let end = -Infinity;
-		let contig = '';
-		for (const id of opened.raw) {
-			const c = refCoords.get(id);
-			if (!c) continue;
-			start = Math.min(start, c.start);
-			end = Math.max(end, c.end);
-			contig = c.contig;
-		}
-		return contig && end > start ? { contig, start, end, label: '', quiet: true } : null;
 	});
 	/** Simplify off where the reads are: the switch in Settings and the pileup's gear. */
 	const simplifyOffCtl = $derived.by(() => {
@@ -3391,6 +3373,7 @@
 						{bubbleLongestBySeg}
 						{maxBubbleLongest}
 						nodeLabels={msaNames}
+						{nodeBases}
 						{flashSegment}
 						{flashNonce}
 						glowSegments={pileHoverOne ?? pileHoverShown ?? glowSegments}
@@ -3403,7 +3386,7 @@
 						showResetButton={bare}
 						onViewMoved={(m) => (viewMoved = m)}
 						onViewRange={(r) => (viewRange = r)}
-						marks={openMark ? [...initialView.marks, openMark] : initialView.marks}
+						marks={initialView.marks}
 						sampleDepth={showDepth && readTrack ? readTrack.depth : null}
 						sampleLinks={showDepth && readTrack ? readTrack.linkReads : null}
 						sampleBaseline={readTrack?.baseline ?? 0}
@@ -3615,6 +3598,7 @@
 							hoverCallKey={graphHoverCall}
 							onHoverNode={(id) => (pileHoverSeg = id)}
 							onHoverCall={(k) => (pileHoverCall = k)}
+							onAlleleNodes={(m) => (pileAlleleNodes = m)}
 							onVisible={(v) => (pileVisible = v)}
 							onMatchGraph={pileupMatchGraph}
 							region={pileupRegion}
