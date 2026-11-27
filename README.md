@@ -81,8 +81,8 @@ onto the linear reference first, so what the graph knows is kept:
   "Compare reads to this haplotype") to group the reads between it and the reference;
   shift-click more rows for more groups, and a picked row again to take it out. Each
   read goes with the haplotype it fits best, in that haplotype's colour where it follows
-  it off the reference and gold on an allele the haplotype lacks; a strip above the
-  reads gives each group's count. The pileup opens on what the graph shows and then stays
+  it off the reference and gold on an allele the haplotype lacks; the left margin gives
+  each group's read count and share. The pileup opens on what the graph shows and then stays
   put while the graph is panned or zoomed; hovering a node or a call in either view
   marks it in the other, and a click in the graph moves the pileup only to something
   that is not on screen there. Above the reads each caller has a row with two

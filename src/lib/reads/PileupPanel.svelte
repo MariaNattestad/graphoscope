@@ -210,6 +210,9 @@
 	let shadeMapq = $state(true);
 	let shadeQual = $state(true);
 	let showClips = $state(true);
+	/** Which bases a read (and a haplotype row) shows in base colours: only where it
+	 * differs from the graph (`novel`), also on alt nodes (`alt`), or every base. */
+	let readBases = $state<'novel' | 'alt' | 'all'>('novel');
 	const shownReads = $derived(minMapq > 0 ? placed.filter((r) => r.aln.mapq >= minMapq) : placed);
 	const selSet = $derived(new Set(selectedSegIds ?? []));
 	// The pangenome's haplotypes over this window, most carried first: which of the
@@ -804,8 +807,7 @@
 	const genoY = (yGeno: number, slot: number, lane: number, row: number) =>
 		yGeno + setTops.tops[slot] + lane * LANE_H + row * GENO_H;
 	// Split reads: a strip over them that stays put, with each haplotype's share.
-	const SHARE_H = 20;
-	const READS_TOP = $derived(RULER_H + REF_H + hapBand + COV_H + genoBand + 6 + (splitRows.length ? SHARE_H : 0));
+	const READS_TOP = $derived(RULER_H + REF_H + hapBand + COV_H + genoBand + 6);
 	const LETTER_MIN_PX = 7.5;
 
 	let canvasEl: HTMLCanvasElement | undefined = $state();
@@ -1082,6 +1084,7 @@
 		shadeMapq;
 		shadeQual;
 		showClips;
+		readBases;
 		// A timer, not an animation frame: frames stop in a hidden tab, and the page's
 		// ready signal waits for this draw.
 		if (raf) return;
@@ -1169,6 +1172,22 @@
 				c = e;
 			}
 		};
+		/** Columns a to b in base colours (letters when there is room): the bases
+		 * setting's "alt" and "all". */
+		const paintBases = (a: number, b: number, y: number, h: number, withLetters: boolean) => {
+			const lo = Math.max(a, c0);
+			const hi = Math.min(b, c1 + 1);
+			for (let c = lo; c < hi; c++) {
+				const ch = colSeq[c] ?? 'N';
+				ctx.fillStyle = baseFill(ch, theme);
+				ctx.fillRect(X(c), y, Math.max(1, XE(c + 1) - X(c) - (withLetters ? 0.5 : 0)), h);
+				if (withLetters) {
+					ctx.fillStyle = theme.letter;
+					ctx.fillText(ch, X(c) + k / 2, y + h / 2 + 0.5);
+				}
+			}
+		};
+		const showBases = k >= 1.5;
 		const c0 = Math.max(0, Math.floor(ucol(-panX / k)));
 		const c1 = Math.min(totalBp, Math.ceil(ucol((matrixW - panX) / k)));
 		const letters = k >= LETTER_MIN_PX;
@@ -1381,7 +1400,10 @@
 					} else
 						ctx.fillStyle =
 							byRef && row === compareRow ? compareFill : same ? (lightMode ? '#cbd5e1' : '#475569') : strand.alt;
-					ctx.fillRect(x0, y + 1, Math.max(1, w), HAP_H - 2);
+					if (showBases && pick < 0 && (readBases === 'all' || (readBases === 'alt' && !b.isBackbone)))
+						// The bases setting: the row's bases in their colours, as the reads'.
+						paintBases(b.colStart, b.colStart + b.bpLen, y + 1, HAP_H - 2, false);
+					else ctx.fillRect(x0, y + 1, Math.max(1, w), HAP_H - 2);
 					ctx.globalAlpha = 1;
 				}
 			});
@@ -1735,16 +1757,22 @@
 							const offRef = !!gFill && !bbCols[c];
 							let e = c + 1;
 							while (e < b && mask[e] && (!!gFill && !bbCols[e]) === offRef) e++;
-							ctx.fillStyle = offRef ? gFill! : matchFill;
-							ctx.fillRect(X(c), y, Math.max(1, (XE(e) - X(c))), H);
+							if (showBases && (readBases === 'all' || (readBases === 'alt' && !bbCols[c] && !bbCols[e - 1]))) paintBases(c, e, y, H, readLetters);
+							else {
+								ctx.fillStyle = offRef ? gFill! : matchFill;
+								ctx.fillRect(X(c), y, Math.max(1, (XE(e) - X(c))), H);
+							}
 							c = e;
 						} else {
 							// On a node off the compared row, agreeing with it: the alt
 							// colour. Only a base that differs from its column gets its own.
 							let e = c + 1;
 							while (e < b && !mask[e]) e++;
-							ctx.fillStyle = strand.alt;
-							ctx.fillRect(X(c), y, Math.max(1, XE(e) - X(c)), H);
+							if (showBases && readBases !== 'novel') paintBases(c, e, y, H, readLetters);
+							else {
+								ctx.fillStyle = strand.alt;
+								ctx.fillRect(X(c), y, Math.max(1, XE(e) - X(c)), H);
+							}
 							c = e;
 						}
 					}
@@ -1752,6 +1780,11 @@
 				}
 				// On an allele off the reference: gold, the colour of those alleles in
 				// the haplotype rows above. The read agrees with the graph here.
+				if (showBases && (readBases === 'all' || (readBases === 'alt' && s.alt))) {
+					paintBases(s.c0, s.c1, y, H, readLetters);
+					ctx.globalAlpha = lowMq ? 0.35 : 1;
+					continue;
+				}
 				ctx.fillStyle = s.alt ? strand.alt : r.reverse ? strand.rev : strand.fwd;
 				ctx.fillRect(X(s.c0), y, Math.max(s.alt ? 2 : 1, (XE(s.c1) - X(s.c0))), H);
 			}
@@ -1884,29 +1917,6 @@
 		}
 		ctx.restore();
 
-		// Split reads: every group's share of the reads, side by side. It stays in
-		// place while the reads scroll; a click on a part scrolls to its group.
-		if (splitRows.length) {
-			const all = Math.max(1, pile.groupReads.reduce((a, b) => a + b, 0));
-			const y = READS_TOP - SHARE_H + 2;
-			let x = GUTTER + 6;
-			const w = matrixW - 12;
-			ctx.font = '600 10px ui-sans-serif, system-ui, sans-serif';
-			ctx.textBaseline = 'middle';
-			ctx.textAlign = 'left';
-			pile.groupReads.forEach((n, g) => {
-				const part = (n / all) * w;
-				ctx.fillStyle = g < splitRows.length ? splitColor(g) : SPLIT_TIE;
-				ctx.fillRect(x, y, Math.max(0, part - 2), SHARE_H - 6);
-				const text = `${n.toLocaleString()} read${n === 1 ? '' : 's'}`;
-				if (ctx.measureText(text).width < part - 10) {
-					ctx.fillStyle = '#0b0d12';
-					ctx.fillText(text, x + 5, y + (SHARE_H - 6) / 2 + 0.5);
-				}
-				x += part;
-			});
-		}
-
 		// Gutter labels.
 		ctx.fillStyle = theme.gutter;
 		ctx.fillRect(0, 0, GUTTER, height);
@@ -1982,6 +1992,7 @@
 		}
 		if (splitRows.length) {
 			// Each group of split reads: its haplotype's colour down the gutter.
+			const allReads = Math.max(1, pile.groupReads.reduce((a, b) => a + b, 0));
 			ctx.save();
 			ctx.beginPath();
 			ctx.rect(0, READS_TOP, GUTTER, height - READS_TOP);
@@ -1990,16 +2001,26 @@
 				const y = READS_TOP + groupTops.tops[g] - GROUP_H - scrollY;
 				ctx.fillStyle = g < splitRows.length ? splitColor(g) : SPLIT_TIE;
 				ctx.fillRect(GUTTER - 4, y + 1, 3, GROUP_H + n * rowH);
+				// A group is named by its colour, matching its haplotype row above: here,
+				// how many reads fit it best, and their share as a small bar.
+				const reads = pile.groupReads[g] ?? 0;
 				ctx.fillStyle = theme.gutterText;
-				// A group is named by its colour, matching its haplotype row above.
-				if (g >= splitRows.length) ctx.fillText('either', GUTTER - 8, y + GROUP_H / 2);
+				ctx.font = '600 10px ui-sans-serif, system-ui, sans-serif';
+				ctx.fillText(`${reads.toLocaleString()} read${reads === 1 ? '' : 's'}`, GUTTER - 8, y + GROUP_H / 2);
+				const bw = 48;
+				const bx = GUTTER - 8 - bw;
+				ctx.fillStyle = lightMode ? 'rgba(0,0,0,0.12)' : 'rgba(255,255,255,0.14)';
+				ctx.fillRect(bx, y + GROUP_H, bw, 4);
+				ctx.fillStyle = g < splitRows.length ? splitColor(g) : SPLIT_TIE;
+				ctx.fillRect(bx, y + GROUP_H, Math.max(reads ? 2 : 0, (reads / allReads) * bw), 4);
+				if (g >= splitRows.length) {
+					ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
+					ctx.fillStyle = theme.gutterText;
+					ctx.fillText('either', GUTTER - 8, y + GROUP_H + 13);
+				}
 			});
 			ctx.restore();
 		} else 		ctx.fillText('reads', GUTTER - 6, READS_TOP + 8);
-		if (splitRows.length) {
-			ctx.fillStyle = theme.gutterText;
-			ctx.fillText('reads fit', GUTTER - 6, READS_TOP - SHARE_H / 2 - 1);
-		}
 		drawnKey = wantKey;
 	}
 
@@ -2253,20 +2274,6 @@
 			if (e.shiftKey) picked.length || hap.isReference ? togglePick(hap) : compareTo(hap);
 			return;
 		}
-		if (splitRows.length && pile && py >= READS_TOP - SHARE_H && py < READS_TOP && px >= GUTTER) {
-			// The share strip: scroll to the group clicked.
-			const all = Math.max(1, pile.groupReads.reduce((a, b) => a + b, 0));
-			let x = GUTTER + 6;
-			for (let g = 0; g < pile.groupReads.length; g++) {
-				x += (pile.groupReads[g] / all) * (matrixW - 12);
-				if (px < x || g === pile.groupReads.length - 1) {
-					scrollY = Math.max(0, groupTops.tops[g] - GROUP_H);
-					clamp();
-					break;
-				}
-			}
-			return;
-		}
 		if (py >= RULER_H - NODE_H && py < RULER_H + REF_H) {
 			const b = blockAt(px);
 			if (b) onNodeFlash?.(b.segId);
@@ -2461,6 +2468,19 @@
 							</div>
 							<div class="set-sec">
 								<div class="set-group">Reads</div>
+								<div class="set-sub" style="margin:0.1rem 0 0.15rem">Bases shown, on reads and haplotype rows</div>
+								<label class="set-row">
+									<input type="radio" name="pile-bases" checked={readBases === 'novel'} onchange={() => (readBases = 'novel')} />
+									<span>Only novel<span class="set-sub">Where a read differs from the graph.</span></span>
+								</label>
+								<label class="set-row">
+									<input type="radio" name="pile-bases" checked={readBases === 'alt'} onchange={() => (readBases = 'alt')} />
+									<span>All alts<span class="set-sub">Also every base on a node off the reference.</span></span>
+								</label>
+								<label class="set-row">
+									<input type="radio" name="pile-bases" checked={readBases === 'all'} onchange={() => (readBases = 'all')} />
+									<span>All<span class="set-sub">Every base, the reference's too.</span></span>
+								</label>
 								<label class="set-row set-inline">
 									<span>Hide reads below MAPQ</span>
 									<select bind:value={minMapq}>
