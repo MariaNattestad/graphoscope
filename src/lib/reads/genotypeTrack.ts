@@ -569,8 +569,7 @@ export function fitAllele(
 }
 
 /**
- * Where a record's allele is drawn: the one placement the pileup draws and the
- * graph view's call dot follows. A record that names its allele's nodes (a walk)
+ * Where a record's allele is drawn: the one placement the pileup draws. A record that names its allele's nodes (a walk)
  * is drawn on them when they spell its bases on the columns; any other allele is
  * fitted onto the columns with its own bases (fitAllele), never left of POS.
  */
@@ -597,22 +596,4 @@ export function placeRecordAllele(
 		onWalk ??
 		placeAllele(blocks, edges, site, seq, { search: false })
 	);
-}
-
-/** The nodes off the reference an allele's placement is drawn on: each block
- * whose columns it runs through and does not delete. */
-export function altNodesOf(p: AllelePlacement, blocks: TrackBlock[]): string[] {
-	if (p.how !== 'graph' && p.how !== 'record') return [];
-	const gone = new Set<number>();
-	for (const [a, b] of p.dels) for (let c = a; c < b; c++) gone.add(c);
-	const out: string[] = [];
-	for (const b of blocks) {
-		if (b.isBackbone) continue;
-		const hit = p.spans.some(([x, y]) => {
-			for (let c = Math.max(x, b.colStart); c < Math.min(y, b.colStart + b.bpLen); c++) if (!gone.has(c)) return true;
-			return false;
-		});
-		if (hit) out.push(b.segId);
-	}
-	return out;
 }

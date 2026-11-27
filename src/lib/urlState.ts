@@ -189,6 +189,13 @@ export const PARAMS: ParamDoc[] = [
 			'How a call is drawn. `record` (default): exactly as its VCF record states it, on the nodes the record names or at its own position as REF and ALT write the change. `graph`: moved onto a path of the graph that spells the same sequence, when one is found, so the same variant from two callers lines up.'
 	},
 	{
+		name: 'haps',
+		pages: ['experimental'],
+		values: 'walk,walk,…',
+		description:
+			'The pileup\'s haplotype rows picked to compare the reads to, by walk name (`#ref` for the reference), comma-separated, up to four. One haplotype: the reads are split between it and the reference; several: between them, each read with the one it fits best. A row not in the window is skipped.'
+	},
+	{
 		name: 'call',
 		pages: ['experimental'],
 		values: 'contig:position',
@@ -323,6 +330,8 @@ export interface GraphViewParams {
 	columns?: 'graph' | 'reference';
 	/** How calls are drawn: as written, or on the graph's alleles. */
 	callview?: 'record' | 'graph';
+	/** The pileup's haplotype rows picked to compare the reads to, by walk name. */
+	haps?: string[];
 	/** A variant call to point at, by its record's CHROM and POS. */
 	call?: { contig: string; pos: number };
 	marks: Mark[];
@@ -404,6 +413,13 @@ export function parseParams(p: URLSearchParams, page: ParamPage): ParsedParams {
 		const c = v.toLowerCase();
 		if (c === 'record' || c === 'graph') graph.callview = c;
 		else bad('callview', v, 'record or graph');
+	}
+	if (known.has('haps') && (v = one('haps'))) {
+		const keys = v
+			.split(',')
+			.map((k) => k.trim())
+			.filter(Boolean);
+		if (keys.length) graph.haps = keys.slice(0, 4);
 	}
 	if (known.has('call') && (v = one('call'))) {
 		const m = /^([^:]+):([\d,]+)$/.exec(v.trim());

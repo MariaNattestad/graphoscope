@@ -47,7 +47,7 @@
 	const paramPage = $derived(experimental ? 'experimental' : 'locus');
 	/** Parameters only /experimental reads: a link to `/` with any of them is
 	 * forwarded there, so an old link to a sample still opens it. */
-	const SAMPLE_PARAMS = ['dataset', 'db', 'reads', 'calls', 'coverage', 'sample', 'pileup', 'squish', 'readcolor', 'columns', 'call', 'callview', 'depth'];
+	const SAMPLE_PARAMS = ['dataset', 'db', 'reads', 'calls', 'coverage', 'sample', 'pileup', 'squish', 'readcolor', 'columns', 'call', 'callview', 'haps', 'depth'];
 
 	let client: GbzClient | null = null;
 

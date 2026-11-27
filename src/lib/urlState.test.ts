@@ -155,6 +155,7 @@ describe('parseParams', () => {
 		expect(parse('call=here', 'experimental').warnings[0]).toMatch(/contig:position/);
 		expect(parse('callview=graph', 'experimental').graph.callview).toBe('graph');
 		expect(parse('callview=best', 'experimental').warnings[0]).toMatch(/record or graph/);
+		expect(parse('haps=%23ref,HG00733%231', 'experimental').graph.haps).toEqual(['#ref', 'HG00733#1']);
 		expect(parse('columns=igv', 'experimental').warnings[0]).toMatch(/graph or reference/);
 		expect(parse('layout=strands&gene=SMN1', 'experimental').warnings).toEqual([]);
 		expect(parse('dataset=https://h/d.json').warnings[0]).toMatch(/only applies to the \/experimental page/);

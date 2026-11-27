@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { altNodesOf, blockEdges, fitAllele, placeRecordAllele, type TrackBlock } from './genotypeTrack';
+import { blockEdges, fitAllele, placeRecordAllele, type TrackBlock } from './genotypeTrack';
 
 // The reference AAAT CCGGG, and a node TTATTA off it between T and C (an insertion).
 function graph() {
@@ -167,7 +167,7 @@ describe('fitAllele', () => {
 	});
 });
 
-describe('placeRecordAllele and altNodesOf', () => {
+describe('placeRecordAllele', () => {
 	// chr20:5,749,565: T A T T with an alt T that replaces the A (entered from the
 	// first T, rejoining at the second), laid out after the A.
 	function bubble() {
@@ -189,11 +189,13 @@ describe('placeRecordAllele and altNodesOf', () => {
 		const { blocks, edges, colSeq } = bubble();
 		// A>AT at the A (column 3), the record's site A plus the next T.
 		const p = placeRecordAllele(blocks, edges, { c0: 3, c1: 5, refSeq: 'AT' }, 'ATT', { anchor: 3, colSeq });
-		expect(altNodesOf(p, blocks)).toEqual([]);
+		// Not through the alt T (column 4): the T goes in after the A.
+		expect(p.spans.some(([a, b]) => a <= 4 && 4 < b)).toBe(false);
 	});
 	it('puts the A>T change on the alt T', () => {
 		const { blocks, edges, colSeq } = bubble();
 		const p = placeRecordAllele(blocks, edges, { c0: 2, c1: 5, refSeq: 'TAT' }, 'TTT', { anchor: 3, colSeq });
-		expect(altNodesOf(p, blocks)).toEqual(['alt']);
+		expect(p.how).toBe('graph');
+		expect(p.spans.some(([a, b]) => a <= 4 && 4 < b)).toBe(true);
 	});
 });

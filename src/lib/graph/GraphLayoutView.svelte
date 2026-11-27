@@ -7,6 +7,7 @@
 	// dense subgraph never freezes the tab. Graph simplification happens upstream,
 	// so this component just lays out and draws whatever graph it's given.
 	import { onDestroy, untrack } from 'svelte';
+	import { pngWithText } from '../pngText';
 	import { gfaStats, type Gfa } from '../gfa';
 	import { SITES_DEFAULT, SITES_STEPS } from '../gbzClient';
 	import { limits } from '../limits.svelte';
@@ -535,6 +536,8 @@
 	let pileupColumns = $state<'graph' | 'reference'>(untrack(() => initialView.columns) ?? 'graph');
 	/** How calls are drawn: as their records state them, or moved onto the graph's alleles. */
 	let callDraw = $state<'record' | 'graph'>(untrack(() => initialView.callview) ?? 'graph');
+	/** The pileup's haplotype rows picked to compare the reads to (`haps=`). */
+	let pileupPicks = $state<string[]>(untrack(() => initialView.haps) ?? []);
 	const foldBp = $derived(showingAllNodes ? 0 : Math.max(50, sitesThreshold));
 	const readsTrack = $derived(
 		sample?.reads
@@ -713,8 +716,18 @@
 	// 1. node walks (INFO AT) that spell exactly its REF and ALT: on those nodes;
 	// 2. a graph place (INFO GRAPH): there;
 	// 3. a position on a gRef `_alt` contig: on the node at that position;
-	// 4. a position on the reference: on the reference walk (`byPosition`; in the
-	//    graph view these are drawn in the band under the graph).
+	// 4. a CHROM that is a node of the graph: at POS on that node;
+	// 5. a position on the reference: on the reference walk (`byPosition`).
+	// That is where the pileup draws them. In the graph view, only records of 3
+	// and 4 (and a call table's calls, which name nodes) get a dot on the graph:
+	// every record whose CHROM is the reference is drawn in its caller's row of
+	// the band under the graph.
+	/** A CHROM that names a node of the graph (not the reference, not a gRef contig). */
+	function nodeContig(contig: string): boolean {
+		return contig !== locusWindow?.contig && !isAltContig(contig) && origLen(contig) != null;
+	}
+	/** Records placed on the graph in the graph view: a gRef `_alt` contig, or a node. */
+	const onGraphRecord = (contig: string) => isAltContig(contig) || nodeContig(contig);
 	const vcfOnGraph = $derived.by(() => {
 		const calls: GraphCall[] = [];
 		const keys = new Set<string>();
@@ -735,7 +748,22 @@
 					}
 				}
 			}
-			if (!c && !alt) c = vcfPositionCall(v, refAt);
+			const onNode = !alt && !c && nodeContig(v.contig);
+			if (onNode) {
+				const len = origLen(v.contig) ?? 0;
+				if (v.pos >= 1 && v.pos - 1 + v.ref.length <= len)
+					c = vcfExactCall(
+						{
+							...v,
+							at: {
+								start: { node: v.contig, orient: '+', offset: v.pos - 1 },
+								end: { node: v.contig, orient: '+', offset: v.pos - 1 + v.ref.length - 1 }
+							}
+						},
+						origBase
+					);
+			}
+			if (!c && !alt && !onNode) c = vcfPositionCall(v, refAt);
 			if (!c) continue;
 			if (v.set != null) c.set = v.set;
 			calls.push(c);
@@ -743,14 +771,9 @@
 		}
 		return { calls, keys };
 	});
-	/** Call sets (by index) with records placed by a reference position: those
-	 * records are drawn in the band under the graph. */
-	const refOnlySets = $derived(
-		new Set(vcfOnGraph.calls.filter((c) => c.vcf?.byPosition).map((c) => c.set ?? 0))
-	);
 	/** The call sets with dots on the graph, in order: each has a lane of its own. */
 	const graphSets = $derived(
-		callSets.filter((s) => vcfOnGraph.calls.some((c) => (c.set ?? 0) === s.index && !c.vcf?.byPosition))
+		callSets.filter((s) => vcfOnGraph.calls.some((c) => (c.set ?? 0) === s.index && !!c.vcf && onGraphRecord(c.vcf.contig)))
 	);
 	const vcfGraphCalls = $derived(vcfOnGraph.calls);
 	const siteCalls = $derived(
@@ -783,43 +806,25 @@
 			inspectorDismissed = false;
 		});
 	});
-	/** Each call the pileup draws → the nodes off the reference its alternate
-	 * alleles are drawn on there (ids in the full graph). */
-	let pileAlleleNodes = $state.raw<Map<string, string[]>>(new Map());
-	/**
-	 * The drawn node a call's dot goes on: the first node off the reference that
-	 * the pileup draws its alternate allele on, as the graph view draws it. One
-	 * placement for both views: a call the pileup does not draw (outside its
-	 * stretch, or with the pileup closed), or draws on the reference, has its
-	 * dot on the reference at the site's start.
-	 */
-	function alleleNode(c: (typeof siteCalls)[number]): string | null {
-		if (!pileupOpen) return null;
-		for (const id of pileAlleleNodes.get(c.call.key) ?? []) {
-			const shown = gfa.segments.has(id) ? id : fullToShown.get(id);
-			if (shown && !refCoords.has(shown)) return shown;
-		}
-		return null;
-	}
 	const canvasCalls = $derived.by((): CanvasCall[] =>
-		siteCalls.filter((c) => !c.call.vcf?.byPosition).map((c) => {
-			const own = alleleNode(c);
-			return {
-			key: c.call.key,
-			seg: own ?? c.seg,
-			frac: own ? 0.5 : (c.segOffset + 0.5) / Math.max(1, gfa.segments.get(c.seg)?.length ?? 1),
-			// A site wider than an SNV with its two flanking bases is drawn at its length.
-			end:
-				!own && c.endSeg && c.refSeq.length > 3
-					? { seg: c.endSeg, frac: (c.endSegOffset + 0.5) / Math.max(1, gfa.segments.get(c.endSeg)?.length ?? 1) }
-					: undefined,
-			hom: c.hom,
-			novel: c.novel,
-			label: callSets.length > 1 ? `${callSets.find((s) => s.index === (c.call.set ?? 0))?.name ?? ''}: ${c.label}` : c.label,
-			lane: callSets.length > 1 ? Math.max(0, graphSets.findIndex((s) => s.index === (c.call.set ?? 0))) : undefined,
-			tint: callSets.length > 1 ? callSetColor(c.call.set ?? 0) : undefined
-		};
-		})
+		siteCalls
+			.filter((c) => !c.call.vcf || onGraphRecord(c.call.vcf.contig))
+			.map((c) => ({
+				key: c.call.key,
+				seg: c.seg,
+				// At the record's position on its node.
+				frac: (c.segOffset + 0.5) / Math.max(1, gfa.segments.get(c.seg)?.length ?? 1),
+				// A site wider than an SNV with its two flanking bases is drawn at its length.
+				end:
+					c.endSeg && c.refSeq.length > 3
+						? { seg: c.endSeg, frac: (c.endSegOffset + 0.5) / Math.max(1, gfa.segments.get(c.endSeg)?.length ?? 1) }
+						: undefined,
+				hom: c.hom,
+				novel: c.novel,
+				label: callSets.length > 1 ? `${callSets.find((s) => s.index === (c.call.set ?? 0))?.name ?? ''}: ${c.label}` : c.label,
+				lane: callSets.length > 1 ? Math.max(0, graphSets.findIndex((s) => s.index === (c.call.set ?? 0))) : undefined,
+				tint: callSets.length > 1 ? callSetColor(c.call.set ?? 0) : undefined
+			}))
 	);
 	// Calls from an ordinary VCF: in reference coordinates, drawn in a band along the
 	// reference rather than on the graph's nodes.
@@ -828,19 +833,22 @@
 	// caller's VCF beside graph callers'): the caller said nothing about nodes, so
 	// in the graph view its calls stay off them, in the band. The pileup still
 	// gives it a row, drawn outlined.
-	const byPositionKeys = $derived(
-		new Set(vcfOnGraph.calls.filter((c) => c.vcf?.byPosition).map((c) => c.key.replace(/^vcf:/, '')))
-	);
 	const refVariants = $derived.by(() => {
 		if (!sample?.vcf) return null;
-		const rest = (sample.vcf.variants ?? []).filter(
-			(v) =>
-				!isAltContig(v.contig) &&
-				!hiddenSets.has(v.set ?? 0) &&
-				(byPositionKeys.has(v.key) || !vcfOnGraph.keys.has(v.key))
-		);
-		return rest.length === 0 && vcfOnGraph.keys.size > 0 ? null : rest;
+		return (sample.vcf.variants ?? []).filter((v) => !hiddenSets.has(v.set ?? 0) && !onGraphRecord(v.contig));
 	});
+	/** Call sets (by index) with records on the reference: drawn in the band under the graph. */
+	const refOnlySets = $derived(
+		new Set((refVariants ?? []).map((v) => v.set ?? 0))
+	);
+	/** The band's rows: one per caller with records on the reference, in the call sets' order. */
+	const refVariantRows = $derived(
+		callSets.length > 1
+			? callSets
+					.filter((s) => !hiddenSets.has(s.index))
+					.map((s) => ({ set: s.index, label: s.name, color: callSetColor(s.index) }))
+			: [{ set: null as number | null, label: sample?.vcf?.sample ? `VCF · ${sample.vcf.sample}` : 'VCF', color: null as string | null }]
+	);
 	let selectedVariantKey = $state<string | null>(null);
 	const selectedVariant = $derived(
 		selectedVariantKey ? (refVariants?.find((v) => v.key === selectedVariantKey) ?? null) : null
@@ -2302,6 +2310,7 @@
 			readcolor: pileupReadColor === 'ref' ? null : pileupReadColor,
 			columns: pileupColumns === 'graph' ? null : pileupColumns,
 			callview: callDraw === 'graph' ? null : callDraw,
+			haps: pileupPicks.length ? pileupPicks.join(',') : null,
 			depth: showDepth ? null : '0',
 			select: selected,
 			pin: pinsApplied ? (pinnedKeys.length ? pinnedKeys.map(pinName) : null) : (initialView.pin ?? null),
@@ -2592,16 +2601,49 @@
 		}
 	}
 
+	/** The pileup's drawing for a PNG, while it is open. */
+	let pileupApi = $state<{ renderImage: (scale: number) => HTMLCanvasElement | null } | null>(null);
 	function exportImage() {
 		const win = locusWindow;
 		const base = win ? `${win.contig}_${win.start + 1}-${win.end}` : 'graphoscope-graph';
 		// The PNG carries the link that reproduces it; the address bar is kept in sync
 		// with every view setting, so the current URL is that link.
-		canvasApi?.exportImage(`${base}.png`, {
+		const meta = {
 			Source: window.location.href,
 			Software: 'Graphoscope',
 			...(locusLabel ? { Title: locusLabel } : {})
-		});
+		};
+		const pile = pileupOpen ? pileupApi : null;
+		if (!pile) {
+			canvasApi?.exportImage(`${base}.png`, meta);
+			return;
+		}
+		// Graph and pileup, as on screen: one above the other in one PNG.
+		const scale = 3;
+		const parts = [canvasApi?.renderImage(scale), pile.renderImage(scale)].filter((c): c is HTMLCanvasElement => !!c);
+		if (parts.length === 0) return;
+		const gap = 6 * scale;
+		const out = document.createElement('canvas');
+		out.width = Math.max(...parts.map((c) => c.width));
+		out.height = parts.reduce((h, c) => h + c.height, 0) + gap * (parts.length - 1);
+		const ctx = out.getContext('2d');
+		if (!ctx) return;
+		ctx.fillStyle = lightMode ? '#ffffff' : '#0b0d12';
+		ctx.fillRect(0, 0, out.width, out.height);
+		let y = 0;
+		for (const c of parts) {
+			ctx.drawImage(c, 0, y);
+			y += c.height + gap;
+		}
+		const bin = atob(out.toDataURL('image/png').split(',')[1]);
+		const png = pngWithText(Uint8Array.from(bin, (ch) => ch.charCodeAt(0)), meta);
+		const url = URL.createObjectURL(new Blob([png as BlobPart], { type: 'image/png' }));
+		const link = document.createElement('a');
+		link.href = url;
+		link.download = `${base}.png`;
+		link.click();
+		setTimeout(() => URL.revokeObjectURL(url), 1000);
+		trackEvent('widget_interact', { widget: 'graph_layout', action: 'export_png_with_pileup' });
 	}
 
 	// Tooltip text for a hovered node, built from the fields the user has enabled.
@@ -3398,6 +3440,7 @@
 							else selectedCallKey = null;
 						}}
 						{refVariants}
+						{refVariantRows}
 						refVariantsColor={refOnlySets.size > 0 ? callSetColor([...refOnlySets][0]) : null}
 						refVariantColorOf={callSets.length > 1 ? (v) => callSetColor(v.set ?? 0) : null}
 						refVariantsLabel={refOnlySets.size > 0
@@ -3582,6 +3625,7 @@
 					></div>
 					<div class="msa-split-inner">
 						<PileupPanel
+							onReady={(api) => (pileupApi = api)}
 							gfa={msaGfa}
 							{referenceSample}
 							placed={readTrack?.placed ?? []}
@@ -3598,7 +3642,6 @@
 							hoverCallKey={graphHoverCall}
 							onHoverNode={(id) => (pileHoverSeg = id)}
 							onHoverCall={(k) => (pileHoverCall = k)}
-							onAlleleNodes={(m) => (pileAlleleNodes = m)}
 							onVisible={(v) => (pileVisible = v)}
 							onMatchGraph={pileupMatchGraph}
 							region={pileupRegion}
@@ -3612,6 +3655,7 @@
 							bind:readColor={pileupReadColor}
 							bind:columns={pileupColumns}
 							bind:callDraw
+							bind:picked={pileupPicks}
 							simplifyOff={simplifyOffCtl}
 							onClose={() => {
 								pileupOpen = false;

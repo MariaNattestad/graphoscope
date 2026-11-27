@@ -82,6 +82,8 @@
 	export interface CanvasApi {
 		/** Download the current view as a PNG, with `meta` embedded as text chunks. */
 		exportImage: (filename: string, meta?: Record<string, string>) => void;
+		/** The current view drawn at `scale` pixels per CSS pixel, on a canvas of its own. */
+		renderImage: (scale: number) => HTMLCanvasElement | null;
 		colorForSegment: (segId: string) => string;
 		/** Zoom so this stretch of reference fills the width. False when it can't
 		 * (no reference axis, or the range isn't on it). */
@@ -155,6 +157,7 @@
 		callHint,
 		onSelectCall,
 		refVariants = null,
+		refVariantRows = null,
 		pointCallKeys = null,
 		refVariantsLabel = 'VCF',
 		refVariantsColor = null,
@@ -283,6 +286,9 @@
 		 * between the reference axis and the gene track. Null draws no band; empty
 		 * draws the band with nothing in it. */
 		refVariants?: VcfVariant[] | null;
+		/** The band's rows, top to bottom: one per call set (`set` null: every
+		 * variant in one row), each with its label and colour. */
+		refVariantRows?: { set: number | null; label: string; color: string | null }[] | null;
 		/** Named at the band's left edge. */
 		/** Calls a link points at: each gets an arrow above its dot. */
 		pointCallKeys?: ReadonlySet<string> | null;
@@ -394,7 +400,8 @@
 	const geneBand = $derived(showGenes && genes.length > 0 ? GENE_BAND : 0);
 	// A VCF's variants, just above the gene track: on the same reference axis.
 	const VCF_BAND = 17;
-	const vcfBand = $derived(refVariants && refCoords && refCoords.size > 0 ? VCF_BAND : 0);
+	const vcfRows = $derived(refVariantRows?.length ? refVariantRows : [{ set: null, label: refVariantsLabel, color: refVariantsColor }]);
+	const vcfBand = $derived(refVariants && refCoords && refCoords.size > 0 ? VCF_BAND * vcfRows.length : 0);
 
 	let canvasEl: HTMLCanvasElement | undefined = $state();
 	let containerEl: HTMLDivElement | undefined = $state();
@@ -410,13 +417,22 @@
 	// Render the current view to a PNG at a higher pixel ratio (for figures), then
 	// restore the on-screen render. Both draws are synchronous, so the user never
 	// sees the high-res frame — the browser only paints the restored one.
-	function exportImage(filename: string, meta: Record<string, string> = {}) {
-		if (!canvasEl) return;
-		exportScale = 4;
+	function renderImage(scale: number): HTMLCanvasElement | null {
+		if (!canvasEl) return null;
+		exportScale = scale;
 		draw();
-		const dataUrl = canvasEl.toDataURL('image/png');
+		const out = document.createElement('canvas');
+		out.width = canvasEl.width;
+		out.height = canvasEl.height;
+		out.getContext('2d')?.drawImage(canvasEl, 0, 0);
 		exportScale = null;
 		draw();
+		return out;
+	}
+	function exportImage(filename: string, meta: Record<string, string> = {}) {
+		const img = renderImage(4);
+		if (!img) return;
+		const dataUrl = img.toDataURL('image/png');
 		// The PNG carries the link that reproduces it (see pngText.ts).
 		const bin = atob(dataUrl.slice(dataUrl.indexOf(',') + 1));
 		const png = pngWithText(Uint8Array.from(bin, (c) => c.charCodeAt(0)), meta);
@@ -2064,11 +2080,13 @@
 		if (anchors.length === 0) return;
 		const gx = (bp: number) => genomicToScreenX(bp, anchors);
 		const contig = anchors[0].coord.contig;
-		const top = height - geneBand - VCF_BAND;
-		// One thin line: the variants along it, the band's name over its left end.
-		const y = top + VCF_BAND / 2 + 0.5;
 		const R = 4.5;
 		const bg = lightMode ? '#ffffff' : '#0b0d12';
+		vcfRows.forEach((row, ri) => {
+		const rowVariants = row.set == null ? refVariants! : refVariants!.filter((v) => (v.set ?? 0) === row.set);
+		const top = height - geneBand - vcfBand + ri * VCF_BAND;
+		// One thin line per row: its caller's variants along it, its name over its left end.
+		const y = top + VCF_BAND / 2 + 0.5;
 		ctx.save();
 		ctx.beginPath();
 		ctx.rect(0, top, width, VCF_BAND);
@@ -2084,7 +2102,7 @@
 		const where = (v: VcfVariant) =>
 			`${contig}:${v.pos.toLocaleString()}`;
 		const points: { x: number; v: VcfVariant }[] = [];
-		for (const v of refVariants) {
+		for (const v of rowVariants) {
 			const VCF_COLOR = colorOf(v);
 			const s = Math.min(...v.alleles.map((a) => a.start));
 			const e = Math.max(...v.alleles.map((a) => a.end));
@@ -2183,7 +2201,7 @@
 		}
 
 		// The band's name, at its left edge.
-		const name = refVariants.length === 0 ? `${refVariantsLabel} · no variants here` : refVariantsLabel;
+		const name = rowVariants.length === 0 ? `${row.label} · no variants here` : row.label;
 		ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
 		ctx.textBaseline = 'middle';
 		ctx.textAlign = 'left';
@@ -2192,9 +2210,10 @@
 		ctx.globalAlpha = 0.85;
 		ctx.fillRect(0, top + 1, nameW + 12, VCF_BAND - 1);
 		ctx.globalAlpha = 1;
-		ctx.fillStyle = refVariantsColor ?? theme.geneLabel;
+		ctx.fillStyle = row.color ?? theme.geneLabel;
 		ctx.fillText(name, 6, y);
 		ctx.restore();
+		});
 	}
 
 	function findRefVariantAt(px: number, py: number): RefVariantHit | null {
@@ -2661,6 +2680,7 @@
 		activeCallKey;
 		hoverCallKey;
 		refVariants;
+		refVariantRows;
 		pointCallKeys;
 		activeRefVariantKey;
 		untrack(() => draw());
@@ -2697,7 +2717,7 @@
 
 	$effect(() => {
 		// Hand the parent the export API once the canvas exists.
-		if (canvasEl) onReady?.({ exportImage, colorForSegment: colorForChain, zoomToRange, isSettled, resetView });
+		if (canvasEl) onReady?.({ exportImage, renderImage, colorForSegment: colorForChain, zoomToRange, isSettled, resetView });
 	});
 
 	$effect(() => {

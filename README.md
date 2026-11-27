@@ -553,7 +553,7 @@ copy.
 
 The view is in the link too: `layout`, `theme`, `color`, `genes`, `labels`, `exits`,
 `simplify`, `view`, `range` (zoom), `select`, `pin`, `msa`, `mark`, `chrome` and
-`size`, and on `/experimental` also `depth`, `pileup`, `squish`, `readcolor` and `columns`. The address bar is rewritten as you change the view, the **Copy link**
+`size`, and on `/experimental` also `depth`, `pileup`, `squish`, `readcolor`, `columns`, `callview` and `haps` (the haplotype rows picked to compare the reads to). The address bar is rewritten as you change the view, the **Copy link**
 button copies it, and exported PNGs embed it as a `Source` text chunk. The full
 reference, written for AI agents, is [`static/llms.txt`](static/llms.txt) (served at
 `/llms.txt`); the parameters themselves are defined in `src/lib/urlState.ts`.

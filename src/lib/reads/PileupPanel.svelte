@@ -14,7 +14,7 @@
 	import type { PlacedRead } from './model';
 	import type { SiteCall } from './calls';
 	import { callSetColor } from './sample';
-	import { blockEdges, placeAllele, placeRecordAllele, altNodesOf, type AllelePlacement, type TrackBlock } from './genotypeTrack';
+	import { blockEdges, placeAllele, placeRecordAllele, type AllelePlacement, type TrackBlock } from './genotypeTrack';
 	import { revcomp } from './model';
 
 	let {
@@ -41,6 +41,7 @@
 		readColor = $bindable('ref'),
 		columns = $bindable('graph'),
 		callDraw = $bindable('graph'),
+		picked = $bindable([]),
 		onClose,
 		onNodeFlash,
 		onReadSelect,
@@ -51,7 +52,7 @@
 		onHoverExact,
 		pointCallKeys = null,
 		onHoverCall,
-		onAlleleNodes,
+		onReady,
 		onVisible,
 		onMatchGraph,
 		simplifyOff = null
@@ -104,6 +105,8 @@
 		 * moved onto a path of the graph that spells the same sequence, when one is
 		 * found, so the same variant from two callers lines up. */
 		callDraw?: 'record' | 'graph';
+		/** Haplotype rows (keys: walk names, `#ref`) picked to compare the reads to. */
+		picked?: string[];
 		onClose?: () => void;
 		/** A node column was clicked; flash it in the graph. */
 		onNodeFlash?: (segId: string) => void;
@@ -123,9 +126,8 @@
 		/** Calls a link points at: each gets an arrow over its marker. */
 		pointCallKeys?: ReadonlySet<string> | null;
 		onHoverCall?: (key: string | null) => void;
-		/** Every call drawn here → the nodes off the reference (ids in `gfa`) its
-		 * alternate alleles are drawn on; none when they stay on the reference. */
-		onAlleleNodes?: (byCall: Map<string, string[]>) => void;
+		/** The panel's drawing for a PNG export, once its canvas is there. */
+		onReady?: (api: { renderImage: (scale: number) => HTMLCanvasElement | null }) => void;
 		/** What is on screen, and what the window holds off screen. */
 		onVisible?: (v: { segs: Set<string>; calls: Set<string>; windowSegs: Set<string>; windowCalls: Set<string> }) => void;
 		/** Move the window to what the graph view shows. */
@@ -282,7 +284,6 @@
 	// (right-click a row). A window without the picked row falls back to it.
 	// Shift-click picks several: the reads are then split between the picked rows,
 	// each read with the one it fits best.
-	let picked = $state<string[]>([]);
 	const pickedRows = $derived(hapRows.filter((r) => picked.includes(r.key)));
 	// Picking a haplotype groups the reads at once: with one picked, between it and
 	// the reference. There is no state of one row picked alone.
@@ -740,10 +741,7 @@
 				band.site.alleles.some(
 					(a, ai) => !isRef[ai] && placed2[ai].how === 'record' && placeAllele(tb, edges, site, turn(a.seq)).how === 'graph'
 				);
-			// The nodes off the reference its alternate alleles are drawn on: the
-			// graph view puts the call's dot on the first of them.
-			const altNodes = band.flip ? [] : fullPlaced.flatMap((p, i) => (isRef[i] ? [] : altNodesOf(p, tb)));
-			return { band, copies, fullPlaced, lo, hi, hot, hotLo, hotHi, order, isRef, phased, sameAsPath, altNodes, lane: 0 };
+			return { band, copies, fullPlaced, lo, hi, hot, hotLo, hotHi, order, isRef, phased, sameAsPath, lane: 0 };
 		});
 		// Records of one caller that change the same bases go on further rows.
 		const ends = new Map<number, number[]>();
@@ -757,17 +755,6 @@
 			t.lane = lane;
 		}
 		return tracks;
-	});
-
-	// Tell the graph view where each call's alleles are drawn here, so its dot
-	// goes on the same node: one placement for both views.
-	$effect(() => {
-		const m = new Map<string, string[]>();
-		for (const t of genoTracks) {
-			const k = t.band.site.call.key;
-			m.set(k, [...(m.get(k) ?? []), ...t.altNodes]);
-		}
-		untrack(() => onAlleleNodes?.(m));
 	});
 
 	/** What each call's marker covers: the columns where a called copy leaves the reference. */
@@ -843,30 +830,82 @@
 	const MAX_LEVEL = 3;
 	const nodeGraph = $derived.by(() => {
 		const level = new Map<string, number>();
-		if (!grid || !ok || !gfa) return { level, edges: [] as [number, number][], top: 0 };
+		if (!grid || !ok || !gfa) return { level, edges: [] as [number, number, boolean][], top: 0 };
 		const blocks = grid.blocks;
-		const adj = blockEdges(blocks as unknown as TrackBlock[], gfa.links);
+		const at = new Map(blocks.map((b, i) => [b.segId, i]));
+		// The graph's links, both ways. Two drawn nodes are joined by an edge when a
+		// link joins them, or a run of nodes not drawn here does (dashed, `hidden`).
+		const links = new Map<string, string[]>();
+		const add = (x: string, y: string) => {
+			const l = links.get(x);
+			if (l) l.push(y);
+			else links.set(x, [y]);
+		};
+		for (const l of gfa.links) {
+			add(l.from, l.to);
+			add(l.to, l.from);
+		}
 		const nbr: number[][] = blocks.map(() => []);
-		const edges: [number, number][] = [];
-		adj.forEach((out, a) =>
-			out.forEach((b) => {
-				nbr[a].push(b);
-				nbr[b].push(a);
-				edges.push([a, b]);
-			})
-		);
-		// Levels: steps from the reference, over the edges in the window.
+		const edges: [number, number, boolean][] = [];
+		const seen = new Set<string>();
+		const join = (a: number, b: number, hidden: boolean) => {
+			const [x, y] = blocks[a].colStart < blocks[b].colStart ? [a, b] : [b, a];
+			const k = `${x}:${y}`;
+			if (a === b || seen.has(k)) return;
+			seen.add(k);
+			nbr[a].push(b);
+			nbr[b].push(a);
+			edges.push([x, y, hidden]);
+		};
+		blocks.forEach((b, a) => {
+			for (const n of links.get(b.segId) ?? []) {
+				const j = at.get(n);
+				if (j != null) {
+					join(a, j, false);
+					continue;
+				}
+				// Through nodes not drawn here, up to a few dozen of them.
+				const visited = new Set([b.segId, n]);
+				let front = [n];
+				for (let step = 0; step < 40 && front.length; step++) {
+					const next: string[] = [];
+					for (const x of front)
+						for (const y of links.get(x) ?? []) {
+							if (visited.has(y)) continue;
+							visited.add(y);
+							const k = at.get(y);
+							if (k != null) join(a, k, true);
+							else next.push(y);
+						}
+					front = next.slice(0, 200);
+				}
+			}
+		});
+		// Levels, left to right: a node off the reference one level up from it. At
+		// a fork off such a node, the branch most haplotypes take stays on its
+		// level and the others go one up, so an insertion with small bubbles in it
+		// is one row with those bubbles' alleles above it.
+		const support = blocks.map((_, i) => grid.rows.reduce((n, r) => n + (r.cells[i] != null ? r.multiplicity : 0), 0));
+		const rightOf = blocks.map(() => [] as number[]);
+		const leftOf = blocks.map(() => [] as number[]);
+		for (const [x, y] of edges) {
+			rightOf[x].push(y);
+			leftOf[y].push(x);
+		}
+		const main = (from: number[]) => from.reduce((m, j) => (m < 0 || support[j] > support[m] ? j : m), -1);
 		const lv = blocks.map((b) => (b.isBackbone ? 0 : Infinity));
-		let queue = blocks.map((_, i) => i).filter((i) => lv[i] === 0);
-		while (queue.length) {
-			const next: number[] = [];
-			for (const a of queue)
-				for (const b of nbr[a])
-					if (lv[b] > lv[a] + 1) {
-						lv[b] = lv[a] + 1;
-						next.push(b);
-					}
-			queue = next;
+		const order = blocks.map((_, i) => i).sort((x, y) => blocks[x].colStart - blocks[y].colStart);
+		for (const i of order) {
+			if (blocks[i].isBackbone) continue;
+			for (const a of leftOf[i]) {
+				const l = blocks[a].isBackbone ? 1 : lv[a] + (main(rightOf[a]) === i ? 0 : 1);
+				lv[i] = Math.min(lv[i], l);
+			}
+		}
+		// A node entered only from the right (or not at all) takes its level from there.
+		for (const i of [...order].reverse()) {
+			if (blocks[i].isBackbone || Number.isFinite(lv[i])) continue;
+			for (const a of rightOf[i]) if (Number.isFinite(lv[a])) lv[i] = Math.min(lv[i], blocks[a].isBackbone ? 1 : lv[a]);
 		}
 		let top = 0;
 		blocks.forEach((b, i) => {
@@ -1226,11 +1265,29 @@
 	/** The haplotype row the reads are compared to. */
 	const compareFill = $derived(lightMode ? '#6b7280' : '#b6bdc9');
 
+	// Non-null only while the panel is drawn for a PNG, at this pixel ratio.
+	let exportScale: number | null = null;
+	/** The panel's view drawn at `scale` pixels per CSS pixel, on a canvas of its own. */
+	function renderImage(scale: number): HTMLCanvasElement | null {
+		if (!canvasEl) return null;
+		exportScale = scale;
+		draw();
+		const out = document.createElement('canvas');
+		out.width = canvasEl.width;
+		out.height = canvasEl.height;
+		out.getContext('2d')?.drawImage(canvasEl, 0, 0);
+		exportScale = null;
+		draw();
+		return out;
+	}
+	$effect(() => {
+		if (canvasEl) untrack(() => onReady?.({ renderImage }));
+	});
 	function draw() {
 		if (!canvasEl) return;
 		const ctx = canvasEl.getContext('2d');
 		if (!ctx) return;
-		const dpr = window.devicePixelRatio || 1;
+		const dpr = exportScale ?? (window.devicePixelRatio || 1);
 		if (canvasEl.width !== Math.round(width * dpr) || canvasEl.height !== Math.round(height * dpr)) {
 			canvasEl.width = Math.round(width * dpr);
 			canvasEl.height = Math.round(height * dpr);
@@ -1385,16 +1442,15 @@
 			ctx.clip();
 			ctx.strokeStyle = lightMode ? '#334155' : '#cbd5e1';
 			ctx.lineWidth = 1;
-			ctx.beginPath();
-			for (const [a, b] of nodeGraph.edges) {
+			const path = (a: number, b: number) => {
 				const A = grid.blocks[a];
 				const B = grid.blocks[b];
-				if (Math.max(A.colStart + A.bpLen, B.colStart + B.bpLen) < c0 || Math.min(A.colStart, B.colStart) > c1) continue;
+				if (Math.max(A.colStart + A.bpLen, B.colStart + B.bpLen) < c0 || Math.min(A.colStart, B.colStart) > c1) return;
 				const la = nodeGraph.level.get(A.segId) ?? 0;
 				const lb = nodeGraph.level.get(B.segId) ?? 0;
 				const xa = XE(A.colStart + A.bpLen);
 				const xb = X(B.colStart);
-				if (la === lb && Math.abs(xb - xa) < 3) continue;
+				if (la === lb && Math.abs(xb - xa) < 3) return;
 				const ya = yMid(la);
 				const yb = yMid(lb);
 				// Up out of one node and over whatever lies between, down into the
@@ -1402,8 +1458,15 @@
 				const yTop = Math.min(ya, yb) - (la === lb ? LEVEL_H / 2 : 0);
 				ctx.moveTo(xa - 2, ya);
 				ctx.bezierCurveTo(xa + 3, yTop, xb - 3, yTop, xb + 2, yb);
+			};
+			// Solid: a link of the graph. Dashed: through nodes not drawn here.
+			for (const hidden of [false, true]) {
+				ctx.setLineDash(hidden ? [3, 2] : []);
+				ctx.beginPath();
+				for (const [a, b, h] of nodeGraph.edges) if (h === hidden) path(a, b);
+				ctx.stroke();
 			}
-			ctx.stroke();
+			ctx.setLineDash([]);
 			ctx.restore();
 		}
 		// A folded node, selected or under the pointer in the graph view: a bar under
