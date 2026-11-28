@@ -23,7 +23,7 @@ export interface ExampleLocus {
 	/** What the locus shows off, for the gallery's tag. */
 	shows?: 'nested' | 'phased' | 'sv' | 'dense';
 	/** A small diagram of the change, for the query menu; only loci with one
-	 * are offered there (four at most). */
+	 * are offered there (five at most). */
 	diagram?: 'deletion' | 'small-indels' | 'ref-odd' | 'nested-ins' | 'calls-in-ins';
 }
 
@@ -128,6 +128,7 @@ export const EXAMPLES: Example[] = [
 			},
 			{
 				label: 'A big insertion in a big insertion',
+				diagram: 'nested-ins',
 				locus: 'chr20:2241100-2241500',
 				shows: 'nested',
 				note: 'An insertion that has another insertion inside it, on some haplotypes. Three heterozygous calls sit on sequence GRCh38 does not have, written on the insertion’s own gRef contig, chr20_3198_alt. Shift-click two walks in the pileup to sort the reads by which one each fits.'

@@ -1530,7 +1530,7 @@
 			<div class="flow-loci">
 				<span class="ex-lbl">Places to look</span>
 				<div class="ex-cards">
-					{#each ex.loci.filter((l) => l.diagram).slice(0, 4) as l (l.label)}
+					{#each ex.loci.filter((l) => l.diagram).slice(0, 5) as l (l.label)}
 						<button
 							class="ex-card"
 							title={l.note}
@@ -2116,12 +2116,12 @@
 	}
 	.ex-cards {
 		display: grid;
-		grid-template-columns: repeat(4, minmax(0, 1fr));
+		grid-template-columns: repeat(5, minmax(0, 1fr));
 		gap: 0.4rem;
 	}
 	@media (max-width: 520px) {
 		.ex-cards {
-			grid-template-columns: repeat(2, minmax(0, 1fr));
+			grid-template-columns: repeat(3, minmax(0, 1fr));
 		}
 	}
 	.ex-card {
