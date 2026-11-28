@@ -16,7 +16,7 @@ import {
 import { LAYOUT_MODES } from './graph/layoutModes';
 import { COLOR_MODES } from './graph/colors';
 
-const parse = (qs: string, page: 'locus' | 'gfa' | 'experimental' | 'gfaidx' = 'locus') => parseParams(new URLSearchParams(qs), page);
+const parse = (qs: string, page: 'locus' | 'gfa' | 'gfaidx' = 'locus') => parseParams(new URLSearchParams(qs), page);
 
 describe('parseMark', () => {
 	it('reads coordinates with commas and a label', () => {
@@ -143,23 +143,23 @@ describe('parseParams', () => {
 		expect(parse('simplify=100', 'gfa').page.simplify).toBeUndefined();
 	});
 
-	it('takes sample parameters on /experimental only', () => {
-		expect(parse('dataset=https://h/d.json&pileup=1', 'experimental').warnings).toEqual([]);
-		const pile = parse('pileup=1&squish=1&readcolor=strand', 'experimental');
+	it('takes sample parameters on the locus browser', () => {
+		expect(parse('dataset=https://h/d.json&pileup=1', 'locus').warnings).toEqual([]);
+		const pile = parse('pileup=1&squish=1&readcolor=strand', 'locus');
 		expect(pile.warnings).toEqual([]);
 		expect(pile.graph.squish).toBe(true);
 		expect(pile.graph.readcolor).toBe('strand');
-		expect(parse('readcolor=rainbow', 'experimental').warnings[0]).toMatch(/ref or strand/);
-		expect(parse('columns=reference', 'experimental').graph.columns).toBe('reference');
-		expect(parse('call=chr20_622_alt:3', 'experimental').graph.call).toEqual({ contig: 'chr20_622_alt', pos: 3 });
-		expect(parse('call=chr20:36,396,348', 'experimental').graph.call).toEqual({ contig: 'chr20', pos: 36396348 });
-		expect(parse('call=here', 'experimental').warnings[0]).toMatch(/contig:position/);
-		expect(parse('callview=graph', 'experimental').graph.callview).toBe('graph');
-		expect(parse('callview=best', 'experimental').warnings[0]).toMatch(/record or graph/);
-		expect(parse('haps=%23ref,HG00733%231', 'experimental').graph.haps).toEqual(['#ref', 'HG00733#1']);
-		expect(parse('columns=igv', 'experimental').warnings[0]).toMatch(/graph or reference/);
-		expect(parse('layout=strands&gene=SMN1', 'experimental').warnings).toEqual([]);
-		expect(parse('dataset=https://h/d.json').warnings[0]).toMatch(/only applies to the \/experimental page/);
+		expect(parse('readcolor=rainbow', 'locus').warnings[0]).toMatch(/ref or strand/);
+		expect(parse('columns=reference', 'locus').graph.columns).toBe('reference');
+		expect(parse('call=chr20_622_alt:3', 'locus').graph.call).toEqual({ contig: 'chr20_622_alt', pos: 3 });
+		expect(parse('call=chr20:36,396,348', 'locus').graph.call).toEqual({ contig: 'chr20', pos: 36396348 });
+		expect(parse('call=here', 'locus').warnings[0]).toMatch(/contig:position/);
+		expect(parse('callview=graph', 'locus').graph.callview).toBe('graph');
+		expect(parse('callview=best', 'locus').warnings[0]).toMatch(/record or graph/);
+		expect(parse('haps=%23ref,HG00733%231', 'locus').graph.haps).toEqual(['#ref', 'HG00733#1']);
+		expect(parse('columns=igv', 'locus').warnings[0]).toMatch(/graph or reference/);
+		expect(parse('layout=strands&gene=SMN1', 'locus').warnings).toEqual([]);
+		expect(parse('dataset=https://h/d.json', 'gfa').warnings[0]).toMatch(/only applies to the locus browser/);
 	});
 
 	it('knows the /gfaidx page\'s own parameters, and keeps them off the others', () => {

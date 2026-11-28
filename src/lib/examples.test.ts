@@ -16,10 +16,10 @@ describe('examples', () => {
 		expect(exampleByDataset(`${EXAMPLES_BASE}/other.json`)).toBeUndefined();
 	});
 
-	it('links to /experimental with the dataset, sample, graph and locus', () => {
+	it('links to the locus browser with the dataset, sample, graph and locus', () => {
 		const ex = EXAMPLES[0];
 		const href = exampleHref('', ex, 'chr20:100-200');
-		expect(href.startsWith('/experimental?dataset=')).toBe(true);
+		expect(href.startsWith('/?dataset=')).toBe(true);
 		const q = new URLSearchParams(href.split('?')[1]);
 		expect(q.get('dataset')).toBe(exampleDatasetUrl(ex));
 		expect(q.get('sample')).toBe(ex.sampleName);

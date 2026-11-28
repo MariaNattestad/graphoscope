@@ -36,7 +36,7 @@
 </svelte:head>
 
 <main>
-	<p class="back"><a href="{base}/documentation">← Documentation</a> · <a href="{base}/experimental">Open a sample</a></p>
+	<p class="back"><a href="{base}/documentation">← Documentation</a> · <a href="{base}/">Open Graphoscope</a></p>
 	<h1>Reads and variants <span class="beta">Beta</span></h1>
 	<p class="beta-note">
 		<b>This is in beta.</b> Variant calling within a pangenome graph is still being actively developed, and so
@@ -132,7 +132,7 @@
 			<path d="M380 402 H408" class="line" marker-end="url(#ar)" />
 			<rect x="410" y="370" width="330" height="64" rx="10" class="box link" />
 			<text x="575" y="394" class="t b link-t">Graphoscope link</text>
-			<text x="575" y="412" class="t s link-t">/experimental?dataset=…/dataset.json&amp;locus=…</text>
+			<text x="575" y="412" class="t s link-t">/?dataset=…/dataset.json&amp;locus=…</text>
 		</svg>
 	</div>
 
@@ -396,7 +396,7 @@
 		</li>
 		<li>
 			<b>Open it.</b> In the query menu, under <i>Reads and variants</i>, choose <i>Your own files</i> and paste the manifest's URL in the last row, or link to it:
-			<pre>{base}/experimental?dataset=https://example.org/dataset.json&amp;locus=chr20:1559000-1562000</pre>
+			<pre>{base}/?dataset=https://example.org/dataset.json&amp;locus=chr20:1559000-1562000</pre>
 		</li>
 	</ol>
 

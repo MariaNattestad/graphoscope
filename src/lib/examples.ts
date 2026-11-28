@@ -1,4 +1,4 @@
-// The hosted example datasets of /experimental: a sample's reads and variant
+// The hosted example datasets for reads and variants: a sample's reads and variant
 // calls over an HPRC graph, each with a few loci picked to show one thing the
 // page can draw. One list feeds the example button and the locus cards in the
 // query menu, and the list on /documentation/hg003.
@@ -165,5 +165,5 @@ export function exampleByDataset(url: string): Example | undefined {
 /** A link that opens an example at a locus, with the pileup open. */
 export function exampleHref(base: string, ex: Example, locus: string = ex.locus): string {
 	const q = `dataset=${exampleDatasetUrl(ex)}&sample=${encodeURIComponent(ex.sampleName)}&ref=${ex.graph}&locus=${encodeURIComponent(locus).replace(/%3A/g, ':')}&pileup=1`;
-	return `${base}/experimental?${q}`;
+	return `${base}/?${q}`;
 }

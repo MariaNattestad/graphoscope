@@ -25,7 +25,7 @@
 	import { pageTitle } from '$lib/pageTitle';
 	import { parseGaf, type ParsedGaf } from '$lib/reads/gaf';
 	import { parseCalls, type GraphCall } from '$lib/reads/calls';
-	import { LISTED_EXAMPLES, exampleByDataset, exampleDatasetUrl, exampleHref, type Example, type ExampleLocus } from '$lib/examples';
+	import { LISTED_EXAMPLES, exampleByDataset, exampleDatasetUrl, type Example, type ExampleLocus } from '$lib/examples';
 	import { isVcfName } from '$lib/reads/vcf';
 	import { loadGrefSegs, readVcfContigs, readVcfWindow, type VcfInput } from '$lib/reads/vcfReader';
 	import { isAltContig, segsInWindow } from '$lib/gref';
@@ -42,12 +42,10 @@
 		type ParamPatch
 	} from '$lib/urlState';
 
-	// The locus browser, on two routes: `/` (the graph alone) and `/experimental`
-	// (the same, with a sample's reads and variant calls laid over it: beta).
-	let { experimental = false }: { experimental?: boolean } = $props();
-	const paramPage = $derived(experimental ? 'experimental' : 'locus');
-	/** Parameters only /experimental reads: a link to `/` with any of them is
-	 * forwarded there, so an old link to a sample still opens it. */
+	// The locus browser at `/`: an HPRC graph at a locus, and, when one is given,
+	// a sample's reads and variant calls laid over it (beta).
+	const paramPage = 'locus';
+	/** Parameters that describe a sample: dropped from the link when the sample is. */
 	const SAMPLE_PARAMS = ['dataset', 'db', 'reads', 'calls', 'coverage', 'sample', 'pileup', 'squish', 'readcolor', 'columns', 'call', 'callview', 'haps', 'depth'];
 
 	let client: GbzClient | null = null;
@@ -252,14 +250,14 @@
 
 	// A hosted example (src/lib/examples.ts): a sample's reads and calls over one of
 	// the HPRC graphs, opened on a locus picked to show something.
-	function loadExample(ex: Example, locus: string = ex.locus) {
+	function loadExample(ex: Example, locus: string = ex.locus, keepMenu = false) {
 		if (datasetUrl !== exampleDatasetUrl(ex)) hiddenSets = new Set();
 		datasetUrl = exampleDatasetUrl(ex);
 		datasetKey = '';
 		sampleName = ex.sampleName;
 		graphId = ex.graph;
 		locusText = locus;
-		run('example');
+		run('example', keepMenu);
 	}
 
 	/** The locus last queried: the pileup's reads are fetched inside it. */
@@ -727,25 +725,15 @@
 			if (Number.isFinite(ctx) && ctx >= 0) contextBp = ctx;
 			else problems.push(`Ignored context=${ctxParam}: expected a non-negative number of bp.`);
 		}
-		if (experimental) {
+		{
 			dbPick = { url: p.get('db') ?? '', file: null };
 			readsPick = { url: p.get('reads') ?? '', file: null };
 			callsPick = { url: p.get('calls') ?? '', file: null };
 			covPick = { url: p.get('coverage') ?? '', file: null };
 			datasetUrl = p.get('dataset') ?? '';
 			sampleName = p.get('sample') ?? '';
-			// With no sample named in the link, the page opens on the HG003 example:
-			// its reads and both callers' calls, on its chr20 locus (vg call and
-			// DeepVariant are chr20 only). `dataset=none` opens with no sample.
-			const named = ['dataset', 'db', 'reads', 'calls', 'coverage'].some((k) => p.has(k));
-			const home = LISTED_EXAMPLES.find((e) => e.id === 'hg003');
+			// `dataset=none` (old links) means no sample, which is the default.
 			if (datasetUrl === 'none') datasetUrl = '';
-			else if (!named && home && (!ref || ref === home.graph)) {
-				datasetUrl = exampleDatasetUrl(home);
-				sampleName = home.sampleName;
-				graphId = home.graph;
-				if (!p.get('locus') && !p.get('gene') && parsed.graph.marks.length === 0) locusText = home.locus;
-			}
 		}
 		const locus = p.get('locus') ?? p.get('gene');
 		if (locus && locus.trim()) locusText = locus.trim();
@@ -781,8 +769,6 @@
 		// dataset manifest stands for the files it lists.
 		const viaDataset = !!datasetUrl.trim();
 		if (viaDataset) p.set('dataset', datasetUrl.trim());
-		// No sample at all: say so, or the page would open on the HG003 example again.
-		else if (experimental && ![dbPick, readsPick, callsPick, covPick].some((q) => q.file || q.url.trim())) p.set('dataset', 'none');
 		else p.delete('dataset');
 		for (const [name, pick] of [
 			['db', dbPick],
@@ -857,37 +843,8 @@
 		});
 	});
 
-	/** This view on the other route: the link carries the locus and view settings
-	 * (read when clicked, since the address bar is rewritten as the view changes). */
-	function otherPageHref(): string {
-		const p = new URLSearchParams(window.location.search);
-		if (experimental) for (const k of SAMPLE_PARAMS) p.delete(k);
-		const q = formatQuery(p);
-		return `${base}/${experimental ? '' : 'experimental'}${q ? `?${q}` : ''}`;
-	}
-	const setHref = (e: Event) => ((e.currentTarget as HTMLAnchorElement).href = otherPageHref());
-
 	onMount(() => {
-		if (!experimental) {
-			const p = new URLSearchParams(window.location.search);
-			if (SAMPLE_PARAMS.some((k) => p.has(k))) {
-				window.location.replace(`${base}/experimental${window.location.search}`);
-				return;
-			}
-		}
-		initAgentStatus(pageTitle(experimental ? 'Graphoscope: reads and variants' : 'Graphoscope'));
-		if (experimental) {
-			// Arrived from "Your own files" on `/`: open the menu on that choice.
-			try {
-				if (sessionStorage.getItem(OPEN_OWN)) {
-					sessionStorage.removeItem(OPEN_OWN);
-					ownChosen = true;
-					queryOpen = true;
-				}
-			} catch {
-				/* no storage: the menu stays closed */
-			}
-		}
+		initAgentStatus(pageTitle('Graphoscope'));
 		initAnalytics();
 		client = new GbzClient();
 		applyUrlParams();
@@ -1026,7 +983,7 @@
 		if (id === graphId) return;
 		// A dataset names its own graph: an example or files loaded for the other
 		// graph would be queried at this one's coordinates.
-		if (experimental) clearSample();
+		clearSample();
 		graphId = id;
 		locusText = DEFAULT_GENE;
 		suggestions = [];
@@ -1035,37 +992,28 @@
 		run('coords', queryOpen);
 	}
 
-	// The menu's Reads and variants choice. `/` never has a sample, so a sample
-	// choice there opens /experimental, and None there goes back to `/`.
-	const sampleChoice = $derived<string>(
-		ownChosen || ownData ? 'own' : experimental && activeExample ? activeExample.id : 'none'
-	);
-	const OPEN_OWN = 'graphoscope:open-own';
+	// The menu's Reads and variants choice: no sample, a hosted example, or files of your own.
+	const sampleChoice = $derived<string>(ownChosen || ownData ? 'own' : activeExample ? activeExample.id : 'none');
+	/** A sample is loaded: the page says reads and variants are in beta. */
+	const sampleLoaded = $derived(!!activeExample || ownData);
 	function chooseNoSample() {
 		ownChosen = false;
-		if (experimental) window.location.assign(otherPageHref());
+		if (!sampleLoaded) return;
+		clearSample();
+		hiddenSets = new Set();
+		const p = new URLSearchParams(window.location.search);
+		for (const k of SAMPLE_PARAMS) p.delete(k);
+		replaceUrl(p);
+		run('coords', true);
 	}
 	function chooseExample(ex: Example) {
 		ownChosen = false;
-		if (!experimental) window.location.assign(exampleHref(base, ex));
-		else if (activeExample?.id !== ex.id) {
-			hiddenSets = new Set();
-			loadExample(ex);
-		}
+		if (activeExample?.id === ex.id) return;
+		hiddenSets = new Set();
+		loadExample(ex, ex.locus, true);
 	}
 	function chooseOwn() {
-		if (experimental) {
-			ownChosen = true;
-			return;
-		}
-		try {
-			sessionStorage.setItem(OPEN_OWN, '1');
-		} catch {
-			/* the menu just opens closed */
-		}
-		const href = new URL(otherPageHref(), window.location.href);
-		href.searchParams.set('dataset', 'none');
-		window.location.assign(href.pathname + '?' + formatQuery(href.searchParams));
+		ownChosen = true;
 	}
 
 	function runExampleGene(gene: string) {
@@ -1316,10 +1264,10 @@
 >
 	{#if pageParams.chrome}
 	<AppBar
-		tagline={experimental ? 'Reads and variant calls over HPRC graphs' : 'HPRC pangenome graphs, queried by locus'}
+		tagline={sampleLoaded ? 'Reads and variant calls over HPRC graphs' : 'HPRC pangenome graphs, queried by locus'}
 	>
 		{#snippet links()}
-			{#if experimental}
+			{#if sampleLoaded}
 				<a class="beta-badge" href="{base}/documentation/reads-and-variants" title="Reads and variant calls are in beta: what is supported">Beta</a>
 			{/if}
 		{/snippet}
@@ -1447,7 +1395,7 @@
 		</div>
 		{/snippet}
 	</AppBar>
-	{#if experimental}
+	{#if sampleLoaded}
 		<div class="beta-strip" role="note">
 			<b>Beta</b>
 			<span
@@ -1461,8 +1409,7 @@
 	{/if}
 
 {#snippet sampleFlow()}
-	<!-- Reads and variants: the same section on both routes. Choosing a sample on
-	     `/` opens /experimental; choosing None there goes back to `/`. -->
+	<!-- Reads and variants: no sample, a hosted example, or files of your own. -->
 	<div class="qp-block">
 		<div class="qp-head-row">
 			<span class="qp-head">Reads and variants</span>
@@ -1666,13 +1613,10 @@
 							initialView={graphView}
 							bind:hiddenSets
 							{sample}
-							onAddSample={experimental
-								? () => {
-										ownChosen = true;
-										queryOpen = true;
-									}
-								: undefined}
-							samplePageHref={experimental ? undefined : otherPageHref}
+							onAddSample={() => {
+								ownChosen = true;
+								queryOpen = true;
+							}}
 							onPileupReads={loadPileupReads}
 							askedRange={askedRange}
 							onParams={onGraphParams}

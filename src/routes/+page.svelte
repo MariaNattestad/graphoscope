@@ -1,6 +1,6 @@
 <script lang="ts">
-	// The locus browser: an HPRC pangenome graph at a locus. Reads and variant
-	// calls over it are on /experimental, the same browser with a sample (beta).
+	// The locus browser: an HPRC pangenome graph at a locus, with a sample's reads
+	// and variant calls over it when one is given (beta).
 	import LocusBrowser from '$lib/LocusBrowser.svelte';
 </script>
 

@@ -22,9 +22,9 @@
 		todo?: { id: Check; text: string }[];
 	}
 
-	const graphOnly = (locus: string) => `${base}/experimental?dataset=none&ref=grch38&locus=${locus}&genes=0`;
+	const graphOnly = (locus: string) => `${base}/?ref=grch38&locus=${locus}&genes=0`;
 	const withSample = (locus: string, extra = '') =>
-		`${base}/experimental?dataset=${exampleDatasetUrl(ex)}&sample=HG003&ref=grch38&locus=${locus}&pileup=1&genes=0${extra}`;
+		`${base}/?dataset=${exampleDatasetUrl(ex)}&sample=HG003&ref=grch38&locus=${locus}&pileup=1&genes=0${extra}`;
 
 	const STEPS: Step[] = [
 		{

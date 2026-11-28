@@ -57,11 +57,10 @@ comparison of haplotypes.
 
 ### Lay a sample's reads and variant calls over the graph (beta)
 
-Reads and variants are in beta, on
-[`/experimental`](https://graphoscope.omgenomics.com/experimental): variant calling within a
-pangenome graph is still being developed, and so are its formats. The main locus browser at
-`/` stays the graph alone. Both pages share one query menu, whose Reads and variants section
-(None, an example, or your own files) moves between them; the Reads tab links there too. The
+Reads and variants are in beta: variant calling within a pangenome graph is still being
+developed, and so are its formats. They are on the main page: in the query menu, Reads and
+variants offers None (the graph alone, the default), the HG003 example, or your own files.
+Old `/experimental` links redirect to `/` with their parameters. The
 [documentation](https://graphoscope.omgenomics.com/documentation) covers it for users:
 [reads and variants](https://graphoscope.omgenomics.com/documentation/reads-and-variants)
 (formats, which graph to align to, making and hosting your own files, the manifest),
@@ -82,8 +81,8 @@ Nothing is surjected onto the linear reference first, so what the graph knows is
   reference and the pangenome's haplotype groups, with one row per caller above the reads.
   Shift-click a haplotype row to split the reads between it and the reference. The
   **Reference-centric** button (`columns=reference`) folds alleles of up to 10 bp onto the
-  reference columns, as a genome browser draws them. /experimental opens on
-  [the HG003 example](https://graphoscope.omgenomics.com/experimental?dataset=https://graphoscope-data.s3.us-west-2.amazonaws.com/hprc-v2.1/hg003/dataset.json&sample=HG003&ref=grch38&locus=chr20:43643100-43646100&pileup=1)
+  reference columns, as a genome browser draws them. Try it on
+  [the HG003 example](https://graphoscope.omgenomics.com/?dataset=https://graphoscope-data.s3.us-west-2.amazonaws.com/hprc-v2.1/hg003/dataset.json&sample=HG003&ref=grch38&locus=chr20:43643100-43646100&pileup=1)
   with the pileup open. What every pileup control does is in `llms.txt` (`pileup`,
   `readcolor`, `columns`, `callview`, `haps`).
 
@@ -93,7 +92,7 @@ Nothing is surjected onto the linear reference first, so what the graph knows is
 graph. Above, the graph view, with each caller's calls in its own row. Below, the read
 pileup: two walks are picked (shift-click, or `haps=` in the link), and the reads are
 split by which one each is closest to: 60 reads with one, 88 with the other.
-[Open this view](https://graphoscope.omgenomics.com/experimental?dataset=https://graphoscope-data.s3.us-west-2.amazonaws.com/hprc-v2.1/hg003/dataset.json&sample=HG003&ref=grch38&locus=chr20:2241100-2241500&pileup=1&bases=0&haps=unknown%2318%23chr20,unknown%2312%23chr20).*
+[Open this view](https://graphoscope.omgenomics.com/?dataset=https://graphoscope-data.s3.us-west-2.amazonaws.com/hprc-v2.1/hg003/dataset.json&sample=HG003&ref=grch38&locus=chr20:2241100-2241500&pileup=1&bases=0&haps=unknown%2318%23chr20,unknown%2312%23chr20).*
 
 | A heterozygous deletion and an insertion, with the pileup | A call and the reads under it |
 |---|---|
@@ -114,7 +113,7 @@ segments table to find the `_alt` contigs hanging off the window and places each
 the graph's nodes by its `AT` walks:
 
 ```
-/experimental?ref=chm13&locus=chr20:45868700-45869320&simplify=off&sample=HG00621&calls=https://s3-us-west-2.amazonaws.com/human-pangenomics/pangenomes/freeze/release2/minigraph-cactus/v2.1/hprc-v2.1-mc-chm13/gref/hprc-v2.1-mc-chm13.gref.vcf.gz
+/?ref=chm13&locus=chr20:45868700-45869320&simplify=off&sample=HG00621&calls=https://s3-us-west-2.amazonaws.com/human-pangenomics/pangenomes/freeze/release2/minigraph-cactus/v2.1/hprc-v2.1-mc-chm13/gref/hprc-v2.1-mc-chm13.gref.vcf.gz
 ```
 
 An 18 kb insertion at chr20:45,869,088 (`chr20_278_alt`): HG00621's 16 variants inside it
@@ -178,7 +177,7 @@ reads once; a pileup anywhere after that reads under 1 MB.
 
 To open files on this machine, serve their folder with CORS and range requests
 (`node scripts/db-server.mjs path/to/dataset-folder 8787`) and open
-`/experimental?dataset=http://localhost:8787/dataset.json&locus=chr20:1559000-1562000`.
+`/?dataset=http://localhost:8787/dataset.json&locus=chr20:1559000-1562000`.
 
 #### No server: every file is read by range request
 

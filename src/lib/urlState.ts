@@ -22,14 +22,13 @@ export interface Mark extends GenomicRange {
 	label: string;
 }
 
-/** Which page a parameter applies to. `experimental` is the locus browser with
- * reads and variant calls (/experimental): it takes every `locus` parameter too. */
-export type ParamPage = 'locus' | 'gfa' | 'experimental' | 'gfaidx';
+/** Which page a parameter applies to. `locus` is the locus browser at `/`,
+ * with a sample's reads and variant calls when one is given. */
+export type ParamPage = 'locus' | 'gfa' | 'gfaidx';
 
 const PAGE_NAMES: Record<ParamPage, string> = {
 	locus: 'the locus browser',
 	gfa: 'the /gfa viewer',
-	experimental: 'the /experimental page (reads and variant calls)',
 	gfaidx: 'the /gfaidx page'
 };
 
@@ -131,79 +130,79 @@ export const PARAMS: ParamDoc[] = [
 	{ name: 'msa', pages: ['locus', 'gfa', 'gfaidx'], values: '1', description: 'Open the alignment panel under the graph.' },
 	{
 		name: 'db',
-		pages: ['experimental'],
+		pages: ['locus'],
 		values: 'https URL',
 		description:
 			'Query this GBZ-base (.gbz.db) instead of the hosted graph. `ref` still names its reference sample and gene map. It must allow CORS and range requests.'
 	},
 	{
 		name: 'dataset',
-		pages: ['experimental'],
+		pages: ['locus'],
 		values: 'https URL',
 		description:
 			'A dataset manifest (dataset.json) that names a graph and its samples\' coverage, reads and calls files. Stands for `db`, `coverage`, `reads` and `calls`; `sample` picks one of its samples.'
 	},
 	{
 		name: 'coverage',
-		pages: ['experimental'],
+		pages: ['locus'],
 		values: 'https URL',
 		description:
 			'A coverage track (.cov.db, built by graphoscope-index): read depth on every node and reads across every link, drawn at any window width without loading reads.'
 	},
 	{
 		name: 'reads',
-		pages: ['experimental'],
+		pages: ['locus'],
 		values: 'https URL',
 		description:
 			'A GAF-base (.gaf.db) of reads aligned to the graph, for the pileup. `{contig}` in the URL is replaced with the queried contig. Without `coverage`, depth is computed from the reads (windows up to 500 kb).'
 	},
 	{
 		name: 'calls',
-		pages: ['experimental'],
+		pages: ['locus'],
 		values: 'https URL',
 		description:
 			'Variant calls, as a VCF (.vcf.gz with its .tbi beside it). A graph caller\'s VCF (it declares vg\'s AT) is drawn on the graph, by ID and AT or by position, inside insertions too; any other VCF along the reference. A table of calls by node and offset (.calls.tsv, or .calls.db) is also read.'
 	},
-	{ name: 'sample', pages: ['experimental'], values: 'name', description: 'What to call the sample whose reads and calls are loaded.' },
-	{ name: 'depth', pages: ['experimental'], values: '1 | 0', description: 'Draw read depth on the graph when coverage or reads are loaded. Default 1.' },
-	{ name: 'pileup', pages: ['experimental'], values: '1 | 0', description: 'The read pileup under the graph: open by default when a sample is loaded; `0` closes it.' },
+	{ name: 'sample', pages: ['locus'], values: 'name', description: 'What to call the sample whose reads and calls are loaded.' },
+	{ name: 'depth', pages: ['locus'], values: '1 | 0', description: 'Draw read depth on the graph when coverage or reads are loaded. Default 1.' },
+	{ name: 'pileup', pages: ['locus'], values: '1 | 0', description: 'The read pileup under the graph: open by default when a sample is loaded; `0` closes it.' },
 	{
 		name: 'squish',
-		pages: ['experimental'],
+		pages: ['locus'],
 		values: '1',
 		description: 'In the pileup, shrink the read rows until every read is in view, with no scrolling.'
 	},
 	{
 		name: 'readcolor',
-		pages: ['experimental'],
+		pages: ['locus'],
 		values: 'ref | strand',
 		description:
 			'How the pileup colours reads. `ref` (default): grey where a read matches the reference, base colours where it does not. `strand`: blue forward, pink reverse, gold on a pangenome allele.'
 	},
 	{
 		name: 'columns',
-		pages: ['experimental'],
+		pages: ['locus'],
 		values: 'graph | reference',
 		description:
 			'What gets columns in the pileup. `graph` (default): every node of the graph, so each allele has columns of its own. `reference`: reference-centric, alleles of up to 10 bp are drawn as marks on the reference columns (a coloured base, a deletion line, an insertion tick) and longer alleles keep their columns.'
 	},
 	{
 		name: 'callview',
-		pages: ['experimental'],
+		pages: ['locus'],
 		values: 'record | graph',
 		description:
 			'How a call is drawn. `record` (default): exactly as its VCF record states it, on the nodes the record names or at its own position as REF and ALT write the change. `graph`: moved onto a path of the graph that spells the same sequence, when one is found, so the same variant from two callers lines up.'
 	},
 	{
 		name: 'haps',
-		pages: ['experimental'],
+		pages: ['locus'],
 		values: 'walk,walk,…',
 		description:
 			'The pileup\'s haplotype rows picked to compare the reads to, by walk name (`#ref` for the reference), comma-separated, up to four. One haplotype: the reads are split between it and the reference; several: between them, each read with the one it fits best. A row not in the window is skipped.'
 	},
 	{
 		name: 'call',
-		pages: ['experimental'],
+		pages: ['locus'],
 		values: 'contig:position',
 		description:
 			'Point at a variant call: the record(s) at this CHROM:POS of the call set(s), on the reference (`chr20:36396348`) or inside an insertion on its gRef contig (`chr20_622_alt:3`). The call is selected, brought into view, and marked with an arrow in the graph view and in the pileup.'
@@ -229,7 +228,7 @@ export const PARAMS: ParamDoc[] = [
 ];
 
 export function paramsFor(page: ParamPage): ParamDoc[] {
-	return PARAMS.filter((p) => p.pages.includes(page) || (page === 'experimental' && p.pages.includes('locus')));
+	return PARAMS.filter((p) => p.pages.includes(page));
 }
 
 // ---- parsing ---------------------------------------------------------------

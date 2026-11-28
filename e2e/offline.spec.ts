@@ -215,7 +215,7 @@ test.describe('links for agents', () => {
 // HG003 short reads, both read by range request from this server.
 test.describe('reads over the graph', () => {
 	const link =
-		'/experimental?ref=grch38&db=/examples/micb-kir3dl1.gbz.db&reads=/examples/micb-kir3dl1_HG003.gaf.db&sample=HG003&locus=chr6:31500000-31506000';
+		'/?ref=grch38&db=/examples/micb-kir3dl1.gbz.db&reads=/examples/micb-kir3dl1_HG003.gaf.db&sample=HG003&locus=chr6:31500000-31506000';
 
 	test('reads load, and the page is done only once they are in', async ({ page }) => {
 		await page.goto(link);
@@ -243,7 +243,7 @@ test.describe('reads over the graph', () => {
 // Its records are on the reference, so the graph view draws them in the band.
 test('a graph caller\'s VCF is drawn on the graph', async ({ page }) => {
 	await page.goto(
-		'/experimental?ref=grch38&db=/examples/micb-kir3dl1.gbz.db&coverage=/examples/micb-kir3dl1_HG003.cov.db&calls=/examples/micb-kir3dl1_HG003.vcf.bgz&sample=HG003&locus=chr6:31500000-31506000'
+		'/?ref=grch38&db=/examples/micb-kir3dl1.gbz.db&coverage=/examples/micb-kir3dl1_HG003.cov.db&calls=/examples/micb-kir3dl1_HG003.vcf.bgz&sample=HG003&locus=chr6:31500000-31506000'
 	);
 	await waitForDone(page);
 	await page.getByRole('tab', { name: 'Reads' }).click();
@@ -258,7 +258,7 @@ test('a graph caller\'s VCF is drawn on the graph', async ({ page }) => {
 test.describe('your own graph, reads and calls', () => {
 	const EX = 'static/examples';
 	// 3 kb: both VCF records, and narrow enough for the pileup.
-	const start = '/experimental?ref=grch38&db=/examples/micb-kir3dl1.gbz.db&locus=chr6:31500000-31503000';
+	const start = '/?ref=grch38&db=/examples/micb-kir3dl1.gbz.db&locus=chr6:31500000-31503000';
 	const openMenu = async (page: Page) => {
 		await page.locator('.querypill').click();
 		await expect(page.getByRole('dialog', { name: 'Query' })).toBeVisible();
@@ -296,20 +296,23 @@ test.describe('your own graph, reads and calls', () => {
 		await expect(page.getByText(/Your own files are loaded/)).toBeVisible();
 	});
 
-	test("the main page's menu offers reads and variants: Your own files opens them, None comes back", async ({ page }) => {
-		// The hosted graph is not fetched here: the menu works whether or not the query does.
+	test('Reads and variants in the menu: None drops the sample, Your own files opens the panel, all on /', async ({ page }) => {
+		// With no sample the hosted graph is queried; it is not fetched here, and the menu works either way.
 		await page.route(/human-pangenomics/, (route) => route.abort());
-		await page.goto('/?ref=grch38&locus=chr6:31500000-31503000');
-		await expect(page.locator('html[data-status=done], html[data-status=error]')).toHaveCount(1, { timeout: 60_000 });
+		await page.goto('/?ref=grch38&db=/examples/micb-kir3dl1.gbz.db&reads=/examples/micb-kir3dl1_HG003.gaf.db&sample=HG003&locus=chr6:31500000-31503000');
+		await waitForDone(page);
+		expect(await page.evaluate(() => window.graphoscope?.sample?.name)).toBe('HG003');
 		await openMenu(page);
+		await expect(page.getByRole('radio', { name: /Your own files/ })).toHaveAttribute('aria-checked', 'true');
+		await page.getByRole('radio', { name: /^None/ }).click();
+		await expect(page).toHaveURL((u) => u.pathname === '/' && !u.searchParams.has('reads') && !u.searchParams.has('db') && u.searchParams.get('locus') === 'chr6:31500000-31503000');
+		await expect(page.locator('html[data-status=done], html[data-status=error]')).toHaveCount(1, { timeout: 60_000 });
+		expect(await page.evaluate(() => window.graphoscope?.sample)).toBeNull();
+		await expect(page.locator('.beta-strip')).toHaveCount(0);
 		await expect(page.getByRole('radio', { name: /^None/ })).toHaveAttribute('aria-checked', 'true');
 		await page.getByRole('radio', { name: /Your own files/ }).click();
-		await expect(page).toHaveURL(/\/experimental\?.*dataset=none/);
-		await expect(page.locator('html[data-status=done], html[data-status=error]')).toHaveCount(1, { timeout: 60_000 });
-		await expect(page.getByRole('dialog', { name: 'Query' })).toBeVisible();
 		await expect(fileInput(page, 'Reads')).toHaveCount(1);
-		await page.getByRole('radio', { name: /^None/ }).click();
-		await expect(page).toHaveURL((u) => u.pathname === '/' && u.searchParams.get('locus') === 'chr6:31500000-31503000');
+		expect(new URL(page.url()).pathname).toBe('/');
 	});
 
 	test('a VCF on reference positions goes in the band under the graph', async ({ page }) => {
@@ -335,16 +338,17 @@ test.describe('your own graph, reads and calls', () => {
 // and reads fetched only when the pileup opens. Everything is a static file read
 // by range request from the production build, which is what GitHub Pages serves.
 test.describe('a dataset from static files', () => {
-	const link = '/experimental?dataset=/examples/micb-kir3dl1.json&locus=chr6:31500000-31506000';
+	const link = '/?dataset=/examples/micb-kir3dl1.json&locus=chr6:31500000-31506000';
 	type Cost = { requests: number; bytes: number; diskBlocks: number };
 	const fetchCost = (page: import('@playwright/test').Page) =>
 		page.evaluate(() => (window.graphoscope as unknown as { fetch: Record<string, Cost> }).fetch);
 
-	test('a sample link to / opens on /experimental', async ({ page }) => {
-		await page.goto(link.replace('/experimental', '/'));
+	test('an old /experimental link redirects to / with its parameters', async ({ page }) => {
+		await page.goto(link.replace('/?', '/experimental?'));
 		await waitForDone(page);
-		expect(new URL(page.url()).pathname).toBe('/experimental');
+		expect(new URL(page.url()).pathname).toBe('/');
 		expect(new URL(page.url()).searchParams.get('dataset')).toBe('/examples/micb-kir3dl1.json');
+		expect(await page.evaluate(() => window.graphoscope?.sample)).not.toBeNull();
 	});
 
 	test('depth comes from the coverage track, with no reads loaded', async ({ page }) => {
@@ -382,7 +386,7 @@ test.describe('a dataset from static files', () => {
 	test('with no range, the pileup starts on the locus asked for', async ({ page }) => {
 		// The graph shows more than the 2 kb asked for (its context), too much for
 		// the pileup: it shows the 2 kb.
-		await page.goto('/experimental?dataset=/examples/micb-kir3dl1.json&locus=chr6:31502000-31504000&context=10000&pileup=1');
+		await page.goto('/?dataset=/examples/micb-kir3dl1.json&locus=chr6:31502000-31504000&context=10000&pileup=1');
 		await waitForDone(page);
 		await expect(page.locator('.pile header')).toContainText(/chr6:31,50[12],\d+–31,50[34],\d+ · [\d,]+ reads/);
 	});
@@ -391,7 +395,7 @@ test.describe('a dataset from static files', () => {
 		// The window is too wide for the pileup, so it lays out the stretch around
 		// the selected node: the reads for that stretch are fetched too.
 		await page.goto(
-			'/experimental?dataset=/examples/micb-kir3dl1.json&locus=chr6:31502000-31504000&context=10000&pileup=1&select=u59'
+			'/?dataset=/examples/micb-kir3dl1.json&locus=chr6:31502000-31504000&context=10000&pileup=1&select=u59'
 		);
 		await waitForDone(page);
 		const header = await page.locator('.pile header').innerText();
