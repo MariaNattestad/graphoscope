@@ -1521,7 +1521,7 @@
 	}
 
 	// A short node's bases, one IGV-coloured tag each, on the middle of its
-	// strand. Tags that would overlap ones already placed
+	// strand, once the view is zoomed in to a few dozen short nodes. Tags that would overlap ones already placed
 	// are left out; zooming in makes room for them.
 	/** Where drawNodeBases put its tags, so a call's dot can sit over them. */
 	let baseTagBoxes: { x0: number; y0: number; x1: number; y1: number }[] = [];
@@ -1536,6 +1536,19 @@
 		ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, monospace';
 		ctx.textAlign = 'center';
 		ctx.textBaseline = 'middle';
+		// Only zoomed in: with many short nodes on screen, the tiles would bury
+		// the graph, so none are drawn until a few dozen are left in view.
+		const MAX_TAGGED = 60;
+		let onScreen = 0;
+		for (const segId of nodeBases.keys()) {
+			const pts = chainScreenPts(segId);
+			if (!pts || pts.length === 0) continue;
+			const m = pts[Math.floor(pts.length / 2)];
+			if (m.x >= 0 && m.x <= width && m.y >= 0 && m.y <= height && ++onScreen > MAX_TAGGED) {
+				ctx.restore();
+				return;
+			}
+		}
 		for (const [segId, seq] of nodeBases) {
 			const pts = chainScreenPts(segId);
 			if (!pts || pts.length === 0 || !seq) continue;

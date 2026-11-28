@@ -17,7 +17,8 @@
 //!    onto the reference, rerouting haplotypes that took an alt path. A site
 //!    collapses iff its LONGEST entry->exit path is < `max_variant` bp, so a
 //!    small deletion skipping a long reference stretch correctly reads as large.
-//!    Cycles and inversions fail the DAG check; large SVs fail the size check.
+//!    Cycles fail the DAG check, which ignores orientation: a small inverted
+//!    node inside a site can pass it and be collapsed. Large SVs fail the size check.
 //! 2. Merge maximal co-oriented non-branching chains (`unchop`).
 //!
 //! Safety invariant: every edge in the output corresponds to an adjacency that
@@ -622,7 +623,8 @@ pub fn plan_unchop(graph: &Graph) -> UnchopPlan {
         });
     }
 
-    // Any segment not reached above (shouldn't happen, but keep it total).
+    // Any segment not reached above (a chain that closes on itself, a circular
+    // contig): kept as it is.
     for seg in &graph.segments {
         if !out_of.contains_key(&seg.id) {
             let idx = segments.len() as u32;

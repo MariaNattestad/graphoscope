@@ -1,7 +1,8 @@
 <script lang="ts">
 	// How the HG003 example datasets were made: every read of one sample aligned
-	// to a personal graph sampled from the full HPRC v2.1 pangenome, then called
-	// twice (vg call and our variant caller prototype) into gRef VCFs. Linked from the examples gallery.
+	// to a personal graph sampled from the full HPRC v2.1 pangenome and called
+	// with vg call into a gRef VCF, beside pangenome-aware DeepVariant on chr20.
+	// Linked from the examples gallery.
 	// Numbers are from the run of 23 November 2026 (pangenome-variant-caller,
 	// cloud/hg003-vgcall).
 	import { base } from '$app/paths';
@@ -9,14 +10,14 @@
 	import { EXAMPLES, exampleHref } from '$lib/examples';
 
 	const vg = EXAMPLES.find((e) => e.id === 'hg003-vgcall')!;
-	const pg = EXAMPLES.find((e) => e.id === 'hg003-pgcall')!;
+	const both = EXAMPLES.find((e) => e.id === 'hg003')!;
 </script>
 
 <svelte:head>
 	<title>{pageTitle('HG003 on the whole pangenome: how the example was made · Graphoscope')}</title>
 	<meta
 		name="description"
-		content="How the HG003 example for Graphoscope was made: haplotype sampling from the full HPRC v2.1 pangenome, Giraffe alignment to GAF, vg call and our variant caller prototype into gRef VCFs, and what each file and VCF tag means."
+		content="How the HG003 example for Graphoscope was made: haplotype sampling from the full HPRC v2.1 pangenome, Giraffe alignment to GAF, vg call into a gRef VCF, pangenome-aware DeepVariant beside it, and what each file and VCF tag means."
 	/>
 </svelte:head>
 
@@ -24,21 +25,22 @@
 	<p class="back"><a href="{base}/experimental/examples">← All example datasets</a></p>
 	<h1>HG003 on the whole pangenome <span class="beta">Beta</span></h1>
 	<p class="lead">
-		One person's short reads, aligned to the HPRC v2.1 pangenome and called twice: once with
-		<a href={exampleHref(base, vg)}>vg call</a> and once with <a href={exampleHref(base, pg)}>our variant caller prototype</a>. Both
-		call sets are drawn on the same GRCh38-based graph as Graphoscope's main page. The reads and our prototype's calls
-		cover the whole genome; the vg call set covers chr20. This
+		One person's short reads, aligned to the HPRC v2.1 pangenome and called with
+		<a href={exampleHref(base, vg)}>vg call</a>, shown <a href={exampleHref(base, both)}>beside pangenome-aware DeepVariant</a>.
+		Both call sets are drawn on the same GRCh38-based graph as Graphoscope's main page. The reads cover the whole
+		genome; the call sets cover chr20. This
 		page says how the files were made, what is in them, and whose work they rest on.
 	</p>
 
-	<h2 id="pipeline">From reads to two call sets</h2>
+	<h2 id="pipeline">From reads to a call set</h2>
 	<div class="diagram-wrap">
 		<svg viewBox="0 0 760 470" role="img" aria-labelledby="pl-title pl-desc" class="diagram">
 			<title id="pl-title">The pipeline behind the HG003 example</title>
 			<desc id="pl-desc"
 				>HG003's reads give k-mers. The k-mers pick 32 haplotypes out of the full pangenome, making a personal
-				graph. Giraffe aligns every read to that graph. The sorted alignments go three ways: to Graphoscope's
-				reads and coverage files, to vg call, and to our variant caller prototype. Both callers write a VCF on gRef paths.</desc
+				graph. Giraffe aligns every read to that graph. The sorted alignments go two ways: to Graphoscope's
+				reads and coverage files, and to vg call, which writes a VCF on gRef paths. Pangenome-aware DeepVariant
+				is run separately, on HPRC's own Giraffe alignments of the same reads surjected to GRCh38.</desc
 			>
 			<defs>
 				<marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
@@ -78,10 +80,9 @@
 			<text x="380" y="274" class="t s">sorted by node, bgzipped, tabix-indexed</text>
 
 			<path d="M380 294 V322" class="line" />
-			<path d="M130 322 H630" class="line" />
+			<path d="M130 322 H380" class="line" />
 			<path d="M130 322 V346" class="line" marker-end="url(#ar2)" />
 			<path d="M380 322 V346" class="line" marker-end="url(#ar2)" />
-			<path d="M630 322 V346" class="line" marker-end="url(#ar2)" />
 
 			<rect x="20" y="348" width="220" height="104" rx="10" class="box opt" />
 			<text x="130" y="372" class="t b">Reads and coverage</text>
@@ -96,10 +97,10 @@
 			<text x="380" y="428" class="t get">graph's sites, nested ones too</text>
 
 			<rect x="520" y="348" width="220" height="104" rx="10" class="box opt" />
-			<text x="630" y="372" class="t b">our caller prototype</text>
-			<text x="630" y="390" class="t s">calls from the reads on the graph</text>
-			<text x="630" y="412" class="t get">gRef VCF: also variants no</text>
-			<text x="630" y="428" class="t get">pangenome haplotype has</text>
+			<text x="630" y="372" class="t b">DeepVariant</text>
+			<text x="630" y="390" class="t s">pangenome-aware, on HPRC's BAM</text>
+			<text x="630" y="412" class="t get">GRCh38 VCF, chr20,</text>
+			<text x="630" y="428" class="t get">for comparison</text>
 		</svg>
 	</div>
 
@@ -119,8 +120,8 @@
 			not only those a linear-reference pipeline had mapped.
 		</li>
 		<li>
-			<b>Call twice from the same alignments.</b> vg call genotypes the sites of the graph; our prototype calls from the
-			reads, on the graph and off it.
+			<b>Call</b> with vg call, which genotypes the sites of the graph. For comparison, pangenome-aware DeepVariant
+			calls chr20 from HPRC's own Giraffe alignments of the same reads, surjected to GRCh38.
 		</li>
 	</ol>
 
@@ -192,25 +193,31 @@
 			</ul>
 		</div>
 		<div class="col">
-			<h3 id="prototype">Our variant caller prototype</h3>
+			<h3 id="deepvariant">Pangenome-aware DeepVariant</h3>
 			<p>
-				Our own variant caller, still a prototype. It anchors the reads on the graph and calls what they show, whether
-				or not the graph already has the allele, then writes each call on the gRef path it lies on.
+				<a href="https://doi.org/10.1101/2025.06.05.657102" target="_blank" rel="noopener">DeepVariant's pangenome-aware
+				mode</a>, release 1.10.0 with its default WGS model and the <code>hprc-v1.1-mc-grch38</code> pangenome, as in
+				DeepVariant's own case study. Its reads are chr20 of HPRC's Giraffe alignments of the same 40× reads,
+				surjected to GRCh38: the input this caller is built for.
 			</p>
 			<ul>
-				<li><code>INFO/GRAPH</code>: the node, strand and offset of the first REF base and of the base after REF. Graphoscope places the record with it.</li>
-				<li><code>PH</code>: how many haplotype paths of the pangenome carry the allele at this site.</li>
-				<li><code>NOVEL</code>: a called allele with <code>PH=0</code>, a variant the pangenome does not have.</li>
-				<li><code>LV</code>, <code>GRCH38</code>, <code>SOURCE</code> on <code>_alt</code> contigs: nesting level, the GRCh38 span the insertion replaces, and the assembly it was cut from.</li>
+				<li>An ordinary GRCh38 VCF: Graphoscope places each record by its position on the reference walk and draws it outlined in the pileup, since the caller named no nodes.</li>
+				<li>In the graph view its calls are in its own row of the band under the graph.</li>
+				<li>Kept: <code>PASS</code> records with an alternate allele (<code>bcftools view -f PASS -i 'GT="alt"'</code>).</li>
 			</ul>
 		</div>
 	</div>
 	<p class="note">
-		<b>Read these as an example, not a benchmark.</b> HG003 is not in the pangenome, but his son HG002 is, so about
-		half of HG003's genome is already a path in the graph. That makes both call sets better than they would be for
-		an unrelated person. Checked against Genome in a Bottle v4.2.1 on chromosomes 1 to 22, 99.2% of our prototype's calls that no pangenome
-		haplotype carries match the truth set (29,666 of 29,896 in the confident regions). Outside those regions,
-		near centromeres above all, expect more of them to be wrong.
+		<b>Read these as an example, not a benchmark.</b> HG003 is not in the pangenome, but his son HG002 is in
+		HPRC v2.1, so about half of HG003's genome is already a path in the graph vg call used. That makes its calls
+		better than they would be for an unrelated person. Near centromeres and in long repeats, expect more calls to be
+		wrong; the read pileup under each call is there to judge it.
+	</p>
+	<p class="note">
+		<b>No reads on a node does not always mean HG003 lacks it.</b> The reads were aligned to the 32-haplotype personal
+		graph and are drawn on the full graph. A node of the full graph that the sampling did not keep had nowhere for
+		reads to go, so it shows no depth whatever HG003 carries; reads with that allele were aligned to a sampled allele
+		or the reference, with mismatches.
 	</p>
 
 	<h2>What we had to adjust</h2>
@@ -243,13 +250,13 @@
 					at a time: about 15 hours for the genome. chr20 took 18 minutes and shows what the caller writes.</td>
 			</tr>
 			<tr>
-				<td><b>Our prototype</b></td>
-				<td>Reads GAF; takes HG003's two best haplotypes from a second, diploid sampling</td>
-				<td>Its genotype model was trained with two sampled haplotypes standing for the sample's own genome.</td>
+				<td><b>DeepVariant</b></td>
+				<td>Run on HPRC's Giraffe BAM (vg 1.71, surjected to GRCh38), not on our GAF</td>
+				<td>It needs a BAM on GRCh38 with read pairs kept; our alignments are a GAF on a sampled graph.</td>
 			</tr>
 			<tr>
 				<td><b>Graphoscope</b></td>
-				<td>Places a record by <code>ID</code>/<code>AT</code> or <code>INFO/GRAPH</code>, and reads <code>_alt</code> contigs for datasets on a built-in graph</td>
+				<td>Places a record by <code>ID</code>/<code>AT</code> or by its position, and reads <code>_alt</code> contigs for datasets on a built-in graph</td>
 				<td>So a call set made on a personal subgraph draws on the full graph, with no graph file of its own.</td>
 			</tr>
 		</tbody>
@@ -274,11 +281,11 @@
 			<tr>
 				<td><code>HG003.vgcall.chr20.gref.vcf.gz</code></td>
 				<td><code>vg call</code>, <code>bgzip</code>, <code>tabix</code></td>
-				<td rowspan="2">Variant dots and the call list. Graphoscope reads only the records in the window.</td>
+				<td rowspan="2">Calls in the pileup and the call list; in the graph view, a row of the band under the graph (dots on the graph for records on <code>_alt</code> contigs). Graphoscope reads only the records in the window.</td>
 			</tr>
 			<tr>
-				<td><code>HG003.pgcall.gref.vcf.gz</code></td>
-				<td>our variant caller prototype, <code>bgzip</code>, <code>tabix</code></td>
+				<td><code>HG003.chr20.pangenome_dv.pass.vcf.gz</code></td>
+				<td>pangenome-aware DeepVariant 1.10.0, <code>bcftools view -f PASS</code>, <code>tabix</code></td>
 			</tr>
 			<tr>
 				<td>The graph</td>
@@ -532,67 +539,4 @@
 		fill: #991b1b;
 	}
 
-	@media (prefers-color-scheme: dark) {
-		main {
-			color: #cbd5e1;
-		}
-		h1,
-		h2,
-		h3,
-		.lead {
-			color: #f1f5f9;
-		}
-		a {
-			color: #a5b4fc;
-		}
-		code {
-			background: #1e2430;
-		}
-		.note {
-			background: #1b1730;
-			color: #cbd5e1;
-		}
-		th,
-		td,
-		.col {
-			border-color: #2a3140;
-		}
-		.box {
-			fill: #1a1f2b;
-		}
-		.box.graph {
-			fill: #231a3d;
-		}
-		.box.opt {
-			fill: #10252b;
-		}
-		.box.ok {
-			fill: #1c2a10;
-		}
-		.box.bad {
-			fill: #331616;
-		}
-		.divider {
-			stroke: #2a3140;
-		}
-		.snv {
-			stroke: #14171f;
-		}
-		.t,
-		.t.s {
-			fill: #cbd5e1;
-		}
-		.t.b {
-			fill: #f1f5f9;
-		}
-		.t.get {
-			fill: #67e8f9;
-		}
-		.t.get-t {
-			fill: #5eead4;
-		}
-		.t.w {
-			fill: #fca5a5;
-		}
-	}
 </style>

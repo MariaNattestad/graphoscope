@@ -101,74 +101,20 @@ export const EXAMPLES: Example[] = [
 		about: '/experimental/hg003'
 	},
 	{
-		id: 'hg003-pgcall',
-		chip: 'HG003 · our variant caller prototype',
-		title: 'HG003 called with our variant caller prototype',
+		id: 'hg003',
+		chip: 'HG003 · vg call and DeepVariant',
+		title: 'HG003: two pangenome callers side by side',
 		sample: 'HG003, 40× Illumina',
 		sampleName: 'HG003',
-		caller: { name: 'our variant caller prototype' },
+		caller: { name: 'vg call and pangenome-aware DeepVariant' },
 		blurb:
-			'The same alignments, called by our variant caller prototype. It works from the reads on the graph, so it also reports variants that no haplotype in the pangenome carries. Written as a gRef VCF, with each call’s place in the graph and the number of pangenome haplotypes that carry it.',
-		manifest: 'hg003/dataset-pgcall.json',
-		graph: 'grch38',
-		graphLabel: 'HPRC v2.1, GRCh38-based: the graph on the main page',
-		locus: 'chr7:117637370-117637570',
-		loci: [
-			{
-				label: 'A new SNV in CFTR',
-				locus: 'chr7:117637370-117637570',
-				shows: 'novel',
-				note: 'G>A at chr7:117,637,467, within CFTR, heterozygous in 44 reads. None of the pangenome’s haplotypes has it (PH=0), so the record carries the NOVEL flag.'
-			},
-			{
-				label: 'Two new SNVs in TTN',
-				locus: 'chr2:178770700-178775000',
-				shows: 'novel',
-				note: 'C>T at chr2:178,770,800 and G>A at 178,774,909, both heterozygous and both absent from every pangenome haplotype.'
-			},
-			{
-				label: 'HLA-DRB1: calls inside an insertion',
-				locus: 'chr6:32584800-32585150',
-				shows: 'nested',
-				note: 'A hard region to call: 107 heterozygous calls on chr6_460_alt, sequence in the HLA-DRB cluster that GRCh38 does not have. Use the pileup to judge them; reads from the DRB paralogs meet here.'
-			},
-			{
-				label: 'A new 1 bp insertion',
-				locus: 'chr20:5749480-5749650',
-				shows: 'novel',
-				note: 'A>AT at chr20:5,749,565: an insertion the reads carry and no pangenome haplotype does.'
-			},
-			{
-				label: 'Calls inside an insertion',
-				locus: 'chr20:36396300-36396430',
-				shows: 'nested',
-				note: 'HG003 has an insertion of about 1.5 kb here. Two more calls sit inside it, on its gRef contig chr20_622_alt, with the number of pangenome haplotypes that share each.'
-			},
-			{
-				label: 'A dense stretch',
-				locus: 'chr20:63731400-63731600',
-				shows: 'dense',
-				note: 'Twenty calls in 2 kb around ZGPAT, some shared with hundreds of haplotypes and some new.'
-			}
-		],
-		about: '/experimental/hg003'
-	},
-	{
-		id: 'hg003-three',
-		chip: 'HG003 · three callers',
-		title: 'HG003: three graph-based callers side by side',
-		sample: 'HG003, 40× Illumina',
-		sampleName: 'HG003',
-		caller: { name: 'vg call, pangenome-aware DeepVariant, our variant caller prototype' },
-		blurb:
-			'Three ways of calling variants with a pangenome, on the same reads. vg call genotypes the graph’s own sites and writes a gRef VCF. Pangenome-aware DeepVariant reads alignments surjected to GRCh38, with the pangenome as extra evidence, and reports on GRCh38 only. Our prototype calls from the reads on the graph, including alleles no haplotype has. Each caller has its own row in the read pileup.',
-		scope: 'vg call and DeepVariant calls on chr20 only',
+			'Two ways of calling variants with a pangenome, on the same reads. vg call genotypes the graph’s own sites and writes a gRef VCF, so a variant inside an insertion has a coordinate of its own. Pangenome-aware DeepVariant reads alignments surjected to GRCh38, with the pangenome as extra evidence, and reports on GRCh38 only. Each caller has its own row in the read pileup.',
+		scope: 'calls on chr20 only',
 		callers: [
 			{ name: 'vg call', scope: 'chr20 only' },
-			{ name: 'pangenome-aware DeepVariant', scope: 'chr20 only · GRCh38 positions' },
-			{ name: 'our variant caller prototype', scope: 'whole genome' }
+			{ name: 'pangenome-aware DeepVariant', scope: 'chr20 only · GRCh38 positions' }
 		],
-		manifest: 'hg003/dataset-three.json',
+		manifest: 'hg003/dataset.json',
 		graph: 'grch38',
 		graphLabel: 'HPRC v2.1, GRCh38-based: the graph on the main page',
 		locus: 'chr20:63732300-63732400',
@@ -177,43 +123,55 @@ export const EXAMPLES: Example[] = [
 				label: 'A deletion and an insertion',
 				locus: 'chr20:63732300-63732400',
 				shows: 'dense',
-				note: 'A 3 bp deletion at chr20:63,732,344 and a 30 bp insertion beside it, with every caller’s calls drawn above the reads.'
+				note: 'A 3 bp deletion at chr20:63,732,344 and a 30 bp insertion beside it, with both callers’ calls drawn above the reads.'
 			},
 			{
-				label: 'A 1.6 kb insertion',
-				locus: 'chr20:36396300-36396430',
+				label: 'A 1.3 kb insertion on both copies',
+				locus: 'chr20:38356095-38356215',
 				shows: 'nested',
-				note: 'HG003 carries an insertion here. Compare which callers report it, and which report variants inside it: DeepVariant’s records have a GRCh38 position only.'
+				note: 'vg call: a 1,265 bp insertion at chr20:38,356,155 on both copies, and two more homozygous calls inside it, on its gRef contig chr20_884_alt. DeepVariant, on GRCh38 positions, has no call here.'
 			},
 			{
-				label: 'Calls inside an insertion',
+				label: 'Two 1.5 kb insertions',
+				locus: 'chr20:36396288-36396408',
+				shows: 'nested',
+				note: 'Two different insertions at chr20:36,396,348, of 1,465 and 1,662 bp, one on each copy. Three calls sit inside, on chr20_622_alt.'
+			},
+			{
+				label: 'Two 1 kb insertions',
+				locus: 'chr20:38194520-38194640',
+				shows: 'nested',
+				note: 'Insertions of 952 and 1,004 bp at chr20:38,194,580, one on each copy, with three heterozygous calls inside on chr20_1028_alt.'
+			},
+			{
+				label: 'Two 530 bp insertions',
+				locus: 'chr20:47670658-47670778',
+				shows: 'nested',
+				note: 'Insertions of 521 and 545 bp at chr20:47,670,718, one on each copy. Inside them, an SNV and two small insertions on both copies (chr20_960_alt).'
+			},
+			{
+				label: 'Calls inside a 136 bp insertion',
 				locus: 'chr20:2241100-2241500',
 				shows: 'nested',
-				note: 'vg call’s three heterozygous calls on sequence GRCh38 does not have, beside what the other two callers report there.'
+				note: 'Three heterozygous calls on sequence GRCh38 does not have, written on the insertion’s own gRef contig, chr20_3198_alt.'
 			},
 			{
-				label: 'A dense stretch',
-				locus: 'chr20:63731400-63731600',
-				shows: 'dense',
-				note: 'Twenty calls in 2 kb around ZGPAT, some shared with hundreds of haplotypes and some new.'
-			},
-			{
-				label: 'A new 1 bp insertion',
-				locus: 'chr20:5749480-5749650',
-				shows: 'novel',
-				note: 'A>AT at chr20:5,749,565: an insertion the reads carry and no pangenome haplotype does. Which callers report it?'
-			},
-			{
-				label: 'A new SNV in CFTR',
-				locus: 'chr7:117637370-117637570',
-				shows: 'novel',
-				note: 'G>A at chr7:117,637,467, within CFTR. Off chr20, so only our prototype has calls here.'
-			},
-			{
-				label: 'HLA-DRB1: calls inside an insertion',
-				locus: 'chr6:32584800-32585150',
+				label: 'A tangle near the telomere',
+				locus: 'chr20:1259145-1259265',
 				shows: 'nested',
-				note: 'A hard region: calls on chr6_460_alt, sequence in the HLA-DRB cluster that GRCh38 does not have. Off chr20, so only our prototype has calls here.'
+				note: 'Insertions of 756 and 1,067 bp at chr20:1,259,205 among dozens of alleles, with eleven calls inside on chr20_980_alt. Hard to call: compare the two callers with the reads.'
+			},
+			{
+				label: 'An 860 bp insertion in a repeat',
+				locus: 'chr20:64088794-64088914',
+				shows: 'nested',
+				note: 'Two versions of an 860 bp insertion at chr20:64,088,854, one on each copy, with eleven calls inside on chr20_512_alt. DeepVariant calls two SNVs beside it.'
+			},
+			{
+				label: 'A 2.7 kb deletion on both copies',
+				locus: 'chr20:43643100-43646100',
+				shows: 'sv',
+				note: 'A 2,724 bp deletion at chr20:43,643,224 on both copies: the reads jump the deleted nodes, which 52 pangenome haplotypes skip too.'
 			}
 		],
 		about: '/experimental/hg003'

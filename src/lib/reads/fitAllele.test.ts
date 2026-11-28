@@ -199,3 +199,30 @@ describe('placeRecordAllele', () => {
 		expect(p.spans.some(([a, b]) => a <= 4 && 4 < b)).toBe(true);
 	});
 });
+
+describe('blockEdges', () => {
+	const blocks: TrackBlock[] = [
+		{ segId: '1', colStart: 0, bpLen: 4, isBackbone: true, seq: 'ACGT' },
+		{ segId: '2', colStart: 4, bpLen: 4, isBackbone: true, seq: 'CGGG' },
+		{ segId: '3', colStart: 8, bpLen: 4, isBackbone: true, seq: 'GTTT' }
+	];
+	const L = (from: string, fo: string, to: string, too: string) => ({ from, fromOrient: fo, to, toOrient: too });
+	it('keeps a link along the columns, written either way', () => {
+		expect(blockEdges(blocks, [L('1', '+', '3', '+')], new Set())[0]).toEqual([2]);
+		expect(blockEdges(blocks, [L('3', '-', '1', '-')], new Set())[0]).toEqual([2]);
+	});
+	it('drops a tandem-duplication back edge and an inversion edge', () => {
+		// The review's case: a back edge 3+ -> 1+ is not a deletion of node 2.
+		expect(blockEdges(blocks, [L('3', '+', '1', '+')], new Set())[0]).toEqual([]);
+		expect(blockEdges(blocks, [L('1', '+', '3', '-')], new Set())[0]).toEqual([]);
+		const fit = fitAllele(blocks, blockEdges(blocks, [L('1', '+', '2', '+'), L('2', '+', '3', '+'), L('3', '+', '1', '+')], new Set()), { c0: 3, c1: 8, refSeq: 'TCGGGG' }, 'TG', 4);
+		expect(fit?.how).not.toBe('graph');
+	});
+	it('follows a reference node drawn on its reverse strand', () => {
+		expect(blockEdges(blocks, [L('1', '+', '2', '-'), L('2', '-', '3', '+')], new Set(['2']))[0]).toEqual([1]);
+	});
+	it('keeps an edge to a node off the reference whatever its strand', () => {
+		const alt = blocks.map((b) => (b.segId === '2' ? { ...b, isBackbone: false } : b));
+		expect(blockEdges(alt, [L('1', '+', '2', '-')], new Set())[0]).toEqual([1]);
+	});
+});

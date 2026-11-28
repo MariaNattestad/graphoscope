@@ -8,6 +8,7 @@
 	// so this component just lays out and draws whatever graph it's given.
 	import { onDestroy, untrack } from 'svelte';
 	import { pngWithText } from '../pngText';
+	import { setAgentCalls } from '../agentStatus';
 	import { gfaStats, type Gfa } from '../gfa';
 	import { SITES_DEFAULT, SITES_STEPS } from '../gbzClient';
 	import { limits } from '../limits.svelte';
@@ -145,7 +146,7 @@
 		walkNoun?: string | null;
 		/** Show a panel listing the graph's named haplotype walks, where clicking one
 		 * pins the disco spotlight onto that single haplotype's path (a paused disco
-		 * trace). Off by default — the hosted locus browser's walks are anonymised, so
+		 * trace). Off by default — the hosted locus browser's walks carry no sample names, so
 		 * this is only meaningful for a general GFA with real per-haplotype W-lines
 		 * (the /gfa page). */
 		showHaplotypes?: boolean;
@@ -584,6 +585,10 @@
 	const readsOnDemand = $derived(!!sample && sample.coverageStatus !== 'none' && sample.readsStatus !== 'none');
 	$effect(() => {
 		if (!readsOnDemand) return;
+		// Asked again on every new query (a new graph from the query, not the
+		// detailed stretch opened inside it), even of the same stretch: the query
+		// dropped the reads the pileup had.
+		void inputGfa;
 		const region = pileupOpen ? pileupReadsRegion : null;
 		untrack(() => onPileupReads?.(region));
 	});
@@ -868,6 +873,12 @@
 	const refOnlySets = $derived(
 		new Set((refVariants ?? []).map((v) => v.set ?? 0))
 	);
+	// For agents and tests: how the calls are drawn here (window.graphoscope.calls).
+	$effect(() => {
+		const onGraph = canvasCalls.length;
+		const inBand = refVariants?.length ?? 0;
+		setAgentCalls(onGraph || inBand ? { onGraph, inBand } : null);
+	});
 	/** The band's rows: one per caller with records on the reference, in the call sets' order. */
 	const refVariantRows = $derived(
 		callSets.length > 1
@@ -1898,7 +1909,13 @@
 		}
 		let cancelled = false;
 		genesLoading = true;
-		transcriptsInRange(key, win.contig, win.start, win.end)
+		// UCSC's server can hang without answering: past this the track is left
+		// empty, so the view still finishes (and says done) without its genes.
+		const GENES_TIMEOUT_MS = 15_000;
+		Promise.race([
+			transcriptsInRange(key, win.contig, win.start, win.end),
+			new Promise<never>((_, reject) => setTimeout(() => reject(new Error('gene track timed out')), GENES_TIMEOUT_MS))
+		])
 			.then((t) => {
 				if (!cancelled) genes = representativeTranscripts(t);
 			})

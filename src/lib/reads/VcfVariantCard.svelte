@@ -23,6 +23,7 @@
 			het: 'heterozygous',
 			hom: variant.alleles.length > 1 ? 'two different non-reference alleles' : 'homozygous',
 			hemi: 'hemizygous',
+			one: 'on one copy (the other allele is missing)',
 			site: 'a site'
 		}[variant.zygosity]
 	);

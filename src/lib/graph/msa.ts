@@ -39,6 +39,9 @@ export interface MsaBlock {
 	isSelected: boolean;
 	/** Reference coordinate at the block's left edge (backbone blocks only). */
 	refStart?: number;
+	/** The block's columns read the node's reverse strand: most walks through
+	 * it (the reference, for a backbone node) cross it on `-`. */
+	reversed?: boolean;
 	contig?: string;
 }
 
@@ -544,12 +547,15 @@ export function buildMsaGrid(gfa: Gfa, opts: BuildOptions): MsaGrid {
 	const blockIndex = new Map<string, number>();
 	blocks.forEach((b, i) => blockIndex.set(b.segId, i));
 
+	// Which strand each block is drawn on: the walks through it vote.
+	const strandVote = new Array<number>(blocks.length).fill(0);
 	const cellsFor = (proj: Projected): { cells: (string | null)[]; inversion: boolean } => {
 		const cells: (string | null)[] = new Array(blocks.length).fill(null);
 		let inversion = false;
 		for (const s of proj.steps) {
 			const bi = blockIndex.get(s.id);
 			if (bi == null || cells[bi] != null) continue; // first visit wins
+			strandVote[bi] += s.orient === '-' ? -1 : 1;
 			const b = blocks[bi];
 			const seg = gfa.segments.get(s.id);
 			const raw = seg?.seq ?? '';
@@ -609,6 +615,10 @@ export function buildMsaGrid(gfa: Gfa, opts: BuildOptions): MsaGrid {
 	for (const sig of orderThrough) rows.push(bySig.get(sig)!);
 	for (const sig of orderOther) rows.push(bySig.get(sig)!);
 
+	blocks.forEach((b, i) => {
+		const bb = b.isBackbone ? backbone[backboneIdx.get(b.segId)!] : null;
+		b.reversed = bb ? bb.orient === '-' : strandVote[i] < 0;
+	});
 	return {
 		blocks, rows, nameBySeg, totalBp, selectedSegId: selected, selectedOnBackbone,
 		contig, window: { start: lo, end: hi },

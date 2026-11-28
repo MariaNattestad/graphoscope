@@ -156,4 +156,11 @@ describe("vg call's off-panel record", () => {
 	it('is null for a record of another kind', () => {
 		expect(vcfOffPanelCall(rec('>1>2', 'G', 'T'), base, nodeLen)).toBeNull();
 	});
+	it('calls a genotype with one allele missing one copy, not het', () => {
+		for (const gt of ['1/.', './1', '.|1']) {
+			const v = parseVcfLine(`chr1\t100\t.\tA\tG\t50\tPASS\t.\tGT\t${gt}`, 0)!;
+			expect(v.zygosity).toBe('one');
+			expect(v.label).toContain('one copy');
+		}
+	});
 });

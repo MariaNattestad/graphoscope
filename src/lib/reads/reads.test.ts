@@ -223,11 +223,12 @@ describe('variant calls in graph coordinates', () => {
 	it('finds which haplotypes of the graph carry each allele', () => {
 		const [known, novel] = placeCalls(calls, full, full, 'REF');
 		expect(known.refSeq).toBe('AC');
-		// REF and S1 cross the site; S2 skips node 2 and is compared on the site
-		// widened to node 3, where it spells neither allele.
-		expect(known.haplotypes).toBe(3);
+		// S1 crosses the site; S2 skips node 2 and is compared on the site widened
+		// to node 3, where it spells neither allele. REF gives the bases and is not
+		// one of the counted haplotypes.
+		expect(known.haplotypes).toBe(2);
 		expect(known.bypass).toBe(0);
-		expect(known.alleles.map((a) => a.carriers)).toEqual([1, 1]);
+		expect(known.alleles.map((a) => a.carriers)).toEqual([0, 1]);
 		expect(known.novel).toBe(false);
 		expect(known.hom).toBe(false);
 		expect([known.refStart, known.refEnd]).toEqual([109, 111]);
@@ -263,8 +264,9 @@ describe('variant calls in graph coordinates', () => {
 		// Site: the A of node 2 to the first G of node 5, reference AGTG.
 		const [site] = placeCalls(parseCalls('2\t+\t1\t5\t+\t0\tAGTG\tAG\t50\t60\t30'), g, g, 'REF');
 		expect(site.refSeq).toBe('AGTG');
-		expect(site.haplotypes).toBe(4);
-		expect(site.alleles.map((a) => a.carriers)).toEqual([2, 2]);
+		// S1-S3; REF is not counted.
+		expect(site.haplotypes).toBe(3);
+		expect(site.alleles.map((a) => a.carriers)).toEqual([1, 2]);
 		expect(site.novel).toBe(false);
 		expect(site.bypass).toBe(0);
 	});
@@ -369,7 +371,12 @@ describe('query.wasm --reads', () => {
 		const gfa = parseGfa(query([]));
 		const parsed = parseGaf(query(['--reads', '/data/reads.db']));
 		expect(parsed.reads.length).toBeGreaterThan(1000);
-		expect(parsed.reads[0].qual.length).toBe(parsed.reads[0].len);
+		// Every read's base qualities line up with its cs, a fragment's too (a
+		// clipped fragment carries the whole read's qualities in the file).
+		const csQuery = (r: (typeof parsed.reads)[number]) =>
+			r.cs.reduce((n, o) => n + (o.op === '=' ? o.len : o.op === '*' ? 1 : o.op === '+' ? o.seq.length : 0), 0);
+		expect(parsed.reads.filter((r) => r.qual && r.qual.length !== csQuery(r)).length).toBe(0);
+		expect(parsed.reads.some((r) => r.qual.length < r.len)).toBe(true);
 		const track = buildReadTrack(parsed.reads, parsed.nodeLengths, gfa, 'GRCh38');
 		expect(track.unplaced).toBe(0);
 		expect(track.baseline).toBeGreaterThan(20);
@@ -443,5 +450,43 @@ describe('split reads and graph-call spelling', () => {
 		);
 		// Its bases are never taken from the walks: it is placed by its POS instead.
 		expect(call).toBeNull();
+	});
+});
+
+describe('base qualities of a clipped fragment', () => {
+	it('come from the fragment’s own bases, not the read’s first', () => {
+		// Query bases 10-20 of a 20 bp read; the whole read's qualities are kept.
+		// The mismatch is query base 15, quality '#' (2).
+		const aln = parseGafLine('r\t20\t10\t20\t+\t>1\t10\t0\t10\t9\t10\t60\tbq:Z:IIIIIIIIIIIIIII#IIII\tcs:Z::5*ag:4\tfi:i:2')!;
+		expect(aln.qual).toBe('IIIII#IIII');
+		const p = placeRead(aln, () => 10)!;
+		expect(p.subs).toEqual([expect.objectContaining({ pos: 5, q: 2 })]);
+	});
+});
+
+describe('haplotype counts at a site', () => {
+	it('count a walk once however often it crosses, and leave the reference out', () => {
+		// The review's case: ref >1>2>4, alt node 3; h3 crosses the site twice.
+		const g = parseGfa(
+			[
+				'H\tVN:Z:1.1\tRS:Z:REF',
+				'S\t1\tAAAA',
+				'S\t2\tG',
+				'S\t3\tC',
+				'S\t4\tTTTT',
+				'L\t1\t+\t2\t+\t0M',
+				'L\t1\t+\t3\t+\t0M',
+				'L\t2\t+\t4\t+\t0M',
+				'L\t3\t+\t4\t+\t0M',
+				'L\t4\t+\t1\t+\t0M',
+				'W\tREF\t0\tchr1\t0\t9\t>1>2>4',
+				'W\th1\t1\tc\t0\t9\t>1>3>4',
+				'W\th2\t1\tc\t0\t9\t>1>2>4',
+				'W\th3\t1\tc\t0\t18\t>1>3>4>1>3>4'
+			].join('\n')
+		);
+		const [site] = placeCalls(parseCalls('1\t+\t3\t4\t+\t0\tAGT\tACT\t50\t60\t30'), g, g, 'REF');
+		expect(site.haplotypes).toBe(3);
+		expect(site.alleles.map((a) => a.carriers)).toEqual([1, 2]);
 	});
 });

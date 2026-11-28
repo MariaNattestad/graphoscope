@@ -98,6 +98,15 @@ export function parseGafLine(line: string): ReadAln | null {
 		else if (t.startsWith('AS:i:')) score = Number(t.slice(5));
 	}
 	if (cs.length === 0) cs = [{ op: '=', len: Math.max(0, pathEnd - pathStart) }];
+	// A fragment of a read (GAF-base clipped output) may keep the whole read's
+	// base qualities while its cs covers only the fragment: line them up from
+	// the fragment's query start, so a base's quality is its own.
+	const csQuery = cs.reduce((n, o) => n + (o.op === '=' ? o.len : o.op === '*' ? 1 : o.op === '+' ? o.seq.length : 0), 0);
+	const readLen = Number(f[1]);
+	if (qual && qual.length !== csQuery && qual.length === readLen && csQuery < readLen) {
+		const from = Math.min(Math.max(0, Number(f[2]) || 0), readLen - csQuery);
+		qual = qual.slice(from, from + csQuery);
+	}
 	const first = cs[0];
 	const last = cs[cs.length - 1];
 	const clipStart = first.op === '+' ? first.seq.length : 0;

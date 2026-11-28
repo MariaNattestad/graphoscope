@@ -372,7 +372,7 @@
 	const comparesRef = $derived(!compareRow || compareRow.isReference);
 	const compareLabel = $derived(
 		splitRows.length
-			? 'the haplotype it fits best'
+			? 'its closest picked haplotype'
 			: comparesRef
 				? refName
 				: `the haplotype group ×${compareRow?.multiplicity}`
@@ -587,7 +587,11 @@
 			isBackbone: b.isBackbone,
 			seq: (fullSeqs[i] ?? '').padEnd(b.bpLen, 'N')
 		}));
-		const edges = blockEdges(tb, gfa.links);
+		// The strand each block is drawn on, as the layout's walks cross it: an
+		// edge is a way along the columns only where it leaves and enters the
+		// blocks on those strands.
+		const drawnReversed = new Set(fullGrid.blocks.filter((b) => b.reversed).map((b) => b.segId));
+		const edges = blockEdges(tb, gfa.links, drawnReversed);
 		// The columns shown, for an allele the folding cannot carry over.
 		let foldedTb: { tb: TrackBlock[]; edges: number[][] } | null = null;
 		if (folded) {
@@ -598,7 +602,7 @@
 				isBackbone: b.isBackbone,
 				seq: (blockSeqs[i] ?? '').padEnd(b.bpLen, 'N')
 			}));
-			foldedTb = { tb: ftb, edges: blockEdges(ftb, gfa.links) };
+			foldedTb = { tb: ftb, edges: blockEdges(ftb, gfa.links, drawnReversed) };
 		}
 		const fullColSeq = tb.map((b) => b.seq).join('');
 		const bb = new Uint8Array(grid.totalBp);
@@ -1664,8 +1668,9 @@
 			let d = 0;
 			let at = c;
 			for (let j = c; j < Math.min(c1, c + step); j++)
-				if (pile.depth[j] + pile.deleted[j] > d) {
-					d = pile.depth[j] + pile.deleted[j];
+				// Depth already counts the reads that delete a base there.
+				if (pile.depth[j] > d) {
+					d = pile.depth[j];
 					at = j;
 				}
 			if (d === 0) continue;
@@ -2834,6 +2839,18 @@
 		align-items: center;
 		gap: 0.45rem;
 		flex: 0 0 auto;
+	}
+	/* Narrow screens: the header wraps, the controls on a row of their own. */
+	@media (max-width: 700px) {
+		header {
+			flex-wrap: wrap;
+			row-gap: 0.3rem;
+		}
+		.controls {
+			flex: 1 1 100%;
+			flex-wrap: wrap;
+			gap: 0.3rem;
+		}
 	}
 	.key {
 		display: inline-flex;

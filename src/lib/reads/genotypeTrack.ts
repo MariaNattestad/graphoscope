@@ -47,14 +47,34 @@ export interface SiteInColumns {
 }
 
 /** Edges between blocks, left to right, from the graph's links. */
-export function blockEdges(blocks: TrackBlock[], links: { from: string; to: string }[]): number[][] {
+export function blockEdges(
+	blocks: TrackBlock[],
+	links: { from: string; to: string; fromOrient?: string; toOrient?: string }[],
+	/** Blocks whose columns read the node's reverse strand. Given with oriented
+	 * links, an edge between two reference blocks is kept only where the link
+	 * leaves the left block's right end and enters the right block's left end as
+	 * the two are drawn: a tandem duplication's back edge or an inversion's edge
+	 * along the reference is not a deletion. Edges that touch a node off the
+	 * reference are kept either way: where the columns do not follow the graph
+	 * (a tangle of nodes in a repeat) they are the only way through. */
+	reversed?: ReadonlySet<string>
+): number[][] {
 	const idx = new Map(blocks.map((b, i) => [b.segId, i]));
 	const out: number[][] = blocks.map(() => []);
+	const drawn = (i: number) => (reversed?.has(blocks[i].segId) ? '-' : '+');
+	const flip = (o: string) => (o === '+' ? '-' : '+');
 	for (const l of links) {
 		const a = idx.get(l.from);
 		const b = idx.get(l.to);
 		if (a == null || b == null || a === b) continue;
 		const [lo, hi] = blocks[a].colStart < blocks[b].colStart ? [a, b] : [b, a];
+		if (reversed && l.fromOrient && l.toOrient && blocks[lo].isBackbone && blocks[hi].isBackbone) {
+			const along =
+				a === lo
+					? l.fromOrient === drawn(lo) && l.toOrient === drawn(hi)
+					: l.fromOrient === flip(drawn(hi)) && l.toOrient === flip(drawn(lo));
+			if (!along) continue;
+		}
 		if (!out[lo].includes(hi)) out[lo].push(hi);
 	}
 	for (const o of out) o.sort((x, y) => x - y);
@@ -593,7 +613,9 @@ export function placeRecordAllele(
 		(onWalk && onWalk.how !== 'unplaced' && spellOnColumns(onWalk, opts.colSeq) === seq ? onWalk : null) ??
 		(seq === site.refSeq ? onWalk : null) ??
 		(seq === site.refSeq ? null : fitAllele(blocks, edges, site, seq, opts.asWritten ? 0 : 30, undefined, opts.anchor ?? site.c0)) ??
-		onWalk ??
+		// A walk that cannot be followed along the columns (it reads a node on
+		// the strand opposite to how it is drawn) gives way to the record's own site.
+		(onWalk && onWalk.how !== 'unplaced' ? onWalk : null) ??
 		placeAllele(blocks, edges, site, seq, { search: false })
 	);
 }

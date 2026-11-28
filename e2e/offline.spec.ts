@@ -147,8 +147,9 @@ test.describe('links for agents', () => {
 		await page.getByRole('button', { name: 'Graph view settings' }).click();
 		const slider = page.getByRole('slider');
 		await expect(slider).toHaveAttribute('aria-valuetext', 'none');
-		await slider.fill('2');
-		await expect.poll(() => new URL(page.url()).searchParams.get('labels')).toBe('1kb');
+		// 1 kb is the default (left out of the link), so move to 100 bp.
+		await slider.fill('1');
+		await expect.poll(() => new URL(page.url()).searchParams.get('labels')).toBe('100');
 
 		await page.keyboard.press('Escape');
 		await page.getByRole('tablist', { name: 'Sidebar' }).getByRole('tab', { name: 'Settings' }).click();
@@ -197,8 +198,8 @@ test.describe('reads over the graph', () => {
 	});
 });
 
-// A graph caller's VCF (it declares vg's AT), made by calls2vcf from the
-// prototype caller's table: its records go on the graph, not in the band.
+// A VCF that declares vg's AT: placed on the graph's alleles in the pileup.
+// Its records are on the reference, so the graph view draws them in the band.
 test('a graph caller\'s VCF is drawn on the graph', async ({ page }) => {
 	await page.goto(
 		'/experimental?ref=grch38&db=/examples/micb-kir3dl1.gbz.db&coverage=/examples/micb-kir3dl1_HG003.cov.db&calls=/examples/micb-kir3dl1_HG003.vcf.bgz&sample=HG003&locus=chr6:31500000-31506000'
@@ -206,9 +207,76 @@ test('a graph caller\'s VCF is drawn on the graph', async ({ page }) => {
 	await waitForDone(page);
 	await page.getByRole('tab', { name: 'Reads' }).click();
 	// Three records; the third's only ALT is `*`, which the VCF reader leaves out.
-	await expect(page.locator('.calls-head', { hasText: /2\s+variants\s+from\s+the\s+VCF\s+here,\s+on\s+the\s+graph/ })).toBeVisible();
-	await expect(page.getByText('VCF · HG003')).toHaveCount(0);
+	await expect(page.locator('.calls-head', { hasText: /2\s+calls\s+here,\s+placed\s+on\s+the\s+graph/ })).toBeVisible();
 	expect(await page.evaluate(() => window.graphoscope?.sample?.vcf?.variants)).toBe(2);
+	expect(await page.evaluate(() => window.graphoscope?.calls)).toEqual({ onGraph: 0, inBand: 2 });
+});
+
+// Bring your own: a graph, reads, coverage and a VCF picked as local files in the
+// query menu, read in place (never uploaded), replace whatever was loaded.
+test.describe('your own graph, reads and calls', () => {
+	const EX = 'static/examples';
+	// 3 kb: both VCF records, and narrow enough for the pileup.
+	const start = '/experimental?ref=grch38&db=/examples/micb-kir3dl1.gbz.db&locus=chr6:31500000-31503000';
+	const openMenu = async (page: Page) => {
+		await page.locator('.querypill').click();
+		await expect(page.getByRole('dialog', { name: 'Query' })).toBeVisible();
+	};
+	const own = (page: Page, which: RegExp) => page.getByRole('button', { name: which });
+
+	test('local files picked in the query menu load the graph, the reads and the calls', async ({ page }) => {
+		await page.goto(start);
+		await waitForDone(page);
+		expect(await page.evaluate(() => window.graphoscope?.sample)).toBeNull();
+		await openMenu(page);
+		await own(page, /another graph/).click();
+		await page.locator('.qp-own input[type="file"]').setInputFiles(`${EX}/micb-kir3dl1.gbz.db`);
+		await expect(page.locator('.qp-sample-file')).toHaveText('micb-kir3dl1.gbz.db');
+		await own(page, /your own reads/).click();
+		const files = page.locator('.qp-own input[type="file"]');
+		// A picked file takes its row's input away: coverage's is then the first.
+		await files.first().setInputFiles(`${EX}/micb-kir3dl1_HG003.gaf.db`);
+		await expect(page.locator('.qp-sample-file')).toHaveText(['micb-kir3dl1_HG003.gaf.db']);
+		await files.first().setInputFiles(`${EX}/micb-kir3dl1_HG003.cov.db`);
+		await page.getByPlaceholder("the sample's name, such as HG002").fill('HG003');
+		await own(page, /your own calls/).click();
+		await page
+			.locator('.qp-own input[type="file"]')
+			.setInputFiles([`${EX}/micb-kir3dl1_HG003.vcf.bgz`, `${EX}/micb-kir3dl1_HG003.vcf.bgz.tbi`]);
+		await page.getByRole('button', { name: 'Query', exact: true }).click();
+		await waitForDone(page);
+		const sample = await page.evaluate(() => window.graphoscope?.sample);
+		expect(sample?.name).toBe('HG003');
+		expect(sample?.coverage).toBe('ready');
+		expect(sample?.vcf?.variants).toBe(2);
+		expect(sample?.graphMismatch).toBeNull();
+		await expect(page.getByText(/\d+× typical depth in this window/)).toBeVisible();
+		// The pileup reads the reads file in place.
+		await page.getByRole('button', { name: /Open the read pileup/ }).first().click();
+		await expect(page.locator('.pile header')).toContainText(/\d+ reads/, { timeout: 60_000 });
+		// The menu says the files are the user's own, and offers to clear them.
+		await openMenu(page);
+		await expect(page.getByText(/Your own files are loaded/)).toBeVisible();
+	});
+
+	test('a VCF on reference positions goes in the band under the graph', async ({ page }) => {
+		// The same records with no AT declared: an ordinary VCF, placed by position.
+		const { gunzipSync } = await import('node:zlib');
+		const vcf = gunzipSync(readFileSync(`${EX}/micb-kir3dl1_HG003.vcf.bgz`))
+			.toString()
+			.split('\n')
+			.filter((l) => !l.startsWith('##INFO=<ID=AT'))
+			.join('\n');
+		await page.goto(start);
+		await waitForDone(page);
+		await openMenu(page);
+		await own(page, /your own calls/).click();
+		await page.locator('.qp-own input[type="file"]').setInputFiles({ name: 'linear.vcf', mimeType: 'text/plain', buffer: Buffer.from(vcf) });
+		await page.getByRole('button', { name: 'Query', exact: true }).click();
+		await waitForDone(page);
+		expect(await page.evaluate(() => window.graphoscope?.sample?.vcf?.variants)).toBe(2);
+		expect(await page.evaluate(() => window.graphoscope?.calls)).toEqual({ onGraph: 0, inBand: 2 });
+	});
 });
 
 // The same sample as a dataset: one manifest, a coverage track for the depth,
@@ -319,11 +387,13 @@ test.describe('a gfaidx index', () => {
 		expect(state.warnings).toEqual([]);
 		// The region, on the index's CHM13 walk (picked as the reference).
 		expect(state.query.path).toBe('CHM13#0#chr2');
-		expect(state.query.end - state.query.start).toBe(10_000);
+		// 238,030,000-238,040,000 is 1-based and inclusive, as everywhere in the app: 10,001 bp.
+		expect(state.query.end - state.query.start).toBe(10_001);
 		expect(state.complexity.namedWalks).toBeGreaterThan(30);
 		// Simplified for drawing, from the full region gfaidx returned.
 		expect(state.complexity.nodes).toBeLessThan(state.complexity.nodesBeforeSimplification);
-		// The haplotype panel lists real samples, and the link's pin traced one's two haplotypes.
+		// The haplotype panel (the Walks tab) lists real samples, and the link's pin traced one's two haplotypes.
+		await page.getByRole('tablist', { name: 'Sidebar' }).getByRole('tab', { name: 'Walks' }).click();
 		await expect(page.getByText('GRCh38', { exact: true }).first()).toBeVisible();
 		await expect(page.getByText(/HG00621 · hap 1/)).toBeVisible();
 		await expect(page.getByText(/HG00621 · hap 2/)).toBeVisible();

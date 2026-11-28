@@ -84,7 +84,7 @@
 		{#if showDepth}
 			<div
 				class="legend"
-				title="The ribbon is as thick as the read depth there; a link is as thick as the reads that cross it. The orange core is depth from reads placed by a guess (mapping quality below {LOW_MAPQ}), as in a duplicated sequence."
+				title="The ribbon is as thick as the read depth there; a link is as thick as the reads that cross it. The orange core is depth from reads with low mapping quality (below {LOW_MAPQ}): the aligner was unsure of their place, as in a duplicated sequence."
 			>
 				<svg viewBox="0 0 200 30" class="legend-art" aria-hidden="true">
 					<path d="M2 15 L46 15" stroke="#22d3ee" stroke-opacity="0.45" stroke-width="16" />
@@ -208,8 +208,8 @@
 			{#if onGraph.length > 0}
 				<div class="calls-head">
 					<span
-						><b>{onGraph.length.toLocaleString()}</b> variant{onGraph.length === 1 ? '' : 's'} from the VCF here, on
-						the graph</span
+						><b>{onGraph.length.toLocaleString()}</b> call{onGraph.length === 1 ? '' : 's'} here, placed on the
+						graph's alleles</span
 					>
 				</div>
 				<p class="hint" hidden={!!vcf.sets}>
@@ -229,8 +229,8 @@
 			{#if inBand.length > 0 || onGraph.length === 0}
 			<div class="calls-head">
 				<span
-					><b>{inBand.length.toLocaleString()}</b> variant{inBand.length === 1 ? '' : 's'} from the VCF
-					here{onGraph.length > 0 ? ' not on the graph' : ''}</span
+					><b>{inBand.length.toLocaleString()}</b> call{inBand.length === 1 ? '' : 's'}
+					here{onGraph.length > 0 ? ' with no place on the graph' : ''}</span
 				>
 			</div>
 			<p class="hint" title="Records with reference coordinates only are not placed on the graph's alleles: they are drawn in the band under the graph, above the genes.">
@@ -241,7 +241,7 @@
 					{#each inBand.slice(0, SHOWN) as v (v.key)}
 						<li>
 							<button class:active={v.key === selectedVariantKey} onclick={() => onVariant(v.key)}>
-								<i class="dot vcf" class:het={v.zygosity === 'het'}></i>
+								<i class="dot vcf" class:het={v.zygosity === 'het' || v.zygosity === 'one'}></i>
 								<span class="pos" title="VCF POS"
 									>{v.pos.toLocaleString()}</span
 								>
@@ -255,10 +255,12 @@
 				{/if}
 			{/if}
 			{/if}
-			{#if vcf.gref && (nested > 0 || vcf.gref.segs.length > 0)}
+			{#if vcf.gref && nested > 0}
 				<div class="calls-head">
 					<span
-						><b>{nested.toLocaleString()}</b> inside insertion{vcf.gref.segs.length === 1 ? '' : 's'}</span
+						><b>{nested.toLocaleString()}</b> call{nested === 1 ? '' : 's'} inside {vcf.gref.segs.length === 1
+							? 'an insertion'
+							: `${vcf.gref.segs.length.toLocaleString()} insertions`}</span
 					>
 				</div>
 				{#if nested > placed.length}

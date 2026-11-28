@@ -8,9 +8,12 @@
 // walk — so a bubble is anchored purely to the reference coordinates where it
 // attaches, and can't drift from where the reference is cut.
 //
-// Minigraph-Cactus graphs are acyclic, so "longest/shortest path through the
-// bubble" is well-defined: over the bubble's oriented segments (a DAG), the most
-// and fewest alternate bases any route takes between its reference attachments.
+// "Longest/shortest path through the bubble" is the most and fewest alternate
+// bases a route takes between its reference attachments, over the bubble's
+// oriented segments. Minigraph-Cactus graphs do have cycles (tandem
+// duplications, VNTRs) and inversions: a bubble whose oriented segments hold a
+// cycle gets no path lengths, and a link back along the reference or onto its
+// other strand is not read as a deletion.
 // We deliberately do not classify these as insertions or deletions — we just
 // catalogue the two path lengths and let the reader interpret them against the
 // reference span the bubble covers.
@@ -156,10 +159,15 @@ export function computeBubbles(gfa: Gfa, referenceSample: string): BubbleModel |
 
 	// Reference node -> [start, end) bp along the reference path.
 	const refCoord = new Map<string, { start: number; end: number }>();
+	/** The strand the reference walk reads each of its nodes on. */
+	const refOrient = new Map<string, '+' | '-'>();
 	let off = 0;
 	for (const s of refWalk.steps) {
 		const len = gfa.segments.get(s.id)?.length ?? 0;
-		if (!refCoord.has(s.id)) refCoord.set(s.id, { start: off, end: off + len });
+		if (!refCoord.has(s.id)) {
+			refCoord.set(s.id, { start: off, end: off + len });
+			refOrient.set(s.id, s.orient);
+		}
 		off += len;
 	}
 	const refLen = Math.max(1, off);
@@ -285,6 +293,17 @@ export function computeBubbles(gfa: Gfa, referenceSample: string): BubbleModel |
 		const [lo, hi] = a.start <= b.start ? [a, b] : [b, a];
 		const gap = hi.start - lo.end;
 		if (gap <= 0) continue; // adjacent reference nodes, not a jump
+		// A deletion leaves the earlier node's end and enters the later node's
+		// start, along the reference (or the same link read the other way). A
+		// link that goes back (a tandem duplication) or changes strand (an
+		// inversion) is not a deletion.
+		const [loId, hiId] = a.start <= b.start ? [l.from, l.to] : [l.to, l.from];
+		const flip = (o: string) => (o === '+' ? '-' : '+');
+		const forward =
+			l.from === loId
+				? l.fromOrient === refOrient.get(loId) && l.toOrient === refOrient.get(hiId)
+				: l.fromOrient === flip(refOrient.get(hiId)!) && l.toOrient === flip(refOrient.get(loId)!);
+		if (!forward) continue;
 		const key = `${Math.min(a.end, b.end)}>${Math.max(a.start, b.start)}`;
 		if (seenSkip.has(key)) continue;
 		seenSkip.add(key);

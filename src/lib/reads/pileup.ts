@@ -223,6 +223,22 @@ export function buildPileup(
 	const groupRows: number[] = [];
 	const groupReads: number[] = [];
 	let hidden = 0;
+	// A row's runs are kept sorted and apart: whether a read fits between them is
+	// a binary search, not a scan of every read already in the row.
+	const at = (runs: [number, number][], lo: number) => {
+		let a = 0;
+		let b = runs.length;
+		while (a < b) {
+			const m = (a + b) >> 1;
+			if (runs[m][0] < lo) a = m + 1;
+			else b = m;
+		}
+		return a;
+	};
+	const fits = (runs: [number, number][], lo: number, hi: number) => {
+		const i = at(runs, lo);
+		return (i === 0 || runs[i - 1][1] + 2 <= lo) && (i === runs.length || hi + 2 <= runs[i][0]);
+	};
 	for (let g = 0; g < nGroups; g++) {
 		const mine = nGroups === 1 ? reads : reads.filter((r) => r.group === g);
 		const rowEnd: number[] = [];
@@ -234,7 +250,7 @@ export function buildPileup(
 			// The second pass fits between reads already placed, not only after them.
 			let row =
 				firstOnRef >= 0 && i >= firstOnRef
-					? taken.findIndex((runs) => runs.every(([a, b]) => r.maxCol + 2 <= a || b + 2 <= r.minCol))
+					? taken.findIndex((runs) => fits(runs, r.minCol, r.maxCol))
 					: rowEnd.findIndex((end) => end + 2 <= r.minCol);
 			if (row < 0) {
 				if (rowEnd.length >= maxRows) {
@@ -246,7 +262,7 @@ export function buildPileup(
 				taken.push([]);
 			}
 			rowEnd[row] = Math.max(rowEnd[row], r.maxCol);
-			taken[row].push([r.minCol, r.maxCol]);
+			taken[row].splice(at(taken[row], r.minCol), 0, [r.minCol, r.maxCol]);
 			r.row = row;
 			shown++;
 		}
@@ -301,7 +317,8 @@ export function findDifferences(
 	for (const b of blocks) {
 		let del: PileDifference | null = null;
 		for (let c = b.colStart; c < b.colStart + b.bpLen; c++) {
-			const depth = pile.depth[c] + pile.deleted[c];
+			// A read's span already covers the bases it deletes: they are in depth.
+			const depth = pile.depth[c];
 			const enough = (n: number) => n >= minReads && n >= minFrac * depth;
 			if (enough(pile.deleted[c])) {
 				if (del && del.c1 === c) {

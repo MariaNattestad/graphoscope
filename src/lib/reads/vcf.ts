@@ -14,7 +14,8 @@ import { describeAllele } from './calls';
 import type { Step } from '../gfa';
 import { parseNodeWalk } from '../gref';
 
-export type VcfZygosity = 'het' | 'hom' | 'hemi' | 'site';
+/** `one`: a diploid genotype with one allele missing (`1/.`, gRef `.|1`): on one copy. */
+export type VcfZygosity = 'het' | 'hom' | 'hemi' | 'one' | 'site';
 
 export interface VcfAllele {
 	/** The ALT as written. */
@@ -289,13 +290,18 @@ export function parseVcfLine(line: string, sample: number): VcfVariant | null {
 		? 'site'
 		: gt.length === 1
 			? 'hemi'
-			: gt.every((a) => a > 0)
-				? 'hom'
-				: 'het';
+			: gt.includes(-1) && gt.some((a) => a > 0) && gt.filter((a) => a >= 0).length === 1
+				? 'one'
+				: gt.every((a) => a > 0)
+					? 'hom'
+					: 'het';
 	const qualN = Number(f[5]);
 	const qual = f[5] !== '.' && Number.isFinite(qualN) ? qualN : null;
 	const filter = f[6];
-	const zyg = zygosity === 'site' ? '' : ` · ${zygosity === 'hom' && new Set(gt).size > 1 ? 'two alt alleles' : zygosity}`;
+	const zyg =
+		zygosity === 'site'
+			? ''
+			: ` · ${zygosity === 'hom' && new Set(gt).size > 1 ? 'two alt alleles' : zygosity === 'one' ? 'one copy' : zygosity}`;
 	const extra = [
 		infoField(info, 'NOVEL') != null ? 'not in the pangenome' : '',
 		gq != null ? `GQ ${gq}` : qual != null ? `QUAL ${Math.round(qual)}` : '',

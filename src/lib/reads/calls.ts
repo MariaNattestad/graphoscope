@@ -652,9 +652,17 @@ export function placeCalls(
 			const end: End = { node: call.endNode, orient: call.endOrient, offset: call.endOffset };
 			const compared = new Set<number>();
 			for (const { w, seq } of crossings(start, end)) {
+				// The reference is not one of the pangenome's haplotypes: it gives the
+				// site's bases, and is not counted.
+				if (walks[w].sample === referenceSample) {
+					if (!refSeq) refSeq = seq;
+					compared.add(w);
+					continue;
+				}
+				// A walk that crosses the site twice (round a tandem repeat) counts once.
+				if (compared.has(w)) continue;
 				compared.add(w);
 				haplotypes++;
-				if (walks[w].sample === referenceSample && !refSeq) refSeq = seq;
 				if (seq === call.alleles[0]) carriers[0]!++;
 				if (seq === call.alleles[1]) carriers[1]!++;
 			}
@@ -691,6 +699,7 @@ export function placeCalls(
 						for (const { w, seq } of crossings(from, to)) {
 							if (compared.has(w) || !touching.has(w)) continue;
 							compared.add(w);
+							if (walks[w].sample === referenceSample) continue;
 							haplotypes++;
 							if (seq === prefix + call.alleles[0] + suffix) carriers[0]!++;
 							if (seq === prefix + call.alleles[1] + suffix) carriers[1]!++;
@@ -700,7 +709,7 @@ export function placeCalls(
 				}
 			}
 			bypass = 0;
-			for (const w of touching) if (!compared.has(w)) bypass++;
+			for (const w of touching) if (!compared.has(w) && walks[w].sample !== referenceSample) bypass++;
 		}
 		// No haplotype crosses the whole site (it runs past the window): unknown,
 		// not new.

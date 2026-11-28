@@ -151,7 +151,7 @@ gallery at [`/experimental/examples`](https://graphoscope.omgenomics.com/experim
 come from one list, `src/lib/examples.ts`: add a dataset or a locus there. A dev build reads the
 examples from `VITE_EXAMPLES_BASE` (a local folder served by `scripts/db-server.mjs`) when it is set.
 [`/experimental/hg003`](https://graphoscope.omgenomics.com/experimental/hg003) says how the HG003
-example (vg call and our variant caller prototype, gRef VCFs on the main page's graph) was made.
+example (vg call's gRef VCF on the main page's graph, beside pangenome-aware DeepVariant) was made.
 
 **New to this? The [reads and calls guide](https://graphoscope.omgenomics.com/experimental/guide)
 (`src/routes/experimental/guide/+page.svelte`) draws what you need, which files are optional,
@@ -165,7 +165,7 @@ never uploaded):
 | --- | --- | --- |
 | Graph | [GBZ-base](https://github.com/jltsiren/gbz-base) `.gbz.db` of the graph the reads were aligned to, or of a graph that contains it | `gbz2db graph.gbz` |
 | Coverage | Graphoscope coverage track `.cov.db`: reads on every node and across every edge, split by mapping quality | `graphoscope-index coverage -o sample.cov.db sorted.gaf.gz ...` |
-| Calls | A VCF (`.vcf.gz` with its `.tbi` beside it, read a window at a time). A **gRef VCF** from vg (`vg call`, `vg deconstruct`) names each record's graph site in `ID` and `AT`, so its calls are drawn on the nodes and compared with the pangenome, inside insertions too; any other caller's VCF is drawn along the reference. | `bgzip calls.vcf && tabix -p vcf calls.vcf.gz`; a table of calls by node and offset becomes one with `calls2vcf` (`crates/tracks`) |
+| Calls | A VCF (`.vcf.gz` with its `.tbi` beside it, read a window at a time). A **gRef VCF** from vg (`vg call`, `vg deconstruct`) names each record's graph site in `ID` and `AT`, so in the read pileup its calls are drawn on the nodes and compared with the pangenome, inside insertions too. In the graph view every record on the reference is in its caller's row of the band under the graph, and records inside insertions (on `_alt` contigs) are dots on the insertion's nodes; any other caller's VCF is placed along the reference. | `bgzip calls.vcf && tabix -p vcf calls.vcf.gz`; a table of calls by node and offset becomes one with `calls2vcf` (`crates/tracks`) |
 | Reads | GBZ-base **GAF-base** `.gaf.db`, one file or one per contig (`{contig}` in the URL), plus a small companion of wide-spanning reads | `gafsort reads.gaf.gz \| bgzip > sorted.gaf.gz`, `graphoscope-index split -o wide.gaf sorted.gaf.gz > main.gaf`, `gaf2db --ref-free graph.gbz` each, then `graphoscope-index compact *.gaf.db`. From GAM: `vg convert --gam-to-gaf`, or this repo's `crates/tracks` `gam2gaf --gbz graph.gbz reads.gam` where vg isn't installed |
 
 **The reads must be aligned to the graph you view.** Node ids mean nothing in another
@@ -229,7 +229,7 @@ reports what each read of the current view cost.
 The coverage track stores, per node, the number of reads on it and the bases those reads
 left uncovered, so depth is exact without the builder ever needing the graph; and per
 edge, the reads that step straight across. Both are split at mapping quality 5: depth
-from reads the aligner placed by a guess is drawn as an orange core inside the ribbon,
+from reads the aligner was unsure where to place (low mapping quality) is drawn as an orange core inside the ribbon,
 which is what a collapsed or duplicated sequence looks like.
 
 ![The end of the 33 kb SIRPB1 deletion: the little depth on the deleted copy is drawn orange, all of it from reads with mapping quality below 5](docs/images/reads-low-mapq.png)
@@ -408,7 +408,8 @@ The parsed `Gfa` (from `src/lib/gfa.ts`) drives several views:
   ~97% of the payload, tens of MB at a repetitive locus). The size is known up front from
   the reduced graph's stats — node count and W-line count — and the thresholds are lower
   on small/touch screens; they're provisional, pending an app-wide tuning pass. On the
-  hosted locus browser the walks are anonymised to `unknown`, so they show as
+  hosted locus browser the walks carry no sample names (a gbz-base subgraph extract does not
+  identify which haplotype each walk is), so they are named `unknown` and show as
   "Walk 1, 2, …" ("Walk", not "Haplotype", since several of these fragments can belong
   to the same haplotype); on
   the `/gfa` viewer their real sample names are kept. It's the paused counterpart to

@@ -101,8 +101,9 @@ export interface ReducedStats {
 	/** Non-reference haplotypes (the ones aggregated into coverage tags). */
 	nonRefWalks: number;
 	/**
-	 * Distinct sample names seen on `W` lines. GBZ-base anonymises haplotype
-	 * walks when it extracts a subgraph, so for any graph served from a `.gbz.db`
+	 * Distinct sample names seen on `W` lines. A GBZ-base subgraph extract does
+	 * not identify which GBWT path each haplotype walk is (that would need the
+	 * r-index to locate them), so it names them all `unknown`: for any graph served from a `.gbz.db`
 	 * this is always 2 (the reference plus `unknown`) regardless of panel size —
 	 * not a meaningful number, and deliberately not surfaced in the UI.
 	 */
@@ -359,8 +360,8 @@ export interface GfaStats {
 	/**
 	 * Distinct sample names on the subgraph's `W` lines.
 	 *
-	 * Unreliable for graphs served from a `.gbz.db`: gbz-base anonymises the
-	 * haplotype walks during subgraph extraction, so this is always 2 (the
+	 * Unreliable for graphs served from a `.gbz.db`: a gbz-base subgraph extract
+	 * does not identify which path each haplotype walk is, so this is always 2 (the
 	 * reference plus `unknown`) whatever the panel size. Meaningful only for a
 	 * GFA parsed with real sample names. Do not present it as a panel size.
 	 */

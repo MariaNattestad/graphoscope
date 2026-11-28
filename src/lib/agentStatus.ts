@@ -67,6 +67,11 @@ export interface AgentState {
 	 * so an agent can tell what a picture holds without reading it. Null without
 	 * a sample. */
 	sample: AgentSample | null;
+	/** How the graph view draws the sample's calls: `onGraph` as dots on the
+	 * graph (records on a gRef `_alt` contig or a node, and a call table's calls),
+	 * `inBand` in the band under the graph (records on the reference). Null
+	 * without calls. */
+	calls: { onGraph: number; inBand: number } | null;
 	/** Settles with this object when the current render reaches done or error. */
 	ready: Promise<AgentState>;
 }
@@ -97,6 +102,7 @@ export function initAgentStatus(title: string): void {
 		layoutMs: null,
 		fetch: {},
 		sample: null,
+		calls: null,
 		ready: freshReady()
 	};
 	(window as unknown as { graphoscope: AgentState }).graphoscope = state;
@@ -124,6 +130,10 @@ export function setAgentWarnings(warnings: string[]): void {
 
 export function setAgentSample(sample: AgentSample | null): void {
 	if (state) state.sample = sample;
+}
+
+export function setAgentCalls(calls: AgentState['calls']): void {
+	if (state) state.calls = calls;
 }
 
 /** Record what one remote read cost (see AgentState.fetch). */

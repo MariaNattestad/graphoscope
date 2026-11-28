@@ -65,8 +65,9 @@ export interface PlacedRead {
 	dels: ReadDel[];
 }
 
-/** Place one read on its nodes. Null when a node's length is unknown or the
- * difference string runs past the walk. */
+/** Place one read on its nodes. Null when a node's length is unknown, or when
+ * the difference string runs past the walk before placing anything; when it
+ * runs past after placing some of the read, the part placed is returned. */
 export function placeRead(aln: ReadAln, nodeLength: (id: string) => number | undefined): PlacedRead | null {
 	const pieces: ReadPiece[] = [];
 	const subs: ReadSub[] = [];
@@ -175,8 +176,9 @@ export function buildNodePlaces(gfa: Gfa): Map<string, NodePlace> {
 /** Depth bins are this many bp wide at most; a short node gets one bin. */
 export const DEPTH_BIN_BP = 20;
 
-/** Reads below this mapping quality are counted apart: the aligner placed them
- * by a guess between equally good places, as in a segmental duplication.
+/** Reads below this mapping quality are counted apart: the aligner was unsure
+ * of their place, as in a segmental duplication (at MAPQ 0, a guess between
+ * equally good places).
  * Matches LOW_MAPQ in crates/tracks/src/trackdb.rs. */
 export const LOW_MAPQ = 5;
 

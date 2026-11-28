@@ -19,7 +19,7 @@
 	<title>{pageTitle('Example datasets: reads and variant calls on the pangenome · Graphoscope')}</title>
 	<meta
 		name="description"
-		content="Whole-genome example datasets for Graphoscope: HG003 short reads aligned to the HPRC pangenome graph, with variant calls from vg call and from our variant caller prototype, and loci that show calls inside insertions and variants the pangenome does not have."
+		content="Whole-genome example datasets for Graphoscope: HG003 short reads aligned to the HPRC pangenome graph, with variant calls from vg call and pangenome-aware DeepVariant, and loci that show long insertions with calls inside them, large deletions and dense stretches."
 	/>
 </svelte:head>
 
@@ -363,54 +363,6 @@
 		.what,
 		.loci {
 			grid-template-columns: 1fr;
-		}
-	}
-	@media (prefers-color-scheme: dark) {
-		main {
-			color: #cbd5e1;
-		}
-		h1,
-		h2,
-		.lead,
-		.l-top b {
-			color: #f1f5f9;
-		}
-		a {
-			color: #a5b4fc;
-		}
-		.card {
-			background: #171b25;
-			border-color: #2a3140;
-		}
-		.pill {
-			background: #262a4a;
-			color: #c7d2fe;
-		}
-		.pill.warn {
-			background: #33280f;
-			color: #fcd34d;
-		}
-		.graph,
-		.l-locus {
-			color: #94a3b8;
-		}
-		.loci a {
-			background: #1b2030;
-			border-color: #2f3653;
-		}
-		.loci a:hover {
-			background: #232a40;
-			border-color: #818cf8;
-		}
-		.l-note {
-			color: #cbd5e1;
-		}
-		.note {
-			background: #1b1730;
-			color: #cbd5e1;
-		}
-		code {
-			background: #1e2430;
 		}
 	}
 </style>

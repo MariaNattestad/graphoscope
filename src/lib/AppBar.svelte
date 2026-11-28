@@ -117,12 +117,20 @@
 	}
 
 	/* Phone header: the tagline, middle content and links don't all fit at ~375px,
-	   so drop the tagline and shrink the wordmark; the middle content (the flexible
-	   item) takes whatever space is left. */
+	   so drop the tagline, shrink the wordmark, and give the middle content a row
+	   of its own. */
 	@media (max-width: 640px) {
 		.appbar {
-			gap: 0.5rem;
+			gap: 0.35rem 0.5rem;
 			padding: 0.4rem 0.6rem;
+			flex-wrap: wrap;
+		}
+		/* The middle content (the query pill) gets a row of its own under the
+		   wordmark and links, so the locus is readable instead of cut off. */
+		.appbar > :global(:not(.brand):not(.appbar-links)) {
+			order: 3;
+			flex: 1 1 100%;
+			min-width: 0;
 		}
 		.tagline {
 			display: none;

@@ -749,10 +749,10 @@
 			datasetUrl = p.get('dataset') ?? '';
 			sampleName = p.get('sample') ?? '';
 			// With no sample named in the link, the page opens on the HG003 example:
-			// its reads and all three callers' calls, on its chr20 locus (vg call and
+			// its reads and both callers' calls, on its chr20 locus (vg call and
 			// DeepVariant are chr20 only). `dataset=none` opens with no sample.
 			const named = ['dataset', 'db', 'reads', 'calls', 'coverage'].some((k) => p.has(k));
-			const home = LISTED_EXAMPLES.find((e) => e.id === 'hg003-three');
+			const home = LISTED_EXAMPLES.find((e) => e.id === 'hg003');
 			if (datasetUrl === 'none') datasetUrl = '';
 			else if (!named && home && (!ref || ref === home.graph)) {
 				datasetUrl = exampleDatasetUrl(home);
@@ -941,7 +941,7 @@
 		} catch (e) {
 			// parseLocus's own message already gives a coordinate example; just add
 			// the gene-symbol option rather than repeating the same example twice.
-			error = e instanceof Error ? `${e.message}, or a gene symbol (e.g. HLA-A).` : String(e);
+			error = e instanceof Error ? `${e.message.replace(/\.\s*$/, '')}, or give a gene symbol (e.g. HLA-A).` : String(e);
 			setAgentStatus('error', { error });
 			return;
 		}
@@ -1445,7 +1445,7 @@
 {#snippet sampleFlow()}
 	<div class="qp-block">
 		<span class="qp-head"
-			>Example data <span class="qp-unit">{flowAll ? 'three callers on the same reads, side by side' : 'pick a set of variant calls'}</span></span
+			>Example data <span class="qp-unit">{flowAll ? 'two callers on the same reads, side by side' : 'pick a set of variant calls'}</span></span
 		>
 		<div class="flow" role="group" aria-label="Example data: graph, reads, then the variant call sets">
 			<div class="flow-col">
@@ -1479,7 +1479,7 @@
 			</div>
 			{#if flowExamples.length}
 				<svg class="flow-fork" viewBox="0 0 24 100" preserveAspectRatio="none" aria-hidden="true">
-					{#if flowAll}
+					{#if flowAll && (flowAll.callers?.length ?? 0) >= 3}
 						<path d="M0 50 H6 C16 50 10 17 24 17" />
 						<path d="M0 50 H24" />
 						<path d="M0 50 H6 C16 50 10 83 24 83" />
@@ -1501,7 +1501,7 @@
 								class="flow-box flow-pick flow-set"
 								class:on
 								aria-pressed={on}
-								title={loaded ? (on ? 'Shown. Click to hide this caller’s calls.' : 'Hidden. Click to show this caller’s calls.') : 'Click to load the three call sets with the reads.'}
+								title={loaded ? (on ? 'Shown. Click to hide this caller’s calls.' : 'Hidden. Click to show this caller’s calls.') : 'Click to load both call sets with the reads.'}
 								onclick={() => toggleCaller(flowAll, i)}
 								disabled={running}
 							>
@@ -1622,7 +1622,7 @@
 				>
 			</div>
 		{:else if flowExamples.length && !ownData}
-			<span class="qp-ctx-help">{flowAll ? 'Click a call set to load all three with the reads and see places worth a look.' : 'Pick a call set to load it with the reads and see places worth a look.'}</span>
+			<span class="qp-ctx-help">{flowAll ? 'Click a call set to load both with the reads and see places worth a look.' : 'Pick a call set to load it with the reads and see places worth a look.'}</span>
 		{/if}
 	</div>
 {/snippet}
