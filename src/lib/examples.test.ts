@@ -38,4 +38,13 @@ describe('examples', () => {
 			}
 		}
 	});
+
+	it('offers up to four loci with a diagram in the menu, the opening one among them', () => {
+		for (const ex of EXAMPLES.filter((e) => e.listed !== false)) {
+			const drawn = ex.loci.filter((l) => l.diagram);
+			expect(drawn.length).toBeGreaterThan(0);
+			expect(drawn.length).toBeLessThanOrEqual(4);
+			expect(drawn.map((l) => l.locus)).toContain(ex.locus);
+		}
+	});
 });

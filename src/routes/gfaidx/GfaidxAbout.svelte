@@ -2,7 +2,7 @@
 	// The "Read more" behind /gfaidx's experimental strip: why a gfaidx query is
 	// slower here than a GBZ-base one, what it took to run gfaidx in a browser at
 	// all, and what it gives in return (named haplotypes). Written for anyone,
-	// gfaidx's authors included. The full how-to is /gfaidx-docs.
+	// gfaidx's authors included. The full how-to is /documentation/gfaidx.
 	import { base } from '$app/paths';
 
 	let { open = $bindable(false) }: { open?: boolean } = $props();
@@ -105,7 +105,7 @@
 		<p class="small">
 			The two are different graphs: HPRC v2's Minigraph-Cactus graph on the main page, and its PGGB graph of
 			120 samples here. A region seen before is read from your browser's storage. gfaidx takes either kind of graph
-			(<a href="{base}/gfaidx-docs#graphs" target="_blank" rel="noopener">which graphs work</a>).
+			(<a href="{base}/documentation/gfaidx#graphs" target="_blank" rel="noopener">which graphs work</a>).
 		</p>
 
 		<h3>How we made it work</h3>
@@ -154,7 +154,7 @@
 		</p>
 
 		<footer>
-			<a class="primary" href="{base}/gfaidx-docs">Open your own gfaidx index: how to build and host one →</a>
+			<a class="primary" href="{base}/documentation/gfaidx">Open your own gfaidx index: how to build and host one →</a>
 			<span
 				>Thanks to Fawaz Dabbaghie and Martin Steinegger for gfaidx. <a
 					href="https://doi.org/10.64898/2026.11.15.766357"

@@ -552,7 +552,8 @@ struct Traced {
     /// (is_ref, raw steps, after stage 1, after stage 2)
     walks: Vec<(bool, Vec<Step>, Vec<Step>, Vec<Step>)>,
     nodes: HashSet<u64>,
-    links: HashSet<(u64, u64)>,
+    /// Oriented links (`edge_key`), so a link kept in the wrong orientation shows.
+    links: HashSet<crate::gfa::EdgeKey<u64>>,
 }
 
 fn trace(text: &str, threshold: usize) -> Traced {
@@ -613,11 +614,10 @@ fn trace(text: &str, threshold: usize) -> Traced {
             (is_ref, steps, s1, fin)
         })
         .collect();
-    let pair = |a: u64, b: u64| if a <= b { (a, b) } else { (b, a) };
     Traced {
         walks,
         nodes: graph.segments.iter().map(|s| s.id).collect(),
-        links: graph.links.iter().map(|l| pair(l.from, l.to)).collect(),
+        links: graph.links.iter().map(|l| crate::gfa::edge_key(l.from, l.from_rev, l.to, l.to_rev)).collect(),
     }
 }
 
@@ -657,21 +657,22 @@ fn check_haplotypes(name: &str, text: &str, thresholds: &[usize]) {
                     assert!(t.nodes.contains(&s.id), "{}: steps on removed node {}", at, s.id);
                 }
                 for w in fin.windows(2) {
-                    let p = if w[0].id <= w[1].id { (w[0].id, w[1].id) } else { (w[1].id, w[0].id) };
+                    let p = crate::gfa::edge_key(w[0].id, w[0].rev, w[1].id, w[1].rev);
                     assert!(t.links.contains(&p), "{}: no link {:?}", at, p);
                 }
-                // Same terminals: a walk still starts and ends where it did.
-                assert_eq!(s1.first().map(|s| s.id), fin.first().map(|s| s.id), "{}: start moved", at);
-                assert_eq!(s1.last().map(|s| s.id), fin.last().map(|s| s.id), "{}: end moved", at);
+                // Same terminals: a walk still starts and ends where it did in
+                // the input — not merely where stage 1 left it.
+                assert_eq!(raw.first().map(|s| s.id), fin.first().map(|s| s.id), "{}: start moved", at);
+                assert_eq!(raw.last().map(|s| s.id), fin.last().map(|s| s.id), "{}: end moved", at);
                 let moved = crate::alleles::largest_variant(raw, fin, |id| lens[&id]);
                 let stage1 = crate::alleles::largest_variant(raw, s1, |id| lens[&id]);
                 assert!(moved < threshold, "{}: moved by a {} bp variant ({} bp in stage 1)", at, moved, stage1);
             }
             // No link is drawn that the haplotypes stopped using: a link no walk
             // takes afterwards was one no walk took before either.
-            let pair = |a: u64, b: u64| if a <= b { (a, b) } else { (b, a) };
-            let used = |pick: fn(&(bool, Vec<Step>, Vec<Step>, Vec<Step>)) -> &Vec<Step>| -> HashSet<(u64, u64)> {
-                t.walks.iter().flat_map(|w| pick(w).windows(2).map(|p| pair(p[0].id, p[1].id)).collect::<Vec<_>>()).collect()
+            let key = |p: &[Step]| crate::gfa::edge_key(p[0].id, p[0].rev, p[1].id, p[1].rev);
+            let used = |pick: fn(&(bool, Vec<Step>, Vec<Step>, Vec<Step>)) -> &Vec<Step>| -> HashSet<crate::gfa::EdgeKey<u64>> {
+                t.walks.iter().flat_map(|w| pick(w).windows(2).map(key).collect::<Vec<_>>()).collect()
             };
             let (before, after) = (used(|w| &w.1), used(|w| &w.3));
             for l in &t.links {
@@ -680,4 +681,137 @@ fn check_haplotypes(name: &str, text: &str, thresholds: &[usize]) {
             eprintln!("{} t={}: {} nodes, {} links", name, threshold, t.nodes.len(), t.links.len());
         }
     }
+}
+
+//-----------------------------------------------------------------------------
+// Small traced graphs from the 2026-11-27 review.
+
+/// `S`/`L` lines of a reduced GFA, by id, with their `WC`.
+fn wc_of(out: &str, kind: &str, key: &str) -> Option<u64> {
+    out.lines().find_map(|l| {
+        let f: Vec<&str> = l.split('\t').collect();
+        let k = match (kind, f.first()) {
+            ("S", Some(&"S")) => f[1].to_string(),
+            ("L", Some(&"L")) if f.len() >= 5 => format!("{} {} {} {}", f[1], f[2], f[3], f[4]),
+            _ => return None,
+        };
+        (k == key).then(|| int_tag(l, "WC")).flatten()
+    })
+}
+
+/// A walk that ends on a SNP's alt node keeps that end: stage 1 must not
+/// collapse the SNP and move the walk's `WE` onto the reference.
+#[test]
+fn stage1_keeps_the_node_a_walk_ends_on() {
+    let gfa = "H\tVN:Z:1.1\tRS:Z:ref\n\
+S\t1\tACGTACGTAC\nS\t2\tT\nS\t3\tG\nS\t4\tCATGCATGCA\n\
+L\t1\t+\t2\t+\t0M\nL\t1\t+\t3\t+\t0M\nL\t2\t+\t4\t+\t0M\nL\t3\t+\t4\t+\t0M\n\
+W\tref\t0\tchr\t0\t21\t>1>2>4\n\
+W\tunknown\t1\tchr\t0\t21\t>1>3>4\n\
+W\tunknown\t2\tchr\t0\t11\t>1>3\n";
+    check_haplotypes("walk_ends_on_alt", gfa, &[50]);
+    let out = run_reduce(gfa, 50);
+    let we = |id: &str| {
+        out.lines()
+            .find(|l| l.split('\t').nth(1) == Some(id) && l.starts_with("S\t"))
+            .and_then(|l| int_tag(l, "WE"))
+    };
+    assert_eq!(we("3"), Some(1), "the walk >1>3 must still end on node 3:\n{}", out);
+    assert_eq!(we("1"), None, "no walk ends on node 1:\n{}", out);
+}
+
+/// Ten inversion haplotypes `>1<2>3` use `1+ -> 2-`, not the reference's
+/// `1+ -> 2+`.
+#[test]
+fn edge_coverage_keeps_link_orientation() {
+    let mut gfa = String::from(
+        "H\tVN:Z:1.1\tRS:Z:ref\n\
+S\t1\tACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n\
+S\t2\tGGGGGGGGGGCCCCCCCCCCAAAAAAAAAATTTTTTTTTTGAGAGAGAGAGAGAGAGAGAGACCCC\n\
+S\t3\tTGCATGCATGCATGCATGCATGCATGCATGCATGCATGCATGCATGCATGCATGCATGCA\n\
+L\t1\t+\t2\t+\t0M\nL\t2\t+\t3\t+\t0M\nL\t1\t+\t2\t-\t0M\nL\t2\t-\t3\t+\t0M\n\
+W\tref\t0\tchr\t0\t184\t>1>2>3\n",
+    );
+    for h in 1..=10 {
+        gfa.push_str(&format!("W\tunknown\t{}\tchr\t0\t184\t>1<2>3\n", h));
+    }
+    let out = run_reduce(&gfa, 50);
+    assert_eq!(wc_of(&out, "L", "1 + 2 +"), Some(0), "forward edge is not used:\n{}", out);
+    assert_eq!(wc_of(&out, "L", "1 + 2 -"), Some(10), "inversion edge:\n{}", out);
+    assert_eq!(wc_of(&out, "L", "2 - 3 +"), Some(10), "inversion edge:\n{}", out);
+    assert_eq!(wc_of(&out, "L", "2 + 3 +"), Some(0), "forward edge is not used:\n{}", out);
+}
+
+/// Stage 2 keeps only the links its representatives use, in the orientation
+/// they use them: a link `1+ -> 2-` that no haplotype takes is dropped even
+/// though `1+ -> 2+` (same node pair) is kept.
+#[test]
+fn stage2_keeps_links_in_their_orientation() {
+    // Node 2 is a 60 bp insertion, too big for stage 1 and kept by stage 2.
+    let gfa = "H\tVN:Z:1.1\tRS:Z:ref\n\
+S\t1\tACGTACGTAC\n\
+S\t2\tGGGGGGGGGGCCCCCCCCCCAAAAAAAAAATTTTTTTTTTGAGAGAGAGAGAGAGAGAGA\n\
+S\t3\tCATGCATGCA\n\
+L\t1\t+\t3\t+\t0M\nL\t1\t+\t2\t+\t0M\nL\t2\t+\t3\t+\t0M\nL\t1\t+\t2\t-\t0M\n\
+W\tref\t0\tchr\t0\t20\t>1>3\n\
+W\tunknown\t1\tchr\t0\t80\t>1>2>3\n";
+    let t = trace(gfa, 50);
+    let k = crate::gfa::edge_key::<u64>;
+    assert!(t.links.contains(&k(1, false, 2, false)), "used link dropped");
+    assert!(!t.links.contains(&k(1, false, 2, true)), "unused inversion link kept");
+    check_haplotypes("orientation", gfa, &[50]);
+}
+
+/// A tandem repeat unit walked three times gives its self-loop the walks'
+/// count, and the walk keeps its three copies.
+#[test]
+fn self_loops_get_their_coverage() {
+    let mut gfa = String::from(
+        "H\tVN:Z:1.1\tRS:Z:ref\n\
+S\t4\tACGTACGTAC\nS\t5\tCAG\nS\t6\tTTGCATGCAA\n\
+L\t4\t+\t5\t+\t0M\nL\t5\t+\t5\t+\t0M\nL\t5\t+\t6\t+\t0M\n\
+W\tref\t0\tchr\t0\t23\t>4>5>6\n",
+    );
+    for h in 1..=4 {
+        gfa.push_str(&format!("W\tunknown\t{}\tchr\t0\t29\t>4>5>5>5>6\n", h));
+    }
+    let out = run_reduce(&gfa, 50);
+    assert_eq!(wc_of(&out, "L", "5 + 5 +"), Some(4), "self-loop:\n{}", out);
+    assert_eq!(wc_of(&out, "L", "4 + 5 +"), Some(4), "{}", out);
+    assert_eq!(wc_of(&out, "S", "5"), Some(4), "a walk counts once per node:\n{}", out);
+}
+
+/// A chain that links back to its own start (`u4 = 4,5`, then `5+ -> 4+`) is
+/// a loop too: going round it twice counts the back link.
+#[test]
+fn a_loop_through_a_chain_is_counted() {
+    let gfa = "H\tVN:Z:1.1\tRS:Z:ref\n\
+S\t3\tAAAAAAAAAA\nS\t4\tCAG\nS\t5\tTTG\nS\t6\tGGGGGGGGGG\n\
+L\t3\t+\t4\t+\t0M\nL\t4\t+\t5\t+\t0M\nL\t5\t+\t4\t+\t0M\nL\t5\t+\t6\t+\t0M\n\
+W\tref\t0\tchr\t0\t26\t>3>4>5>6\n\
+W\tunknown\t1\tchr\t0\t32\t>3>4>5>4>5>6\n";
+    let out = run_reduce(gfa, 50);
+    assert_eq!(wc_of(&out, "L", "u4 + u4 +"), Some(1), "loop round the chain:\n{}", out);
+    assert_eq!(wc_of(&out, "L", "3 + u4 +"), Some(1), "{}", out);
+}
+
+/// Lines the reduce cannot use are counted on the `X` line, not dropped silently.
+#[test]
+fn unreadable_lines_are_counted() {
+    let gfa = "H\tVN:Z:1.1\tRS:Z:ref\n\
+S\t1\tACGT\nS\tnot_a_number\tACGT\nS\t2\tGGCC\n\
+L\t1\t+\t2\t+\t0M\nL\t1\t+\n\
+P\tchr\t1+,2+\t*\n\
+W\tref\t0\tchr\t0\t8\t>1>2\n\
+W\tunknown\t1\tchr\t0\t8\t>1>x2\n";
+    let out = run_reduce(gfa, 50);
+    let x = out.lines().find(|l| l.starts_with("X\t")).unwrap();
+    assert_eq!(int_tag(x, "DS"), Some(1), "{}", x);
+    assert_eq!(int_tag(x, "DL"), Some(1), "{}", x);
+    assert_eq!(int_tag(x, "DW"), Some(1), "{}", x);
+    assert_eq!(int_tag(x, "PI"), Some(1), "{}", x);
+    // A clean input carries none of them.
+    let clean = run_reduce(&fixture("snp"), 50);
+    let x = clean.lines().find(|l| l.starts_with("X\t")).unwrap();
+    assert!(["DS", "DL", "DW", "PI"].iter().all(|t| int_tag(x, t).is_none()), "{}", x);
 }

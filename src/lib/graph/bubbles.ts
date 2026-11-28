@@ -10,10 +10,13 @@
 //
 // "Longest/shortest path through the bubble" is the most and fewest alternate
 // bases a route takes between its reference attachments, over the bubble's
-// oriented segments. Minigraph-Cactus graphs do have cycles (tandem
-// duplications, VNTRs) and inversions: a bubble whose oriented segments hold a
-// cycle gets no path lengths, and a link back along the reference or onto its
-// other strand is not read as a deletion.
+// oriented segments. HPRC's Minigraph-Cactus graphs are acyclic by design
+// (checked on C4A, SMN1, LPA and dense chr20 VNTRs: no walk revisits a node and
+// the links hold no cycle), but they do have inversions: links that join
+// opposite strands (about 1 in 6 links in a dense chr20 region). Other graphs
+// (PGGB, a user's own GFA) can have cycles. So a bubble whose oriented segments
+// hold a cycle gets no path lengths, and a link back along the reference or onto
+// its other strand is not read as a deletion.
 // We deliberately do not classify these as insertions or deletions — we just
 // catalogue the two path lengths and let the reader interpret them against the
 // reference span the bubble covers.

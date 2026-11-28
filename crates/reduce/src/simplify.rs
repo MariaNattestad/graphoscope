@@ -4,19 +4,23 @@
 //! walks in memory — only aggregates derived from them:
 //!
 //!   * pass 1 folds every walk into `Aggregates` (walk-directed adjacency, the
-//!     set of walk-confirmed edges, self-loops) — O(nodes + edges);
+//!     set of walk-confirmed edges, self-loops, the nodes walks start or end
+//!     on) — O(nodes + edges), plus one walk at a time;
 //!   * `plan_collapse` and `plan_unchop` are then pure graph operations;
 //!   * pass 2 replays each walk once, reroutes it, maps it through the unchop
 //!     chains, adds its coverage, and drops it.
 //!
-//! So peak memory is governed by graph topology, not by how many haplotypes
-//! traverse it. The algorithm itself is unchanged from the TypeScript original
+//! So stage 1's memory is governed by graph topology, not by how many haplotypes
+//! traverse it. (Stage 2, `alleles.rs`, is not bounded this way: it keeps every
+//! distinct allele's steps per site.) The algorithm itself is unchanged from the TypeScript original
 //! in `src/lib/graph/simplify.ts`:
 //!
 //! 1. Collapse small reference-anchored superbubbles (SNPs, small indels, MNPs)
 //!    onto the reference, rerouting haplotypes that took an alt path. A site
 //!    collapses iff its LONGEST entry->exit path is < `max_variant` bp, so a
 //!    small deletion skipping a long reference stretch correctly reads as large.
+//!    A site whose alt nodes hold a walk's first or last step is never
+//!    collapsed: where a walk ends is evidence, and collapsing would move it.
 //!    Cycles fail the DAG check, which ignores orientation: a small inverted
 //!    node inside a site can pass it and be collapsed. Large SVs fail the size check.
 //! 2. Merge maximal co-oriented non-branching chains (`unchop`).
@@ -64,6 +68,9 @@ pub struct Aggregates {
     adj: HashMap<NodeId, HashSet<NodeId>>,
     walk_pairs: HashSet<(NodeId, NodeId)>,
     self_loop: HashSet<NodeId>,
+    /// Nodes some walk starts or ends on. Collapsing one would move that end
+    /// onto the reference (or empty the walk), so `detect` keeps such sites.
+    walk_ends: HashSet<NodeId>,
 }
 
 fn pair(a: NodeId, b: NodeId) -> (NodeId, NodeId) {
@@ -83,7 +90,12 @@ impl Aggregates {
     /// down spurious backward edges here.
     pub fn observe_walk<I: Iterator<Item = Step>>(&mut self, steps: I) {
         let mut prev: Option<NodeId> = None;
+        let mut first = true;
         for s in steps {
+            if first {
+                self.walk_ends.insert(s.id);
+                first = false;
+            }
             if let Some(a) = prev {
                 let b = s.id;
                 if a == b {
@@ -95,6 +107,9 @@ impl Aggregates {
                 }
             }
             prev = Some(s.id);
+        }
+        if let Some(last) = prev {
+            self.walk_ends.insert(last);
         }
     }
 
@@ -261,6 +276,12 @@ pub fn plan_collapse(
 
             let interior_non_ref: Vec<NodeId> =
                 interior.iter().copied().filter(|x| !ref_set.contains(x)).collect();
+            // A walk that starts or stops on an alt node here would lose that
+            // end (the reroute has nothing to put in its place): keep the site
+            // for stage 2, which keeps terminals.
+            if interior_non_ref.iter().any(|x| agg.walk_ends.contains(x)) {
+                return None;
+            }
             let has_skip = agg.dir_out.get(&s).map(|o| o.contains(&t)).unwrap_or(false)
                 && idx_of(t) > s_idx + 1;
             if interior_non_ref.is_empty() && !has_skip {
@@ -434,10 +455,14 @@ impl CollapsePlan {
         };
         self.span_max_h[i] >= hi
     }
-    /// Reference interior steps between two reference nodes.
+    /// Reference interior steps between two reference nodes (none when they
+    /// are the same node or adjacent).
     fn interior_between(&self, from: NodeId, to: NodeId, out: &mut Vec<Step>) {
         let a = self.idx_of(from);
         let b = self.idx_of(to);
+        if a == b {
+            return; // `ref_steps[(b + 1)..a]` would panic
+        }
         if a < b {
             out.extend_from_slice(&self.ref_steps[(a + 1)..b]);
         } else {
@@ -518,6 +543,9 @@ pub struct UnchopPlan {
     pub segments: Vec<OutSegment>,
     pub links: Vec<(u32, bool, u32, bool)>,
     pub merges: usize,
+    /// Chain member -> the member after it (forward reading), so `map_walk`
+    /// can tell a step inside a chain from a self-loop on it.
+    merge_next: HashMap<NodeId, NodeId>,
 }
 
 /// A link read as a forward chain step `a+ -> b+`, if it is one.
@@ -659,20 +687,37 @@ pub fn plan_unchop(graph: &Graph) -> UnchopPlan {
         links.push((cf, l.from_rev, ct, l.to_rev));
     }
 
-    UnchopPlan { out_of, segments, links, merges }
+    UnchopPlan { out_of, segments, links, merges, merge_next }
 }
 
 impl UnchopPlan {
-    /// Maps a rerouted walk onto output segment indices, collapsing consecutive
-    /// steps that landed in the same chain.
+    /// Is `a -> b` a step from one chain member to the next, in either reading?
+    fn chain_step(&self, a: Step, b: Step) -> bool {
+        if a.rev != b.rev {
+            return false;
+        }
+        if a.rev {
+            self.merge_next.get(&b.id) == Some(&a.id)
+        } else {
+            self.merge_next.get(&a.id) == Some(&b.id)
+        }
+    }
+
+    /// Maps a rerouted walk onto output segment indices. Consecutive steps
+    /// through one chain become one step; everything else is kept, so a
+    /// self-loop `>5>5>5` stays three steps (and its edge gets counted), and
+    /// so does a walk going round a chain that links back to itself.
     pub fn map_walk(&self, steps: &[Step], out: &mut Vec<(u32, bool)>) {
         out.clear();
-        for s in steps {
+        let mut prev: Option<Step> = None;
+        for &s in steps {
             let Some(&idx) = self.out_of.get(&s.id) else { continue };
-            if out.last().map(|&(i, _)| i) == Some(idx) {
-                continue;
+            let inside_chain = out.last().map(|&(i, _)| i) == Some(idx)
+                && prev.is_some_and(|p| self.chain_step(p, s));
+            if !inside_chain {
+                out.push((idx, s.rev));
             }
-            out.push((idx, s.rev));
+            prev = Some(s);
         }
     }
 }

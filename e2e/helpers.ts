@@ -6,7 +6,27 @@ import { test as base, expect, type Page } from '@playwright/test';
 // files failing to load (a missing query.wasm, a broken chunk). Network errors for
 // third-party hosts are left to the individual tests — the live data source is
 // checked by what the page ends up showing.
+/** Graph pages: the ones with a gene track. */
+const GENE_PAGES = /^\/(experimental|gfa|gfaidx)?\/?$/;
+
+/** The same URL with the gene track off, unless it says otherwise. */
+export function genesOff(url: string): string {
+	const u = new URL(url, 'http://x');
+	if (!GENE_PAGES.test(u.pathname) || u.searchParams.has('genes')) return url;
+	return url + (url.includes('?') ? '&' : '?') + 'genes=0';
+}
+
+// The gene track is read live from UCSC's servers. The tests leave it off, so
+// they don't load those servers or wait on them; a test that needs genes is
+// tagged '@genes' and gets the track as the page would draw it.
 export const test = base.extend<{ appErrors: string[] }>({
+	page: async ({ page }, use, testInfo) => {
+		if (!testInfo.tags.includes('@genes')) {
+			const goto = page.goto.bind(page);
+			page.goto = (url, options) => goto(genesOff(url), options);
+		}
+		await use(page);
+	},
 	appErrors: [
 		async ({ page, baseURL }, use) => {
 			const errors: string[] = [];

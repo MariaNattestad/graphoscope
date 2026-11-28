@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { base } from '$app/paths';
 	// The read pileup panel: a sample's reads laid out base by base on the graph's
 	// own nodes, under the reference and the haplotypes of the pangenome (pileup.ts
 	// places them; the node columns are the alignment view's, from graph/msa.ts).
@@ -2180,7 +2181,7 @@
 			ctx.textAlign = 'center';
 			ctx.font = '9px ui-sans-serif, system-ui, sans-serif';
 			ctx.fillStyle = theme.gutterText;
-			ctx.fillText(h >= 54 ? 'haplotypes' : h >= 28 ? 'haps' : '', 0, 0);
+			ctx.fillText(h >= 34 ? 'walks' : '', 0, 0);
 			ctx.restore();
 			ctx.textAlign = 'right';
 			if (hapBreak >= 0) {
@@ -2417,13 +2418,13 @@
 				hap.isReference
 					? `${refName}, the reference`
 					: hap.multiplicity === 1
-							? `${hap.label}: one pangenome haplotype`
-						: `${hap.multiplicity.toLocaleString()} of ${hapTotal.toLocaleString()} pangenome haplotypes take this path`
+							? `${hap.label}: one pangenome walk`
+						: `${hap.multiplicity.toLocaleString()} of ${hapTotal.toLocaleString()} pangenome walks take this path`
 			);
 			if (hapPick?.fit.has(hap.key))
 				lines.push(
 					hapPick.best.includes(hap.key)
-						? '● Shown because the reads here fit this path, though few haplotypes take it.'
+						? '● Shown because the reads here fit this path, though few walks take it.'
 						: '● One of the paths the reads here fit best.'
 				);
 			lines.push(
@@ -2533,7 +2534,13 @@
 					{#if readsLoading && pile.reads.length === 0}reads loading…{:else}{pile.reads.length.toLocaleString()} reads{/if}{#if offRefReads}, <b>{offRefReads.toLocaleString()}</b> on alleles off the
 						reference{/if}{#if pile.hidden}
 						· {pile.hidden.toLocaleString()} more not shown{/if}
-					{#if hapTotal}· above them, {hapTotal.toLocaleString()} pangenome haplotypes{/if}
+					{#if hapTotal}· above them, {hapTotal.toLocaleString()} pangenome <a
+						class="walks-link"
+						href="{base}/documentation/reads-and-variants#walks"
+						target="_blank"
+						rel="noopener"
+						title="A walk is one stretch of a haplotype through the graph; one haplotype can be several walks.">walks</a
+					>{/if}
 				</span>
 			{:else if !usable}
 				<span class="dim">
@@ -2700,7 +2707,7 @@
 								<div class="set-sub" style="margin:0.1rem 0 0.15rem">Bases shown, on reads and haplotype rows</div>
 								<label class="set-row">
 									<input type="radio" name="pile-bases" checked={readBases === 'novel'} onchange={() => (readBases = 'novel')} />
-									<span>Only novel<span class="set-sub">Where a read differs from the graph.</span></span>
+									<span>Only differences<span class="set-sub">Where a read differs from the graph.</span></span>
 								</label>
 								<label class="set-row">
 									<input type="radio" name="pile-bases" checked={readBases === 'alt'} onchange={() => (readBases = 'alt')} />
@@ -3081,5 +3088,10 @@
 		.key {
 			display: none;
 		}
+	}
+	.walks-link {
+		color: inherit;
+		text-decoration: underline dotted;
+		text-underline-offset: 2px;
 	}
 </style>

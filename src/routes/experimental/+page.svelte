@@ -1,6 +1,6 @@
 <script lang="ts">
 	// The locus browser with a sample's reads and variant calls laid over the graph
-	// (beta). Formats and how to build them: /experimental/guide.
+	// (beta). Formats and how to build them: /documentation/reads-and-variants.
 	import LocusBrowser from '$lib/LocusBrowser.svelte';
 </script>
 

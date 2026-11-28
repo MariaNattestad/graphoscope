@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { replaceUrlState } from '$lib/replaceUrl';
 	// A general-purpose GFA viewer, reusing the same graph-layout module the hosted
 	// locus browser uses — but for any .gfa file the user drops in, not just the
 	// coordinate-queried HPRC subgraphs. Unlike the front page, there's no reference
@@ -314,7 +315,7 @@
 	$effect(() => setAgentWarnings(warnings));
 
 	function replaceUrl(p: URLSearchParams) {
-		window.history.replaceState(window.history.state, '', `${window.location.pathname}?${formatQuery(p)}`);
+		replaceUrlState(`${window.location.pathname}?${formatQuery(p)}`);
 	}
 	/** Which graph is open, when it came from somewhere a link can name. A dropped
 	 * file can't be linked to, so it clears both. */

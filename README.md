@@ -57,86 +57,60 @@ comparison of haplotypes.
 
 ### Lay a sample's reads and variant calls over the graph (beta)
 
-**This lives on its own page, [Graphoscope experimental](https://graphoscope.omgenomics.com/experimental)
-(`/experimental`), while it is in beta.** Variant calling within a pangenome graph is still
-being developed, and so are its formats, so what follows may change. The main locus
-browser at `/` stays the graph alone; its query menu and Reads tab link here.
+Reads and variants are in beta, on
+[`/experimental`](https://graphoscope.omgenomics.com/experimental): variant calling within a
+pangenome graph is still being developed, and so are its formats. The main locus browser at
+`/` stays the graph alone; its query menu and Reads tab link there. The
+[documentation](https://graphoscope.omgenomics.com/documentation) covers it for users:
+[reads and variants](https://graphoscope.omgenomics.com/documentation/reads-and-variants)
+(formats, which graph to align to, making and hosting your own files, the manifest),
+[the HG003 example](https://graphoscope.omgenomics.com/documentation/hg003) (how it was made,
+gRef coordinates, example loci) and a [guided tour](https://graphoscope.omgenomics.com/tutorial).
+Every URL parameter is in [`static/llms.txt`](static/llms.txt).
 
-Give `/experimental` a database of reads aligned to the graph and a table of variant
-calls in graph coordinates, and it draws them on the graph itself. Nothing is surjected
-onto the linear reference first, so what the graph knows is kept:
+Give it reads aligned to the graph and a VCF of calls, and it draws them on the graph itself.
+Nothing is surjected onto the linear reference first, so what the graph knows is kept:
 
 - **Read depth is a ribbon along every node**, and every link is as thick as the reads
-  that cross it. A read that carries an allele already in the pangenome lies on that
-  allele's node. A homozygous deletion is a stretch of reference with no ribbon and the
-  reads on the deletion arc; a heterozygous insertion is a half-thick ribbon on both
-  branches of its bubble.
-- **Each call is a dot on the node it sits on**, green when one of the graph's haplotypes
-  spells the called allele and pink when none does, with the count of haplotypes that
-  carry it.
+  that cross it. A read that carries an allele the graph has lies on that allele's node.
+- **Each call is a dot on the node it sits on**, in its call set's colour (each caller its
+  own colour). A half disc is one copy, a whole disc both. Clicking a call gives the count
+  of walks in the graph that spell each allele ("N of M walks"; counts are of
+  [walks, not haplotypes](https://graphoscope.omgenomics.com/documentation/reads-and-variants#walks)).
 - **The pileup shows reads base by base on the graph's node columns**, under the
-  reference and the pangenome's haplotype groups. A read is grey where it matches the
-  reference and base-coloured where it does not, so a read on an alternate allele shows
-  that allele's bases. Shift-click a haplotype row (or right-click it and choose
-  "Compare reads to this haplotype") to group the reads between it and the reference;
-  shift-click more rows for more groups, and a picked row again to take it out. Each
-  read goes with the haplotype it fits best, in that haplotype's colour where it follows
-  it off the reference and gold on an allele the haplotype lacks; the left margin gives
-  each group's read count and share. /experimental opens on the HG003 example with the
-  pileup open (`dataset=none` for no sample, `pileup=0` to close it). The pileup opens on what the graph shows and then stays
-  put while the graph is panned or zoomed; hovering a node or a call in either view
-  marks it in the other, and a click in the graph moves the pileup only to something
-  that is not on screen there. Above the reads each caller has a row with two
-  halves, one per copy of the genome: a heterozygous call fills half the row's height, a
-  homozygous one all of it, a copy called as the reference is left empty, and phased
-  calls are joined along each half. The haplotype rows are the paths the reads fit best
-  (a dot before the count), the most common ones, and as many more as it takes for every
-  node a read lies on to be on a row. The **Reference-centric** button
-  (`columns=reference`) folds alleles of up to 10 bp onto the reference columns as
-  marks (a coloured base, a deletion line, an insertion tick), as a genome browser
-  draws them; longer alleles keep columns of their own, and so does a short node
-  that cannot be read left to right on the reference columns (in a repeat, one node
-  may both stand in for a reference base and begin an insertion beside it). Folding
-  never changes the bases a read or a call spells. A node off the reference is shown
-  on the strand the haplotypes read it on, and one insertion is drawn on the graph's
-  node for it whichever caller stated it, when its record puts it within 48 reference
-  nodes of that node along a repeat. The
-  panel can go full screen. The gear at the panel's top right squishes the rows until every read
-  is in view (`squish=1`) and switches to strand colours (`readcolor=strand`: blue
-  forward, pink reverse, gold on a known alternate allele, a base coloured only where it
-  differs from the graph walk the read was aligned to; the screenshots below use it).
+  reference and the pangenome's haplotype groups, with one row per caller above the reads.
+  Shift-click a haplotype row to split the reads between it and the reference. The
+  **Reference-centric** button (`columns=reference`) folds alleles of up to 10 bp onto the
+  reference columns, as a genome browser draws them. /experimental opens on
+  [the HG003 example](https://graphoscope.omgenomics.com/experimental?dataset=https://graphoscope-data.s3.us-west-2.amazonaws.com/hprc-v2.1/hg003/dataset.json&sample=HG003&ref=grch38&locus=chr20:43643100-43646100&pileup=1)
+  with the pileup open. What every pileup control does is in `llms.txt` (`pileup`,
+  `readcolor`, `columns`, `callview`, `haps`).
 
-![HG002 short reads over the HPRC graph at SIRPB1: a 33 kb stretch of reference with no reads, and 14 reads on the deletion arc](docs/images/reads-sirpb1.png)
+![HG003 at chr20:2,241,100-2,241,500: a big insertion with more insertions inside it in the graph view, vg call and DeepVariant rows under it, and the read pileup with reads split between two picked walks](docs/images/hg003-nested-insertion.jpg)
 
-*HG002 (Illumina, 40×) at SIRPB1, on the HPRC v2.1 graph. The ribbon stops for 33 kb of
-reference and 14 reads cross the deletion arc: both copies carry the deletion. Dots are
-variant calls from our prototype variant caller.*
+*HG003 (Illumina, 40×) at a big insertion in a big insertion on chr20, on the HPRC v2.1
+graph. Above, the graph view, with each caller's calls in its own row. Below, the read
+pileup: two walks are picked (shift-click, or `haps=` in the link), and the reads are
+split by which one each is closest to: 60 reads with one, 88 with the other.
+[Open this view](https://graphoscope.omgenomics.com/experimental?dataset=https://graphoscope-data.s3.us-west-2.amazonaws.com/hprc-v2.1/hg003/dataset.json&sample=HG003&ref=grch38&locus=chr20:2241100-2241500&pileup=1&bases=0&haps=unknown%2318%23chr20,unknown%2312%23chr20).*
 
-| A heterozygous deletion and an insertion, with the pileup | A call set against the pangenome |
+| A heterozygous deletion and an insertion, with the pileup | A call and the reads under it |
 |---|---|
-| ![Reads on a 3.8 kb deletion arc and a 290 bp insertion, pileup below](docs/images/reads-het-deletion.png) | ![A heterozygous CA>TG call: 8 of 458 haplotypes carry it; reads carrying it are gold](docs/images/reads-call-pileup.png) |
-| *26 reads take the 3.8 kb deletion while the reference under it keeps about half its depth; 21 enter a 290 bp insertion. In the pileup, reads on the insertion's own columns are gold.* | *A heterozygous CA>TG: 8 of the 458 haplotypes in the graph spell it. The reads that carry it show it in gold, and carry the next variant too, so the two are on the same chromosome.* |
+| ![Reads on a 3.8 kb deletion arc and a 290 bp insertion, pileup below](docs/images/reads-het-deletion.png) | ![A heterozygous CA>TG call: 8 of 458 walks spell it; reads carrying it are gold](docs/images/reads-call-pileup.png) |
+| *26 reads take the 3.8 kb deletion while the reference under it keeps about half its depth; 21 enter a 290 bp insertion. In the pileup, reads on the insertion's own columns are gold.* | *A heterozygous CA>TG: 8 of the 458 walks in the graph spell it. The reads that carry it show it in gold, and carry the next variant too, so the two are on the same chromosome.* |
 
 #### Coordinates off the reference: gRef
 
 A base inside an insertion has no reference coordinate. vg's [Graph Reference (gRef)
-coordinates](https://github.com/vgteam/vg/wiki/Graph-Coordinates-(gRef)) give it one: the
-graph is covered by the reference plus one `_alt` contig per stretch of inserted sequence
-(`chr20_278_alt`), so a base inside an insertion is `chr20_278_alt:26`, the coordinate vg's
-nested VCFs and surjected BAMs use. Graphoscope reports it wherever it knows it:
-
-- **Nodes.** The node inspector gives a node off the reference its gRef span and where its
-  contig branches off the reference, next to the graph coordinate (its node id, or the
-  original nodes a merged one stands for). It comes from the graph's own `gref_` paths
-  (any GFA exported from a gRef graph; try [`/gfa?example=gref&select=11`](https://graphoscope.omgenomics.com/gfa?example=gref&select=11)),
-  or from a nested gRef VCF on the hosted graphs.
-- **Variants inside insertions.** A nested gRef VCF (`vg deconstruct -a`, `vg call -A`,
-  or HPRC's own `*.gref.vcf.gz` beside each hosted graph) puts them on `_alt` contigs, in
-  the insertion's coordinates. Given one as `calls=` on `/experimental`, Graphoscope reads HPRC's gRef
-  segments table to find the `_alt` contigs hanging off the window, reads each, and places
-  every record on the graph's nodes by its `AT` node walks, as a call compared with the
-  pangenome. Its card gives the gRef coordinate, the graph coordinate (`>start>end`, the
-  record's ID) and the reference site the insertion sits in.
+coordinates](https://github.com/vgteam/vg/wiki/Graph-Coordinates-(gRef)) give it one, on an
+`_alt` contig per stretch of inserted sequence (`chr20_278_alt:26`);
+[the HG003 page draws it](https://graphoscope.omgenomics.com/documentation/hg003#gref).
+The node inspector gives a node off the reference its gRef span, from the graph's own `gref_`
+paths (try [`/gfa?example=gref&select=11`](https://graphoscope.omgenomics.com/gfa?example=gref&select=11))
+or from a nested gRef VCF on the hosted graphs. Given a nested gRef VCF (`vg deconstruct -a`,
+`vg call -A`, or HPRC's own `*.gref.vcf.gz`) as `calls=`, Graphoscope reads HPRC's gRef
+segments table to find the `_alt` contigs hanging off the window and places each record on
+the graph's nodes by its `AT` walks:
 
 ```
 /experimental?ref=chm13&locus=chr20:45868700-45869320&simplify=off&sample=HG00621&calls=https://s3-us-west-2.amazonaws.com/human-pangenomics/pangenomes/freeze/release2/minigraph-cactus/v2.1/hprc-v2.1-mc-chm13/gref/hprc-v2.1-mc-chm13.gref.vcf.gz
@@ -144,38 +118,37 @@ nested VCFs and surjected BAMs use. Graphoscope reports it wherever it knows it:
 
 An 18 kb insertion at chr20:45,869,088 (`chr20_278_alt`): HG00621's 16 variants inside it
 land on the insertion's nodes, and the G>A at `chr20_278_alt:26` is spelled by 69 of the
-70 haplotypes that cross it, as the VCF's AC=69/AN=70 says.
+70 walks that cross it, as the VCF's AC=69/AN=70 says.
 
-**Hosted examples.** The query menu's example chips, the loci shown while one is loaded and the
-gallery at [`/experimental/examples`](https://graphoscope.omgenomics.com/experimental/examples) all
-come from one list, `src/lib/examples.ts`: add a dataset or a locus there. A dev build reads the
-examples from `VITE_EXAMPLES_BASE` (a local folder served by `scripts/db-server.mjs`) when it is set.
-[`/experimental/hg003`](https://graphoscope.omgenomics.com/experimental/hg003) says how the HG003
-example (vg call's gRef VCF on the main page's graph, beside pangenome-aware DeepVariant) was made.
+**Hosted examples.** The query menu's example chips, the loci shown while one is loaded, the
+loci on [`/documentation/hg003`](https://graphoscope.omgenomics.com/documentation/hg003#loci)
+and the [guided tour](https://graphoscope.omgenomics.com/tutorial) all come from one list,
+`src/lib/examples.ts`: add a dataset or a locus there. A dev build reads the examples from
+`VITE_EXAMPLES_BASE` (a local folder served by `scripts/db-server.mjs`) when it is set.
 
-**New to this? The [reads and calls guide](https://graphoscope.omgenomics.com/experimental/guide)
-(`src/routes/experimental/guide/+page.svelte`) draws what you need, which files are optional,
-how to build and host them, and the software we use.** Every file is optional: bring what you have.
+#### Making the files
 
-Inputs, as one dataset manifest (`dataset=`), as separate URLs (`db=`, `coverage=`,
-`calls=`, `reads=`, `sample=`), or as local files picked in the query menu (read in place,
-never uploaded):
+[Reads and variants](https://graphoscope.omgenomics.com/documentation/reads-and-variants)
+(`src/routes/documentation/reads-and-variants/+page.svelte`) says which files to bring, how to
+build and host them, and the manifest's keys. Every file is optional. The commands, one by one
+(`scripts/index-sample.sh` runs them for one sample and writes the manifest;
+`scripts/publish-dataset.sh` puts the result on an S3 bucket with the CORS rule a browser
+needs):
 
 | Input | Format | How to make it |
 | --- | --- | --- |
 | Graph | [GBZ-base](https://github.com/jltsiren/gbz-base) `.gbz.db` of the graph the reads were aligned to, or of a graph that contains it | `gbz2db graph.gbz` |
 | Coverage | Graphoscope coverage track `.cov.db`: reads on every node and across every edge, split by mapping quality | `graphoscope-index coverage -o sample.cov.db sorted.gaf.gz ...` |
-| Calls | A VCF (`.vcf.gz` with its `.tbi` beside it, read a window at a time). A **gRef VCF** from vg (`vg call`, `vg deconstruct`) names each record's graph site in `ID` and `AT`, so in the read pileup its calls are drawn on the nodes and compared with the pangenome, inside insertions too. In the graph view every record on the reference is in its caller's row of the band under the graph, and records inside insertions (on `_alt` contigs) are dots on the insertion's nodes; any other caller's VCF is placed along the reference. | `bgzip calls.vcf && tabix -p vcf calls.vcf.gz`; a table of calls by node and offset becomes one with `calls2vcf` (`crates/tracks`) |
+| Calls | A VCF (`.vcf.gz` with its `.tbi`), best a gRef VCF from vg | `bgzip calls.vcf && tabix -p vcf calls.vcf.gz` |
 | Reads | GBZ-base **GAF-base** `.gaf.db`, one file or one per contig (`{contig}` in the URL), plus a small companion of wide-spanning reads | `gafsort reads.gaf.gz \| bgzip > sorted.gaf.gz`, `graphoscope-index split -o wide.gaf sorted.gaf.gz > main.gaf`, `gaf2db --ref-free graph.gbz` each, then `graphoscope-index compact *.gaf.db`. From GAM: `vg convert --gam-to-gaf`, or this repo's `crates/tracks` `gam2gaf --gbz graph.gbz reads.gam` where vg isn't installed |
 
-**The reads must be aligned to the graph you view.** Node ids mean nothing in another
-build, so Graphoscope checks (`src/lib/reads/graphCheck.ts`): a GAF record's walk length
-must equal the sum of its nodes' lengths in the graph shown, and a coverage track cannot
-leave more of a node uncovered than the node has. A mismatch shows a red warning in the
-Reads tab of the sidebar (and in `window.graphoscope.warnings`) instead of a convincing wrong picture.
-HG002's example reads are on the `hprc-v2.1-mc-grch38-eval` benchmark build, not the
-stock graph: on the stock one, 48 of 162 nodes of a 3 kb window fail the coverage check
-and every read fails the length check.
+**The reads must be aligned to the graph you view**
+([why](https://graphoscope.omgenomics.com/documentation/reads-and-variants#match)).
+`src/lib/reads/graphCheck.ts` checks it: a GAF record's walk length must equal the sum of
+its nodes' lengths in the graph shown, and a coverage track cannot leave more of a node
+uncovered than the node has. On a 40× Illumina sample (HG002) aligned to the
+`hprc-v2.1-mc-grch38-eval` benchmark build and viewed on the stock graph, 48 of 162 nodes
+of a 3 kb window failed the coverage check and every read failed the length check.
 
 A GAF-base straight from `gaf2db` works too, but slowly from a remote host, for three
 reasons these steps remove:
@@ -197,27 +170,27 @@ reasons these steps remove:
   moves those reads (about 1 in 2,000) into a database of their own, a megabyte or less
   per chromosome, which the manifest names as `readsWide`.
 
-On HG002 chr20, opening the pileup went from 111 requests to 11 on a first visit and 7
-after, with the same reads returned. On the whole HG002 genome (927 million reads in one
-28 GB file) a first pileup reads 2.5 MB of that file, and the 12.6 MB of wide-spanning
+On a 40× Illumina sample (HG002), chr20, opening the pileup went from 111 requests to 11
+on a first visit and 7 after, with the same reads returned. On that sample's whole genome
+(927 million reads in one 28 GB file) a first pileup reads 2.5 MB of that file, and the 12.6 MB of wide-spanning
 reads once; a pileup anywhere after that reads under 1 MB.
 
-`scripts/index-sample.sh` runs all of that for one sample and writes the manifest;
-`scripts/publish-dataset.sh` puts the result on an S3 bucket with the CORS rule a browser
-needs.
+To open files on this machine, serve their folder with CORS and range requests
+(`node scripts/db-server.mjs path/to/dataset-folder 8787`) and open
+`/experimental?dataset=http://localhost:8787/dataset.json&locus=chr20:1559000-1562000`.
 
 #### No server: every file is read by range request
 
 Graphoscope is a static site, and so is its data. Each file above is indexed by graph
 node, and the browser fetches only the 64 KiB blocks a window's nodes fall in:
 
-| What the view needs | Read from | When | Cost of a 100 kb window of HG002 (40×) |
+| What the view needs | Read from | When | Cost of a 100 kb window of a 40× Illumina sample (HG002) |
 | --- | --- | --- | --- |
 | Depth ribbons, reads on links | coverage track | every query, at any width | 2 to 7 requests, 0.1 to 1 MB |
 | Call dots and the call list | VCF, through its tabix index | every query | a few requests, tens of kB |
 | The pileup | GAF-base | only when the pileup opens, for the stretch it shows | about 1,100 reads for 1.8 kb |
 
-For scale: HG002's whole-genome calls (4.5 million sites) are an 88 MB bgzipped VCF (written from the graph by `calls2vcf` in about 50 minutes); coverage of chr20 to chr22 is 25 MB where the reads themselves are 1.6 GB. A
+For scale, on the same 40× sample: coverage of chr20 to chr22 is 25 MB where the reads themselves are 1.6 GB. A
 500 kb window draws with about 30 MB of JavaScript heap, because no read is in memory
 until the pileup asks for some.
 
@@ -230,57 +203,19 @@ The coverage track stores, per node, the number of reads on it and the bases tho
 left uncovered, so depth is exact without the builder ever needing the graph; and per
 edge, the reads that step straight across. Both are split at mapping quality 5: depth
 from reads the aligner was unsure where to place (low mapping quality) is drawn as an orange core inside the ribbon,
-which is what a collapsed or duplicated sequence looks like.
-
-![The end of the 33 kb SIRPB1 deletion: the little depth on the deleted copy is drawn orange, all of it from reads with mapping quality below 5](docs/images/reads-low-mapq.png)
-
-*The right end of the SIRPB1 deletion, drawn from the coverage track alone. The thin depth
-on the deleted copy is orange: every read there has a mapping quality below 5, because
-the sequence repeats 33 kb upstream. The three pink calls sit on it.*
-
-A manifest names a dataset in one URL:
-
-```json
-{
-  "name": "HPRC v2.1 with HG002",
-  "graph": { "url": "hprc-v2.1-mc-grch38-eval.gbz.db", "reference": "grch38" },
-  "samples": [
-    { "name": "HG002", "coverage": "HG002.cov.db", "calls": "HG002.vcf.gz",
-      "reads": "HG002.{contig}.gaf.db", "readsWide": "HG002.{contig}.wide.gaf.db",
-      "readsContigs": ["chr20", "chr21", "chr22"] }
-  ]
-}
-```
-
-`calls` can also be a list, to lay several callers' VCFs of one sample side by side:
-`"calls": [{ "name": "vg call", "url": "a.vcf.gz" }, { "name": "DeepVariant", "url": "b.vcf.gz" }]`.
-Each call set gets its own row in the read pileup and a switch in the Reads tab.
+which is what a collapsed or duplicated sequence looks like. MAPQ 255 ("not available")
+is counted with the 5-or-more reads, not as low.
+A node's depth is the number of reads covering each of its bases, averaged along the
+node, with a read counted once per node however often its walk visits it (`>5>6>5` is
+one read on node 5, as in reads mode); a node a read visits more than once counts as fully
+covered by it, and bases a read deletes inside a node count as covered. A link counts
+every crossing.
 
 Reads are standard [GAF](https://github.com/vgteam/vg/blob/master/doc/static/GAF.md), and
 GAF-base is GBZ-base's own index for them, so the query stays what it was: a few range
-requests into a file on a static host. Calls are VCF too: vg's gRef VCFs (see
-[gRef](#coordinates-off-the-reference-gref)) name each site by its boundary nodes in `ID`
-(`>start>end`) and each allele's node walk in `AT`, and put variants inside insertions on
-`_alt` contigs with coordinates of their own. That is all Graphoscope needs to put a call on
-the graph, and an allele the graph lacks is still an ALT sequence at its site.
-
-The HG002 demo's calls come from our prototype variant caller, which calls a sample's reads
-against the graph and writes each site by node and offset. `calls2vcf` (`crates/tracks`)
-rewrites such a table as a VCF in the graph reference's coordinates: it walks the graph's
-reference paths in the `.gbz.db`, and writes a site between two nodes as vg does (`ID`
-`>start>end`, `AT` the reference walk) and a change inside a node as an ordinary record. A
-graph caller's VCF declares `AT` in its header, and Graphoscope places all its records on
-the graph: by `ID` and `AT` when they have them, by `CHROM:POS` on the reference otherwise.
-A VCF without it (DeepVariant's, say) is drawn along the reference.
-
-```bash
-calls2vcf --db graph.gbz.db --reference GRCh38 --sample HG002 -o HG002.vcf calls.tsv
-```
-
-On HG002 chr20 it wrote all 98,922 of the caller's sites (every one on the reference path), in
-16 s; in GIAB's truth set for a 2 Mb slice, 2,145 of its 2,483 calls there match a truth
-record exactly. Graphoscope still reads the caller's own table (`.calls.tsv`, or a
-`.calls.db` built with `graphoscope-index calls`), but nothing hosted uses it.
+requests into a file on a static host. How each kind of VCF is placed (a graph caller's by
+`ID`/`AT`, any other along the reference), and the `.calls.tsv` table nothing hosted uses, is
+in `llms.txt` under `calls`.
 
 ### Bring your own graph
 
@@ -306,7 +241,7 @@ opens a [gfaidx](https://github.com/fawaz-dabbaghieh/gfaidx) index (Dabbaghie &
 Steinegger) instead of a GBZ-base database, still with no server. Its
 haplotypes come back named, but a query is about ten times slower, so the
 locus browser stays the main way in. How to build, host and open your own,
-and how it runs in the browser: [`/gfaidx-docs`](https://graphoscope.omgenomics.com/gfaidx-docs).
+and how it runs in the browser: [`/documentation/gfaidx`](https://graphoscope.omgenomics.com/documentation/gfaidx).
 
 ## Data
 
@@ -485,8 +420,8 @@ synthetic fixtures are also what the Rust unit tests assert on
   folded away is not drawn on the large allele it was folded into.
 - **Calls** (`calls.ts`). A site runs from a base on one node to a base on another, with
   the sample's two alleles spelled out over it. Each allele is compared with what every
-  haplotype walk of the full graph spells between the same two bases: carried by some
-  haplotypes (how many), or by none. A vg VCF record (`vcfGraphCall`) becomes such a site
+  walk of the full graph spells between the same two bases, to count the walks that spell
+  it. A vg VCF record (`vcfGraphCall`) becomes such a site
   from its boundary nodes (ID or `AT`): from the start node's last base to the end node's
   first, each allele spelled with those two bases (vg pads with the first only when an
   allele would be empty; a REF one base longer than its `AT` walk's interior is padded).
@@ -525,43 +460,26 @@ node scripts/build-genes.mjs chm13  chm13v2.0_RefSeq_Liftoff_v5.2.gff3.gz
 
 ## Query by URL (and for AI agents)
 
-A query is a shareable link. These params drive the app:
+A query is a shareable link: `ref` (`grch38` or `chm13`), `locus` (a gene symbol or
+`contig:start-end` on that reference) and optional `context` (bp past the locus that
+haplotypes are followed, default `1000`; see [How it works](#how-it-works)). The view is in
+the link too (layout, theme, zoom, selection, marks, the pileup's settings and more): the
+address bar is rewritten as you change the view, the **Copy link** button copies it, and
+exported PNGs embed it as a `Source` text chunk. Unknown parameters and values that don't
+parse are listed in a banner rather than dropped silently.
 
-- `ref` — which graph: `grch38` or `chm13`
-- `locus` — a gene symbol (`SMN1`) **or** coordinates in the graph's reference
-  system (`contig:start-end`, e.g. `chr5:70925029-70953942`)
-- `context` — optional subgraph context margin in bp (see [How it works](#how-it-works));
-  default `1000`, omitted from the URL when it's the default
-- `dataset` — optional, `/experimental` only (a link to `/` with any of these is forwarded
-  there): a dataset manifest naming a graph and its samples' files
-- `db`, `coverage`, `calls`, `reads`, `sample` — optional, the same files one by one: a
-  graph database of your own, a coverage track, a VCF of calls (gRef or any caller's), a GAF-base
-  of reads, and a name for the sample (see
-  [Lay a sample's reads and variant calls over the graph](#lay-a-samples-reads-and-variant-calls-over-the-graph))
+Every parameter, with its values and defaults, is in [`static/llms.txt`](static/llms.txt)
+(served at [`/llms.txt`](https://graphoscope.omgenomics.com/llms.txt), written for AI agents);
+the parameters themselves are defined in `src/lib/urlState.ts`. Scripts and agents should pass
+`genes=0` unless they need genes: the gene track is fetched live from UCSC's servers.
 
 ```
 # GRCh38-based graph, by gene symbol
 https://graphoscope.omgenomics.com/?ref=grch38&locus=SMN1
 
-# CHM13-based (T2T) graph, by coordinates
-https://graphoscope.omgenomics.com/?ref=chm13&locus=chr6:161783171-162011762
+# CHM13-based (T2T) graph, by coordinates, following haplotypes further
+https://graphoscope.omgenomics.com/?ref=chm13&locus=chr6:161783171-162011762&context=50000
 
-# wider context to follow haplotypes further past the locus
-https://graphoscope.omgenomics.com/?ref=grch38&locus=SMN1&context=50000
-```
-
-Opening the app writes the current `ref`/`locus` (and `context`, when non-default)
-back into the address bar, so whatever you're looking at is always a link you can
-copy.
-
-The view is in the link too: `layout`, `theme`, `color`, `genes`, `labels`, `exits`,
-`simplify`, `view`, `range` (zoom), `select`, `pin`, `msa`, `mark`, `chrome` and
-`size`, and on `/experimental` also `depth`, `pileup`, `squish`, `readcolor`, `columns`, `callview` and `haps` (the haplotype rows picked to compare the reads to). The address bar is rewritten as you change the view, the **Copy link**
-button copies it, and exported PNGs embed it as a `Source` text chunk. The full
-reference, written for AI agents, is [`static/llms.txt`](static/llms.txt) (served at
-`/llms.txt`); the parameters themselves are defined in `src/lib/urlState.ts`.
-
-```
 # a figure: a labelled region, light background, no UI, fixed size
 https://graphoscope.omgenomics.com/?ref=grch38&locus=SMN1&mark=chr5:70,940,000-70,941,000,region%20of%20interest&theme=light&chrome=0&size=1600x900
 
@@ -569,30 +487,16 @@ https://graphoscope.omgenomics.com/?ref=grch38&locus=SMN1&mark=chr5:70,940,000-7
 https://graphoscope.omgenomics.com/gfa?example=mlph&pin=HG00438%231&pin=HG00621
 ```
 
-Unknown parameters and values that don't parse are listed in a banner on the
-page rather than dropped silently.
-
 ### Knowing when a page is ready
 
 Don't wait a fixed time before a screenshot. The locus browser and `/gfa` set
 `<html data-status>` through `loading` → `querying` → `layout` → `drawing` →
 `done` (or `error`), mirror it at the end of the tab title, and expose
 `window.graphoscope` (`status`, `error`, `warnings`, `query`, `complexity`,
-`layoutMs`, `fetch`, `sample`, and a `ready` promise). `done` means the layout, gene
-track and marks are drawn, a sample's coverage, calls (or VCF window) and reads are
-in, and nothing is animating. `sample` says what a sample loaded for the window
-(read, graph-call and VCF-variant counts, and `graphMismatch` when the reads were
-aligned to another graph), so an agent can check a picture's contents without
-reading it.
-
-A dataset of your own opens by its manifest's URL, from any host that allows
-CORS and range requests, including this machine while you work on it:
-
-```bash
-node scripts/db-server.mjs path/to/dataset-folder 8787
-# then open /experimental?dataset=http://localhost:8787/dataset.json&locus=chr20:1559000-1562000
-``` Layouts are deterministic, so the same link at
-the same `size` gives the same pixels.
+`layoutMs`, `fetch`, `sample`, and a `ready` promise; `llms.txt` describes each). `done`
+means the layout, gene track and marks are drawn, a sample's coverage, calls and reads are
+in, and nothing is animating. Layouts are deterministic, so the same link at the same
+`size` gives the same pixels.
 
 ```js
 await page.goto(url);
@@ -662,10 +566,10 @@ these places:
 | A layout or colour mode added, renamed or removed | `src/lib/graph/layoutModes.ts` / `colors.ts`, plus any alias in `parseLayoutMode` (`urlState.ts`) |
 | A `/gfa` example | give it an `id` in `EXAMPLES` (`src/routes/gfa/+page.svelte`) |
 | A `/gfaidx` index that can be opened by name | give it an `id` in `EXAMPLES` (`src/routes/gfaidx/+page.svelte`) |
-| Any of the above | `static/llms.txt` (the parameter reference and its examples) and the [Query by URL](#query-by-url-and-for-ai-agents) section above |
+| Any of the above | `static/llms.txt` (the parameter reference and its examples) |
 | A new async step before the picture is final (a fetch, a second layout pass, an animation) | keep `done` after it: `onRenderState` in `GraphLayoutView.svelte`, `isSettled()` in `GraphCanvas.svelte`, and the `setAgentStatus` calls in `src/lib/LocusBrowser.svelte` (the page behind `/` and `/experimental`), `src/routes/gfa/+page.svelte` and `src/routes/gfaidx/+page.svelte` (`src/lib/agentStatus.ts` defines the states) |
 | `/api` params or response shape | `API_PARAMS` and `help()` in `src/routes/api/+page.svelte`, `src/lib/apiReport.ts`, and the JSON example above |
-| A new page | `initAgentStatus` in its `onMount`, a `pages` entry for its params in `urlState.ts`, a line in `llms.txt`'s page list, and a `<url>` in `static/sitemap.xml` |
+| A new page | `initAgentStatus` in its `onMount`, a `pages` entry for its params in `urlState.ts`, a line in `llms.txt`'s page list, and a `<url>` in `static/sitemap.xml`; a documentation page goes under `src/routes/documentation/` with a line on the hub (`/documentation`) |
 | A new kind of sample data (a file format, a track) | its loading status in `onRenderState`'s wait list, its counts in `setAgentSample` (`src/lib/LocusBrowser.svelte`), and `llms.txt`'s sample section (the parameter, the manifest key, what is drawn) |
 
 `src/lib/urlState.test.ts` fails when `llms.txt` is missing a parameter, layout id,
@@ -752,7 +656,8 @@ Rust crate. It does three things per query:
    Stage 1 (`src/simplify.rs`) collapses small reference-anchored superbubbles
    onto the reference: a site collapses only if its *longest* entry→exit path is
    under the threshold (capped at 50 bp), so a small deletion spanning a long
-   reference stretch survives. Stage 2 (`src/alleles.rs`) works per haplotype:
+   reference stretch survives, and only if no haplotype walk starts or ends on one
+   of its alt nodes (a walk's end is evidence; stage 2 keeps it). Stage 2 (`src/alleles.rs`) works per haplotype:
    it cuts the graph into sites along the reference, reads each haplotype's
    allele at each site from its walk, and folds every allele into the first
    kept allele (the reference first, then the most carried) that differs from it
@@ -766,7 +671,9 @@ Rust crate. It does three things per query:
    50 bp by default) is the *variants under* control beside *Simplify*; changing it
    re-runs the query.
 3. **Aggregate the walks** (`src/coverage.rs`): count how many distinct haplotype
-   walks cross each node and edge, emit those as `WC` tags, and drop the walks.
+   walks cross each node and each oriented edge (`>1<2` uses `L 1 + 2 -`, not
+   `L 1 + 2 +`; a self-loop `>5>5` counts on `L 5 + 5 +`), emit those as `WC` tags,
+   and drop the walks.
 
 Step 3 is the reason large loci render at all. Haplotype walks are ~97% of a GFA's
 bytes on a repetitive locus (measured on the v2.0 graph: 48.5 MB of a 49.8 MB LPA
@@ -777,7 +684,9 @@ became 7.6 MB. (On the v2.1 GRCh38 graph, LPA reduces from 10,238 to 467 nodes.)
 
 The output is a "reduced" GFA: segments and links carrying `WC:i:<n>` coverage
 tags (plus `WS`/`WE` counts of walks starting/ending at a node), an `X` line of
-locus-level counts, and only the reference `W` line. The full, unsimplified
+locus-level counts (with `DS`/`DL`/`DW` for `S`, `L` and `W` lines that failed to parse
+and `PI` for ignored `P` lines, when there are any; a file with no `RS:Z:` reference
+gets a warning on stderr), and only the reference `W` line. The full, unsimplified
 subgraph with every walk (`--raw`) is fetched separately on demand — for the
 haplotype list, walk tracing, the MSA panel, the "show all nodes" view and the
 GFA download — when the device can hold it.

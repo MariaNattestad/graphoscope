@@ -1,8 +1,7 @@
 // Variant calls on the graph. A graph caller's VCF is the format to use (vg's
 // ID and AT, or a position on the reference: vcfGraphCall, vcfPositionCall). A
-// table of calls by node and offset (`*.calls.tsv`, written by our prototype
-// variant caller; `calls2vcf` in crates/tracks rewrites one as a VCF) is still
-// read: one site per line, from a base on one node to a base on another (both on
+// table of calls by node and offset (`*.calls.tsv`) is also read: one site per
+// line, from a base on one node to a base on another (both on
 // the path the caller used as its backbone), with the sample's two alleles
 // spelled out over that whole stretch.
 //
@@ -343,7 +342,7 @@ export function vcfPositionCall(
 }
 
 /**
- * A record that names its own place in the graph (pgcall's INFO/GRAPH): the first
+ * A record that names its own place in the graph (a graph caller's INFO/GRAPH): the first
  * REF base and the base after REF, each as node, strand and offset. The site runs
  * over REF and that one more base, like a record placed by position, but needs no
  * reference walk, so it also places records on gRef alt contigs, inside
@@ -748,8 +747,6 @@ export function placeCalls(
 		const novel = call.vcf?.novelFlag ?? (haplotypes == null ? null : nonRef.some((a) => a.carriers === 0));
 		const names = [...new Set(nonRef.map((a) => a.change.label))];
 		const zyg = call.vcf?.oneCopy ? 'one copy' : !hom ? 'het' : alleles[0].seq === alleles[1].seq ? 'hom' : 'two alt alleles';
-		const where =
-			novel == null ? '' : novel ? ' · not in the pangenome' : ' · in the pangenome';
 		out.push({
 			call,
 			seg: place.seg,
@@ -764,7 +761,7 @@ export function placeCalls(
 			haplotypes,
 			bypass,
 			novel,
-			label: `${names.join(' / ') || 'call'} · ${zyg}${where} · GQ ${call.gq}`
+			label: `${names.join(' / ') || 'call'} · ${zyg} · GQ ${call.gq}`
 		});
 	}
 	return out;

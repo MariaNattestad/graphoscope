@@ -188,6 +188,15 @@ pub fn walk_weight(line: &[u8]) -> usize {
     1
 }
 
+/// Whether every step of a walk field parses (`StepIter` skips the ones that
+/// don't, so a malformed walk would otherwise lose steps without a word).
+pub fn walk_field_is_clean(b: &[u8]) -> bool {
+    if b.is_empty() || (b[0] != b'>' && b[0] != b'<') {
+        return false;
+    }
+    b[1..].split(|&c| c == b'>' || c == b'<').all(|id| parse_u64(id).is_some())
+}
+
 /// Iterates a walk field's oriented steps without allocating.
 pub struct StepIter<'a> {
     b: &'a [u8],
@@ -270,6 +279,15 @@ pub struct ReduceStats {
     /// on a fallback.
     pub window: Option<String>,
     pub window_budget_nodes: Option<usize>,
+    /// Input lines the reduce could not use, so they are reported rather than
+    /// dropped silently: `S` and `L` lines that failed to parse (`DS`, `DL`),
+    /// `W` lines with a step that failed to parse (`DW`; the rest of that walk
+    /// is still used), and `P` lines, which are not read at all (`PI`). Written
+    /// on the `X` line only when nonzero.
+    pub dropped_segments: usize,
+    pub dropped_links: usize,
+    pub dropped_walks: usize,
+    pub ignored_paths: usize,
 }
 
 /// A segment in the reduced output.
@@ -340,7 +358,7 @@ pub fn write_reduced<W: Write>(
     node_cov: &[u32],
     node_starts: &[u32],
     node_ends: &[u32],
-    edge_cov: &HashMap<(u32, u32), u32>,
+    edge_cov: &HashMap<EdgeKey<u32>, u32>,
     ref_walk: Option<&RefWalk>,
     ref_steps_out: &[(u32, bool)],
     out: &mut W,
@@ -373,6 +391,16 @@ pub fn write_reduced<W: Write>(
         stats.alleles_shown,
         stats.allele_nodes_removed,
     )?;
+    for (tag, n) in [
+        ("DS", stats.dropped_segments),
+        ("DL", stats.dropped_links),
+        ("DW", stats.dropped_walks),
+        ("PI", stats.ignored_paths),
+    ] {
+        if n > 0 {
+            write!(out, "\t{}:i:{}", tag, n)?;
+        }
+    }
     if let Some(window) = &stats.window {
         write!(out, "\tQW:Z:{}", window)?;
         if let Some(n) = stats.window_budget_nodes {
@@ -402,7 +430,7 @@ pub fn write_reduced<W: Write>(
     }
 
     for &(from, from_rev, to, to_rev) in links {
-        let wc = edge_cov.get(&edge_key(from, to)).copied().unwrap_or(0);
+        let wc = edge_cov.get(&edge_key(from, from_rev, to, to_rev)).copied().unwrap_or(0);
         out.write_all(b"L\t")?;
         segments[from as usize].write_id(out)?;
         out.write_all(if from_rev { b"\t-\t" } else { b"\t+\t" })?;
@@ -427,11 +455,20 @@ pub fn write_reduced<W: Write>(
     Ok(())
 }
 
-/// Canonical (order-independent) key for an undirected edge between output segments.
-pub fn edge_key(a: u32, b: u32) -> (u32, u32) {
-    if a <= b {
-        (a, b)
+/// A bidirected edge traversed or stored as `a (rev_a) -> b (rev_b)`.
+///
+/// The same edge reads as `b (!rev_b) -> a (!rev_a)` from the other strand, so
+/// the key is the smaller of the two readings. Unlike an unordered node pair,
+/// it keeps `1+ -> 2+` and `1+ -> 2-` apart: an inversion haplotype `>1<2>3`
+/// does not count as using the forward edge `L 1 + 2 +`.
+pub type EdgeKey<T> = (T, bool, T, bool);
+
+pub fn edge_key<T: Ord + Copy>(a: T, rev_a: bool, b: T, rev_b: bool) -> EdgeKey<T> {
+    let fwd = (a, rev_a, b, rev_b);
+    let back = (b, !rev_b, a, !rev_a);
+    if fwd <= back {
+        fwd
     } else {
-        (b, a)
+        back
     }
 }

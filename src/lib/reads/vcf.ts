@@ -61,7 +61,7 @@ export interface VcfVariant {
 	 * boundary nodes from ID, each allele's node walk from AT, and gRef nesting
 	 * from LV/CH/PS/RC/RS/RD. Null for a VCF from a linear-reference caller. */
 	graph: VcfGraphInfo | null;
-	/** Where the record sits in the graph, from pgcall's INFO/GRAPH: the first REF
+	/** Where the record sits in the graph, from a graph caller's INFO/GRAPH: the first REF
 	 * base and the base after REF, read along the reference path. Null without it. */
 	at: { start: VcfGraphBase; end: VcfGraphBase } | null;
 	/** For a record on a gRef alt contig that says so itself (INFO `SOURCE` and
@@ -84,7 +84,7 @@ export interface VcfGraphBase {
 	offset: number;
 }
 
-/** INFO/GRAPH of a pgcall gRef VCF, `node±offset:node±offset`. */
+/** INFO/GRAPH of a graph caller's VCF, `node±offset:node±offset`. */
 export function parseGraphTag(value: string | null): { start: VcfGraphBase; end: VcfGraphBase } | null {
 	if (!value) return null;
 	const m = /^(\d+)([+-])(\d+):(\d+)([+-])(\d+)$/.exec(value);
@@ -303,7 +303,6 @@ export function parseVcfLine(line: string, sample: number): VcfVariant | null {
 			? ''
 			: ` · ${zygosity === 'hom' && new Set(gt).size > 1 ? 'two alt alleles' : zygosity === 'one' ? 'one copy' : zygosity}`;
 	const extra = [
-		infoField(info, 'NOVEL') != null ? 'not in the pangenome' : '',
 		gq != null ? `GQ ${gq}` : qual != null ? `QUAL ${Math.round(qual)}` : '',
 		filter !== 'PASS' && filter !== '.' ? `FILTER ${filter}` : ''
 	].filter(Boolean);

@@ -2,10 +2,11 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 	<url><loc>https://graphoscope.omgenomics.com/</loc></url>
 	<url><loc>https://graphoscope.omgenomics.com/gfa</loc></url>
-	<url><loc>https://graphoscope.omgenomics.com/about</loc></url>
+	<url><loc>https://graphoscope.omgenomics.com/documentation</loc></url>
 	<url><loc>https://graphoscope.omgenomics.com/experimental</loc></url>
-	<url><loc>https://graphoscope.omgenomics.com/experimental/guide</loc></url>
-	<url><loc>https://graphoscope.omgenomics.com/experimental/examples</loc></url>
-	<url><loc>https://graphoscope.omgenomics.com/experimental/hg003</loc></url>
+	<url><loc>https://graphoscope.omgenomics.com/documentation/reads-and-variants</loc></url>
+	<url><loc>https://graphoscope.omgenomics.com/documentation/hg003</loc></url>
+	<url><loc>https://graphoscope.omgenomics.com/documentation/gfaidx</loc></url>
+	<url><loc>https://graphoscope.omgenomics.com/tutorial</loc></url>
 	<url><loc>https://graphoscope.omgenomics.com/llms.txt</loc></url>
 </urlset>

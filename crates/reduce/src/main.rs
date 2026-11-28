@@ -21,10 +21,15 @@
 //!
 //! Crucially the stream is never *stored*: `LineSink` hands us one line at a
 //! time, and each walk is folded into aggregates (pass 1) or counted (pass 2)
-//! and immediately dropped. Serializing twice costs CPU proportional to the
-//! output, but holds nothing, so peak memory is O(nodes + edges) rather than
-//! O(total steps) — on a repetitive locus that is the difference between tens
-//! of megabytes of transient wasm heap and a few hundred kilobytes.
+//! and immediately dropped. Serializing more than once costs CPU proportional
+//! to the output, but the walks are never all held at once. Stage 1 and the walk
+//! aggregation hold O(nodes + edges) plus one walk. Stage 2 (`alleles.rs`) is
+//! the exception: each site keeps every *distinct* allele's step list until it
+//! is clustered, so memory grows with the distinct alleles' total length — at a
+//! large snarl where most haplotypes differ, that approaches the total steps
+//! through the site — and clustering costs O(alleles x representatives x allele
+//! length) time. Identical haplotypes share one entry, which is what keeps this
+//! small at typical loci.
 
 mod alleles;
 mod coverage;

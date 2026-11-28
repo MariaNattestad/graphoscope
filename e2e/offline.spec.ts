@@ -54,10 +54,49 @@ const NO_PATHS = [
 ].join('\n');
 
 test.describe('every page loads', () => {
-	for (const path of ['/gfa', '/playground', '/msa-dev', '/experimental/guide', '/experimental/examples', '/experimental/hg003']) {
+	for (const path of ['/gfa', '/playground', '/msa-dev']) {
 		test(path, async ({ page }) => {
 			await page.goto(path);
 			await expect(page.locator('body')).not.toBeEmpty();
+		});
+	}
+});
+
+test.describe('documentation pages', () => {
+	const pages: [string, RegExp][] = [
+		['/documentation', /Graphoscope documentation/],
+		['/documentation/reads-and-variants', /Reads and variants/],
+		['/documentation/hg003', /HG003 on the whole pangenome/],
+		['/documentation/gfaidx', /Open a gfaidx index/]
+	];
+	for (const [path, heading] of pages) {
+		test(path, async ({ page }) => {
+			await page.goto(path);
+			await expect(page.getByRole('heading', { level: 1 })).toHaveText(heading);
+		});
+	}
+
+	test('the hub links every documentation page', async ({ page }) => {
+		await page.goto('/documentation');
+		for (const href of ['/tutorial', '/api', '/llms.txt', ...pages.slice(1).map(([p]) => p)]) {
+			await expect(page.locator(`nav a[href="${href}"]`)).toHaveCount(1);
+		}
+	});
+
+	// Old doc URLs are linked from outside (and from older builds of the app), so
+	// each is a redirect that keeps the #anchor.
+	const moved: [string, string][] = [
+		['/about', '/documentation'],
+		['/experimental/guide#walks', '/documentation/reads-and-variants#walks'],
+		['/experimental/hg003#gref', '/documentation/hg003#gref'],
+		['/experimental/examples', '/documentation/hg003'],
+		['/gfaidx-docs#graphs', '/documentation/gfaidx#graphs']
+	];
+	for (const [from, to] of moved) {
+		test(`${from} redirects to ${to}`, async ({ page }) => {
+			await page.goto(from);
+			await expect(page).toHaveURL((u) => u.pathname + u.hash === to);
+			await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
 		});
 	}
 });
@@ -229,7 +268,7 @@ test.describe('your own graph, reads and calls', () => {
 		await waitForDone(page);
 		expect(await page.evaluate(() => window.graphoscope?.sample)).toBeNull();
 		await openMenu(page);
-		await own(page, /another graph/).click();
+		await own(page, /your own graph/).click();
 		await page.locator('.qp-own input[type="file"]').setInputFiles(`${EX}/micb-kir3dl1.gbz.db`);
 		await expect(page.locator('.qp-sample-file')).toHaveText('micb-kir3dl1.gbz.db');
 		await own(page, /your own reads/).click();

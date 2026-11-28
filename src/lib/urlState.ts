@@ -66,7 +66,7 @@ export const PARAMS: ParamDoc[] = [
 		pages: ['gfaidx'],
 		values: 'example name or https URL',
 		description:
-			'The gfaidx index to query on /gfaidx (experimental): the hosted example (chr21), or the URL of a gfaidx-indexed graph with its sidecars (.idx, .ndx, .pdx, .lnx, .pcx) beside it, on a host that allows CORS and range requests. See /gfaidx-docs.'
+			'The gfaidx index to query on /gfaidx (experimental): the hosted example (chr21), or the URL of a gfaidx-indexed graph with its sidecars (.idx, .ndx, .pdx, .lnx, .pcx) beside it, on a host that allows CORS and range requests. See /documentation/gfaidx.'
 	},
 	{
 		name: 'path',
@@ -101,6 +101,12 @@ export const PARAMS: ParamDoc[] = [
 		pages: ['locus', 'gfa', 'gfaidx'],
 		values: '1 | 100 | 1kb | 10kb | none',
 		description: 'Label nodes at least this long with their length. Default 1kb.'
+	},
+	{
+		name: 'bases',
+		pages: ['locus', 'gfa', 'gfaidx'],
+		values: '1 | 0',
+		description: 'Spell out the bases of nodes under 5 bp, as coloured tiles, when 20 or fewer are in view. Default 1.'
 	},
 	{
 		name: 'exits',
@@ -232,7 +238,7 @@ const num = (s: string) => Number(s.replace(/,/g, ''));
 
 /** `chr1:1,000-2,000` (1-based, inclusive) → a range (0-based, half-open), or an error message. */
 export function parseRange(text: string): GenomicRange | string {
-	const m = /^\s*([^:\s]+):\s*([\d,]+)\s*-\s*([\d,]+)\s*$/.exec(text);
+	const m = /^\s*([^:\s]+):\s*([\d,]+)\s*-\s*([\d,]+)\s*$/.exec(text.replace(/[\u2010-\u2015\u2212\uFE63\uFF0D]/g, '-'));
 	if (!m) return `"${text}" isn't contig:start-end`;
 	const start = Math.max(0, num(m[2]) - 1);
 	const end = num(m[3]);
@@ -311,6 +317,8 @@ export interface GraphViewParams {
 	theme?: 'light' | 'dark';
 	color?: ColorMode;
 	genes?: boolean;
+	/** Base tiles on nodes under 5 bp. */
+	bases?: boolean;
 	exits?: boolean;
 	/** Minimum node length that gets a length label; null = no labels. */
 	labels?: number | null;
@@ -397,7 +405,7 @@ export function parseParams(p: URLSearchParams, page: ParamPage): ParsedParams {
 		if (c) graph.color = c;
 		else bad('color', v, doc('color'));
 	}
-	for (const name of ['genes', 'exits', 'msa', 'depth', 'pileup', 'squish', 'chrome'] as const) {
+	for (const name of ['genes', 'bases', 'exits', 'msa', 'depth', 'pileup', 'squish', 'chrome'] as const) {
 		if (!known.has(name) || (v = one(name)) == null) continue;
 		const b = parseBool(v);
 		if (b == null) bad(name, v, '1 or 0');

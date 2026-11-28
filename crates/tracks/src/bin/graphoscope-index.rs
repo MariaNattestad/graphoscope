@@ -7,7 +7,20 @@
 //!
 //! `coverage` adds up, for every graph node, how many reads cover it and, for
 //! every edge, how many reads step across it, each split by mapping quality
-//! (below 5, and 5 or more). It needs only the GAF: no graph. `calls` files a
+//! (below 5, and 5 or more; MAPQ 255, "not available", counts as 5 or more,
+//! since it says nothing about the placement being a guess). It needs only the
+//! GAF: no graph.
+//!
+//! Depth, as stored: a node's `reads` counts each read once however many times
+//! its walk visits the node (`>5>6>5` is one read on node 5), as reads mode does
+//! (`src/lib/reads/model.ts`). Its `missed` adds the bases a read leaves
+//! uncovered at the clipped start of its first node and end of its last; a node
+//! a read visits more than once counts as fully covered by it. So the mean
+//! depth the viewer draws, `(reads * length - missed) / length`, is the number
+//! of reads covering a base of the node, averaged along it, with a read counted
+//! once per base. Bases a read deletes inside a node it passes through count as
+//! covered. Edges count every crossing, so a read going round a loop twice adds
+//! two. `calls` files a
 //! caller's graph-coordinate table (`*.calls.tsv`, node and offset per site) by the node each
 //! call starts on, keeping every line exactly as written.
 //!
@@ -80,6 +93,35 @@ fn parse_walk(text: &str, out: &mut Vec<u64>) -> bool {
     !out.is_empty()
 }
 
+/// Adds one read's node coverage: once per node however often the walk visits
+/// it, with `missed` the bases left uncovered at the walk's clipped ends
+/// (`head` bases before the alignment starts on the first node, `tail` after it
+/// ends on the last). A node the read visits more than once counts as fully
+/// covered by it. `visits` is scratch, reused across reads.
+fn add_read_to_nodes(
+    nodes: &mut HashMap<u64, NodeCov>,
+    walk: &[u64],
+    k: usize,
+    head: u64,
+    tail: u64,
+    visits: &mut HashMap<u64, u32>,
+) {
+    visits.clear();
+    for &h in walk {
+        *visits.entry(h >> 1).or_insert(0) += 1;
+    }
+    for &node in visits.keys() {
+        nodes.entry(node).or_default().reads[k] += 1;
+    }
+    let (first, last) = (walk[0] >> 1, walk[walk.len() - 1] >> 1);
+    if visits[&first] == 1 {
+        nodes.get_mut(&first).unwrap().missed[k] += head;
+    }
+    if visits[&last] == 1 {
+        nodes.get_mut(&last).unwrap().missed[k] += tail;
+    }
+}
+
 fn bump_meta(conn: &rusqlite::Connection, key: &str, add: u64) -> Result<(), String> {
     let old: u64 = trackdb::get_meta(conn, key)?.and_then(|v| v.parse().ok()).unwrap_or(0);
     trackdb::set_meta(conn, key, &(old + add).to_string())
@@ -96,6 +138,7 @@ fn coverage(out: &str, sample: Option<&str>, inputs: &[String]) -> Result<(), St
         let mut edges: HashMap<(u64, u64), [u32; 2]> = HashMap::new();
         let (mut reads, mut low, mut bases, mut skipped) = (0u64, 0u64, 0u64, 0u64);
         let mut walk: Vec<u64> = Vec::new();
+        let mut visits: HashMap<u64, u32> = HashMap::new();
         let mut line = String::new();
         let mut reader = open_text(input)?;
         loop {
@@ -116,7 +159,9 @@ fn coverage(out: &str, sample: Option<&str>, inputs: &[String]) -> Result<(), St
             };
             let (plen, start, end, mapq) =
                 match (plen.parse::<u64>(), start.parse::<u64>(), end.parse::<u64>(), mapq.parse::<u32>()) {
-                    (Ok(l), Ok(s), Ok(e), Ok(q)) if s <= e && e <= l => (l, s, e, if q == 255 { 0 } else { q }),
+                    // 255 is "not available", not "low": it is not counted
+                    // with the guesses below LOW_MAPQ.
+                    (Ok(l), Ok(s), Ok(e), Ok(q)) if s <= e && e <= l => (l, s, e, q),
                     _ => {
                         skipped += 1;
                         continue;
@@ -130,17 +175,7 @@ fn coverage(out: &str, sample: Option<&str>, inputs: &[String]) -> Result<(), St
             reads += 1;
             low += k as u64;
             bases += end - start;
-            let last = walk.len() - 1;
-            for (i, &h) in walk.iter().enumerate() {
-                let c = nodes.entry(h >> 1).or_default();
-                c.reads[k] += 1;
-                if i == 0 {
-                    c.missed[k] += start;
-                }
-                if i == last {
-                    c.missed[k] += plen - end;
-                }
-            }
+            add_read_to_nodes(&mut nodes, &walk, k, start, plen - end, &mut visits);
             for w in walk.windows(2) {
                 edges.entry(trackdb::canonical_edge(w[0], w[1])).or_default()[k] += 1;
             }
@@ -335,5 +370,38 @@ fn main() {
     if let Err(e) = result {
         eprintln!("{}", e);
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cover(walk: &str, head: u64, tail: u64) -> HashMap<u64, NodeCov> {
+        let mut w = Vec::new();
+        assert!(parse_walk(walk, &mut w));
+        let mut nodes = HashMap::new();
+        add_read_to_nodes(&mut nodes, &w, 0, head, tail, &mut HashMap::new());
+        nodes
+    }
+
+    #[test]
+    fn a_read_counts_once_per_node() {
+        let n = cover(">5>6>5", 3, 4);
+        assert_eq!(n[&5].reads, [1, 0]);
+        assert_eq!(n[&6].reads, [1, 0]);
+        // Node 5 is both the first and the last node: covered by the read's
+        // other visit, so nothing is missed on it.
+        assert_eq!(n[&5].missed, [0, 0]);
+    }
+
+    #[test]
+    fn clipped_ends_are_missed_on_single_visits() {
+        let n = cover(">1<2>3", 3, 4);
+        assert_eq!(n[&1].missed[0], 3);
+        assert_eq!(n[&2].missed[0], 0);
+        assert_eq!(n[&3].missed[0], 4);
+        let one = cover(">7", 2, 5);
+        assert_eq!((one[&7].reads[0], one[&7].missed[0]), (1, 7));
     }
 }

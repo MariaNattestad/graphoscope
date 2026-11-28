@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { replaceUrlState } from '$lib/replaceUrl';
 	import { onMount, untrack } from 'svelte';
 	import { GbzClient, parseLocus, DEFAULT_CONTEXT, SITES_DEFAULT, type QuerySource } from '$lib/gbzClient';
 	import { parseGfa, gfaStats, type Gfa } from '$lib/gfa';
@@ -24,7 +25,7 @@
 	import { pageTitle } from '$lib/pageTitle';
 	import { parseGaf, type ParsedGaf } from '$lib/reads/gaf';
 	import { parseCalls, type GraphCall } from '$lib/reads/calls';
-	import { LISTED_EXAMPLES, exampleByDataset, exampleDatasetUrl, type Example } from '$lib/examples';
+	import { LISTED_EXAMPLES, exampleByDataset, exampleDatasetUrl, type Example, type ExampleLocus } from '$lib/examples';
 	import { isVcfName } from '$lib/reads/vcf';
 	import { loadGrefSegs, readVcfContigs, readVcfWindow, type VcfInput } from '$lib/reads/vcfReader';
 	import { isAltContig, segsInWindow } from '$lib/gref';
@@ -126,22 +127,8 @@
 	};
 	/** The examples drawn in the menu's flow: those on the graph now chosen. */
 	const flowExamples = $derived(LISTED_EXAMPLES.filter((ex) => ex.graph === graphId));
-	/** An example that loads several callers' calls side by side: the flow shows
-	 * every one of them as an input, each with a switch. */
-	const flowAll = $derived(flowExamples.find((ex) => ex.callers?.length) ?? null);
 	/** Call sets switched off (by index in the manifest). */
 	let hiddenSets = $state.raw<ReadonlySet<number>>(new Set());
-	function toggleCaller(ex: Example, i: number) {
-		if (activeExample?.id !== ex.id) {
-			hiddenSets = new Set();
-			loadExample(ex);
-			return;
-		}
-		const next = new Set(hiddenSets);
-		if (next.has(i)) next.delete(i);
-		else next.add(i);
-		hiddenSets = next;
-	}
 	/** Files given by hand (or a dataset that is not one of the examples). */
 	const ownData = $derived(
 		!activeExample &&
@@ -625,7 +612,7 @@
 	let activeSuggest = $state(0);
 	let suggestSeq = 0;
 
-	const looksLikeLocus = (s: string) => /:\s*[\d,]+\s*-\s*[\d,]+\s*$/.test(s);
+	const looksLikeLocus = (s: string) => /:\s*[\d,_ ]+\s*(?:[-‐-―−﹣－]|\.\.)\s*[\d,_ ]+\s*$/.test(s);
 
 	function onLocusInput() {
 		const q = locusText.trim();
@@ -781,7 +768,7 @@
 	function replaceUrl(p: URLSearchParams) {
 		// replaceState (not a navigation) so this never reloads or adds history
 		// entries — it just keeps the address bar reproducible.
-		window.history.replaceState(window.history.state, '', `${window.location.pathname}?${formatQuery(p)}`);
+		replaceUrlState(`${window.location.pathname}?${formatQuery(p)}`);
 	}
 
 	function syncUrlParams() {
@@ -889,7 +876,7 @@
 				return;
 			}
 		}
-		initAgentStatus(pageTitle(experimental ? 'Graphoscope experimental' : 'Graphoscope'));
+		initAgentStatus(pageTitle(experimental ? 'Graphoscope: reads and variants' : 'Graphoscope'));
 		initAnalytics();
 		client = new GbzClient();
 		applyUrlParams();
@@ -1289,7 +1276,7 @@
 	>
 		{#snippet links()}
 			{#if experimental}
-				<a class="beta-badge" href="{base}/experimental/guide" title="Reads and variant calls are in beta: what is supported">Beta</a>
+				<a class="beta-badge" href="{base}/documentation/reads-and-variants" title="Reads and variant calls are in beta: what is supported">Beta</a>
 			{/if}
 		{/snippet}
 		{#snippet children()}
@@ -1420,7 +1407,7 @@
 						{:else}
 							<span>Want to show reads and variant calls?</span>
 							<a href="{base}/experimental" data-sveltekit-reload onclick={setHref} onauxclick={setHref}
-								>Open Graphoscope experimental →</a
+								>Open with reads and variants →</a
 							>
 						{/if}
 					</div>
@@ -1436,109 +1423,47 @@
 				>Reads and variant calls over the graph are in active development: variant calling within a pangenome
 				graph is new, and its file formats and standards are still shifting.</span
 			>
-			<a href="{base}/experimental/examples">Example datasets →</a>
-			<a href="{base}/experimental/guide">Supported formats and the software we use →</a>
+			<a href="{base}/tutorial">Take the tour →</a>
+			<a href="{base}/documentation">Documentation →</a>
 		</div>
 	{/if}
 	{/if}
 
 {#snippet sampleFlow()}
 	<div class="qp-block">
-		<span class="qp-head"
-			>Example data <span class="qp-unit">{flowAll ? 'two callers on the same reads, side by side' : 'pick a set of variant calls'}</span></span
-		>
-		<div class="flow" role="group" aria-label="Example data: graph, reads, then the variant call sets">
-			<div class="flow-col">
-				<div class="flow-box">
-					<span class="flow-step">Graph</span>
-					<b>HPRC v2.1</b>
-					<span class="flow-sub">{graph.label}</span>
-				</div>
-				<button class="flow-own" aria-expanded={ownOpen === 'graph'} onclick={() => (ownOpen = ownOpen === 'graph' ? null : 'graph')}
-					>{ownOpen === 'graph' ? '▾' : '▸'} another graph</button
-				>
+		<span class="qp-head">Example data</span>
+		{#if flowExamples.length}
+			<div class="ex-row">
+				{#each flowExamples as ex (ex.id)}
+					{@const on = activeExample?.id === ex.id}
+					<button
+						class="ex-btn"
+						class:on
+						aria-pressed={on}
+						title="{ex.sample} reads, whole genome, on {ex.graphLabel.split(':')[0]}; {ex.scope ?? 'calls on the whole genome'}. Click to load it."
+						onclick={() => (on ? null : (hiddenSets = new Set(), loadExample(ex)))}
+						disabled={running}
+					>
+						<span class="ex-check" aria-hidden="true">{on ? '✓' : ''}</span>
+						<b>{ex.sampleName}</b>
+						<span class="ex-sub">{ex.callers ? ex.callers.map((c) => c.name.replace(/^pangenome-aware /, '')).join(' + ') : ex.caller.name}</span>
+					</button>
+				{/each}
 			</div>
-			<span class="flow-arrow" aria-hidden="true">→</span>
-			<div class="flow-col">
-				<div class="flow-box" class:flow-none={!flowExamples.length}>
-					<span class="flow-step">Reads</span>
-					{#if flowExamples.length}
-						<b>{flowExamples[0].sampleName}</b>
-						<span class="flow-sub">{flowExamples[0].sample.replace(/^[^,]*,\s*/, '')}, whole genome</span>
-					{:else}
-						<b>No example</b>
-						<span class="flow-sub">bring your own</span>
-					{/if}
-				</div>
-				{#if flowExamples.length}
-					<a class="flow-own" href="{base}/experimental/hg003#pipeline" target="_blank" rel="noopener">How we aligned HG003 →</a>
-				{/if}
-				<button class="flow-own" aria-expanded={ownOpen === 'reads'} onclick={() => (ownOpen = ownOpen === 'reads' ? null : 'reads')}
-					>{ownOpen === 'reads' ? '▾' : '▸'} your own reads</button
+		{:else}
+			<span class="qp-ctx-help">No example data on this graph.</span>
+		{/if}
+		<div class="own-row" role="group" aria-label="Your own data">
+			<span class="ex-lbl">Your own</span>
+			{#each [['graph', 'graph'], ['reads', 'reads'], ['calls', 'calls']] as [k, label] (k)}
+				<button
+					class="flow-own"
+					aria-label="your own {label}"
+					aria-expanded={ownOpen === k}
+					onclick={() => (ownOpen = ownOpen === k ? null : (k as typeof ownOpen))}>{ownOpen === k ? '▾' : '▸'} {label}</button
 				>
-			</div>
-			{#if flowExamples.length}
-				<svg class="flow-fork" viewBox="0 0 24 100" preserveAspectRatio="none" aria-hidden="true">
-					{#if flowAll && (flowAll.callers?.length ?? 0) >= 3}
-						<path d="M0 50 H6 C16 50 10 17 24 17" />
-						<path d="M0 50 H24" />
-						<path d="M0 50 H6 C16 50 10 83 24 83" />
-					{:else}
-						<path d="M0 50 H6 C16 50 10 24 24 24" />
-						<path d="M0 50 H6 C16 50 10 76 24 76" />
-					{/if}
-				</svg>
-			{:else}
-				<span class="flow-arrow" aria-hidden="true">→</span>
-			{/if}
-			<div class="flow-col flow-calls">
-				<div class="flow-pair">
-					{#if flowAll}
-						{#each flowAll.callers ?? [] as c, i (c.name)}
-							{@const loaded = activeExample?.id === flowAll.id}
-							{@const on = loaded && !hiddenSets.has(i)}
-							<button
-								class="flow-box flow-pick flow-set"
-								class:on
-								aria-pressed={on}
-								title={loaded ? (on ? 'Shown. Click to hide this caller’s calls.' : 'Hidden. Click to show this caller’s calls.') : 'Click to load both call sets with the reads.'}
-								onclick={() => toggleCaller(flowAll, i)}
-								disabled={running}
-							>
-								<span class="flow-step"><span class="flow-check" aria-hidden="true">{on ? '✓' : ''}</span>Variant calls</span>
-								<b>{c.name}</b>
-								<span class="flow-sub">{c.scope}</span>
-							</button>
-						{/each}
-					{:else}
-						{#each flowExamples as ex (ex.id)}
-							<button
-								class="flow-box flow-pick"
-								class:on={activeExample?.id === ex.id}
-								aria-pressed={activeExample?.id === ex.id}
-								onclick={() => loadExample(ex)}
-								disabled={running}
-							>
-								<span class="flow-step">Variant calls</span>
-								<b>{ex.caller.name}</b>
-								<span class="flow-sub">{ex.scope ?? 'whole genome'}</span>
-							</button>
-						{:else}
-							<div class="flow-box flow-none">
-								<span class="flow-step">Variant calls</span>
-								<b>No example</b>
-								<span class="flow-sub">bring your own</span>
-							</div>
-						{/each}
-					{/if}
-				</div>
-				{#if flowExamples.length}
-					<a class="flow-own" href="{base}/experimental/hg003#vgcall" target="_blank" rel="noopener">How we made these call sets →</a>
-				{/if}
-				<button class="flow-own" aria-expanded={ownOpen === 'calls'} onclick={() => (ownOpen = ownOpen === 'calls' ? null : 'calls')}
-					>{ownOpen === 'calls' ? '▾' : '▸'} your own calls</button
-				>
-			</div>
+			{/each}
+			<a class="qp-doc own-help" href="{base}/documentation/reads-and-variants" target="_blank" rel="noopener">Formats and help →</a>
 		</div>
 
 		{#if ownData}
@@ -1561,8 +1486,7 @@
 				{@render fileRow({ pick: dbPick, set: (p: Pick) => setPick('db', p), label: 'Graph', hint: 'or the .gbz.db your reads were aligned to', accept: '.db' })}
 				<span class="qp-ctx-help"
 					>The example data is on the GRCh38-based graph only. Reads must be aligned to the graph you query;
-					Graphoscope warns when they are not.
-					<a class="qp-doc" href="{base}/experimental/guide#match" target="_blank" rel="noopener">Which graph to use →</a></span
+					Graphoscope warns when they are not.</span
 				>
 			</div>
 		{:else if ownOpen === 'reads'}
@@ -1587,8 +1511,7 @@
 				</div>
 				{#if datasetNote}<span class="qp-ctx-help">{datasetNote}</span>{/if}
 				<span class="qp-ctx-help"
-					>Files are read a window at a time, local ones in place and never uploaded. Applied on Query.
-					<a class="qp-doc" href="{base}/experimental/guide#files" target="_blank" rel="noopener">How to make these files →</a></span
+					>Files are read a window at a time, local ones in place and never uploaded. Applied on Query.</span
 				>
 			</div>
 		{:else if ownOpen === 'calls'}
@@ -1597,34 +1520,60 @@
 				{@render fileRow({ pick: callsPick, set: (p: Pick) => setPick('calls', p), label: 'Calls', hint: 'VCF (.vcf.gz with .tbi beside it)', accept: '.vcf,.gz,.bgz,.tbi,.csi,.db,.tsv,.txt', multiple: true })}
 				<span class="qp-ctx-help"
 					>A VCF on gRef coordinates is drawn on the graph itself, inside insertions too; any other VCF along the
-					reference. Applied on Query.
-					<a class="qp-doc" href="{base}/experimental/hg003#gref" target="_blank" rel="noopener">What gRef coordinates are →</a>
-					<a class="qp-doc" href="{base}/experimental/guide#formats" target="_blank" rel="noopener">Supported formats →</a></span
+					reference. Applied on Query.</span
 				>
 			</div>
 		{/if}
 
-		{#if activeExample?.loci.length}
+		{#if flowExamples.length && !ownData}
+			{@const ex = activeExample ?? flowExamples[0]}
 			<div class="flow-loci">
-				<span class="ex-lbl">Places to look in {activeExample.sampleName}{activeExample.callers ? '' : ` with ${activeExample.caller.name}`}:</span>
-				<div class="qp-examples">
-					{#each activeExample.loci as l (l.label)}
-						<button class="chip" title={l.note} onclick={() => runExampleGene(l.locus)} disabled={running}>
-							{l.label}
+				<span class="ex-lbl">Places to look</span>
+				<div class="ex-cards">
+					{#each ex.loci.filter((l) => l.diagram).slice(0, 4) as l (l.label)}
+						<button
+							class="ex-card"
+							title={l.note}
+							onclick={() => (activeExample?.id === ex.id ? runExampleGene(l.locus) : ((hiddenSets = new Set()), loadExample(ex, l.locus)))}
+							disabled={running}
+						>
+							{@render changeDiagram(l.diagram!)}
+							<span>{l.label}</span>
 						</button>
 					{/each}
 				</div>
-				<span class="qp-ctx-help"
-					><a class="qp-doc" href="{base}/experimental/examples#{activeExample.id}" target="_blank" rel="noopener">What each one shows →</a>
-					{#if activeExample.about}<a class="qp-doc" href="{base}{activeExample.about}" target="_blank" rel="noopener"
-							>How this data was made →</a
-						>{/if}</span
-				>
 			</div>
-		{:else if flowExamples.length && !ownData}
-			<span class="qp-ctx-help">{flowAll ? 'Click a call set to load both with the reads and see places worth a look.' : 'Pick a call set to load it with the reads and see places worth a look.'}</span>
 		{/if}
 	</div>
+{/snippet}
+
+<!-- A sketch of each example's change: the reference as a grey line, the other
+     alleles in amber, calls as teal dots. -->
+{#snippet changeDiagram(kind: NonNullable<ExampleLocus['diagram']>)}
+	<svg class="ex-svg" viewBox="0 0 120 46" aria-hidden="true">
+		{#if kind === 'deletion'}
+			<path class="d-ref" d="M4 36 H40 M80 36 H116" />
+			<path class="d-gone" d="M40 36 H80" />
+			<path class="d-alt" d="M40 36 C48 10, 72 10, 80 36" />
+			<circle class="d-call" cx="60" cy="16.5" r="3.5" />
+		{:else if kind === 'ref-odd'}
+			<path class="d-alt" d="M4 36 H30 C38 4, 82 4, 90 36 H116" />
+			<path class="d-alt thin" d="M30 36 C38 9, 82 9, 90 36" />
+			<path class="d-alt thin" d="M30 36 C38 14, 82 14, 90 36" />
+			<path class="d-ref" d="M30 36 H90" />
+		{:else if kind === 'nested-ins'}
+			<path class="d-ref" d="M4 38 H116" />
+			<path class="d-alt" d="M28 38 C34 10, 86 10, 92 38" />
+			<path class="d-alt2" d="M50 17 C52 -2, 68 -2, 70 17" />
+		{:else}
+			<path class="d-ref" d="M4 38 H116" />
+			<path class="d-alt" d="M34 38 C40 4, 80 4, 86 38" />
+			<path class="d-alt" d="M34 38 C42 20, 78 20, 86 38" />
+			<circle class="d-call" cx="48" cy="15" r="3.5" />
+			<circle class="d-call" cx="66" cy="11.5" r="3.5" />
+			<circle class="d-call" cx="60" cy="25" r="3.5" />
+		{/if}
+	</svg>
 {/snippet}
 
 {#snippet fileRow(row: { pick: Pick; set: (p: Pick) => void; label: string; hint: string; accept: string; multiple?: boolean })}
@@ -2087,21 +2036,51 @@
 		padding-top: 0;
 		border-top: none;
 	}
-	/* The example data as a flow: graph, reads, then a choice of call sets. */
-	.flow {
+	/* The example data: one button per example, and a row to bring your own. */
+	.ex-row,
+	.own-row {
 		display: flex;
-		align-items: stretch;
-		gap: 0.35rem;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 0.3rem 0.7rem;
 	}
-	.flow-col {
-		flex: 1 1 0;
-		min-width: 0;
-		display: flex;
-		flex-direction: column;
-		gap: 0.3rem;
+	.ex-btn {
+		display: inline-flex;
+		align-items: baseline;
+		gap: 0.4rem;
+		font: inherit;
+		font-size: 0.82rem;
+		cursor: pointer;
+		background: #eef2ff;
+		border: 1px solid #c7d2fe;
+		border-radius: 999px;
+		padding: 0.25rem 0.75rem 0.25rem 0.55rem;
+		color: #1f2430;
 	}
-	.flow-calls {
-		flex: 1.5 1 0;
+	.ex-btn:hover:not(:disabled):not(.on) {
+		background: #e0e7ff;
+	}
+	.ex-btn.on {
+		background: #4338ca;
+		border-color: #4338ca;
+		color: #fff;
+		cursor: default;
+	}
+	.ex-btn:disabled:not(.on) {
+		opacity: 0.6;
+		cursor: default;
+	}
+	.ex-sub {
+		font-size: 0.74rem;
+		color: #6b7280;
+	}
+	.ex-btn.on .ex-sub {
+		color: #c7d2fe;
+	}
+	.ex-check {
+		display: inline-block;
+		width: 0.75em;
+		text-align: center;
 	}
 	.back-to-graph {
 		all: unset;
@@ -2113,97 +2092,6 @@
 	}
 	.back-to-graph:hover {
 		text-decoration: underline;
-	}
-	.flow-pair {
-		flex: 1;
-		display: flex;
-		flex-direction: column;
-		gap: 0.35rem;
-	}
-	.flow-box {
-		flex: 1;
-		display: flex;
-		flex-direction: column;
-		justify-content: center;
-		gap: 0.05rem;
-		font: inherit;
-		text-align: left;
-		background: #f6f7fb;
-		border: 1px solid #e3e7ee;
-		border-radius: 9px;
-		padding: 0.4rem 0.55rem;
-		color: #1f2430;
-		line-height: 1.3;
-	}
-	.flow-box b {
-		font-size: 0.84rem;
-	}
-	.flow-step {
-		font-size: 0.62rem;
-		font-weight: 700;
-		letter-spacing: 0.05em;
-		text-transform: uppercase;
-		color: #8a94a6;
-	}
-	.flow-sub {
-		font-size: 0.72rem;
-		color: #6b7280;
-	}
-	.flow-none {
-		background: transparent;
-		border-style: dashed;
-		color: #8a94a6;
-	}
-	.flow-pick {
-		cursor: pointer;
-		background: #eef2ff;
-		border-color: #c7d2fe;
-	}
-	.flow-pick:hover:not(:disabled):not(.on) {
-		background: #e0e7ff;
-	}
-	.flow-pick.on {
-		background: #4338ca;
-		border-color: #4338ca;
-		color: #fff;
-	}
-	.flow-pick.on .flow-step,
-	.flow-pick.on .flow-sub {
-		color: #c7d2fe;
-	}
-	.flow-check {
-		display: inline-block;
-		width: 0.8em;
-		height: 0.8em;
-		margin-right: 0.35em;
-		border: 1px solid currentColor;
-		border-radius: 2px;
-		font-size: 0.85em;
-		line-height: 0.8em;
-		text-align: center;
-		vertical-align: -0.05em;
-	}
-	.flow-pick:disabled {
-		opacity: 0.6;
-		cursor: default;
-	}
-	.flow-arrow {
-		align-self: center;
-		margin-bottom: 1.2rem;
-		color: #98a0ac;
-		font-size: 0.95rem;
-	}
-	.flow-fork {
-		flex: 0 0 18px;
-		width: 18px;
-		height: auto;
-		margin-bottom: 1.2rem;
-	}
-	.flow-fork path {
-		fill: none;
-		stroke: #98a0ac;
-		stroke-width: 1.5;
-		vector-effect: non-scaling-stroke;
 	}
 	.flow-own {
 		all: unset;
@@ -2219,6 +2107,78 @@
 		display: flex;
 		flex-direction: column;
 		gap: 0.3rem;
+	}
+	.ex-cards {
+		display: grid;
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		gap: 0.4rem;
+	}
+	@media (max-width: 520px) {
+		.ex-cards {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+	}
+	.ex-card {
+		display: flex;
+		flex-direction: column;
+		align-items: stretch;
+		gap: 0.2rem;
+		font: inherit;
+		font-size: 0.72rem;
+		line-height: 1.25;
+		text-align: left;
+		color: #1f2430;
+		background: #f6f7fb;
+		border: 1px solid #e3e7ee;
+		border-radius: 9px;
+		padding: 0.35rem 0.4rem 0.4rem;
+		cursor: pointer;
+	}
+	.ex-card:hover:not(:disabled) {
+		border-color: #a5b4fc;
+		background: #eef2ff;
+	}
+	.ex-card:disabled {
+		opacity: 0.6;
+		cursor: default;
+	}
+	.ex-svg {
+		width: 100%;
+		height: auto;
+		overflow: visible;
+	}
+	.ex-svg path {
+		fill: none;
+		stroke-linecap: round;
+	}
+	.d-ref {
+		stroke: #9aa3b2;
+		stroke-width: 3;
+	}
+	.d-gone {
+		stroke: #c9ced8;
+		stroke-width: 2;
+		stroke-dasharray: 2 3;
+	}
+	.d-alt {
+		stroke: #e0a210;
+		stroke-width: 3;
+	}
+	.d-alt.thin {
+		stroke-width: 1.5;
+		opacity: 0.7;
+	}
+	.d-alt2 {
+		stroke: #ea580c;
+		stroke-width: 3;
+	}
+	.d-call {
+		fill: #14b8a6;
+		stroke: #fff;
+		stroke-width: 1.2;
+	}
+	.own-help {
+		margin-left: auto;
 	}
 	.qp-own {
 		display: flex;
@@ -2236,11 +2196,6 @@
 	}
 	.qp-own .qp-ctx-help {
 		margin-top: 0.3rem;
-	}
-	.qp-own .qp-doc,
-	.flow-loci .qp-doc {
-		margin-right: 0.6rem;
-		white-space: nowrap;
 	}
 	.qp-own-note {
 		font-size: 0.76rem;

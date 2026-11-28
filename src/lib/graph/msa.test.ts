@@ -333,3 +333,28 @@ describe('groupGapAlts', () => {
 		expect(groupGapAlts(['i1', 's', 'y', 'i2'], (id) => group[id] ?? null)).toEqual(['i1', 's', 'i2', 'y']);
 	});
 });
+
+describe('buildMsaGrid — a walk stored on the other strand', () => {
+	// The walk runs right to left: through the window (3, 4), then out of it to
+	// the left (2) and on through an insertion (31) between 1 and 2, outside the
+	// window. That insertion is the flank's, not the window's.
+	const gfa = parseGfa(
+		[
+			'H\tVN:Z:1.1\tRS:Z:ref',
+			'S\t1\tACGTACGT',
+			'S\t2\tAAAACCCC',
+			'S\t3\tGGGGAAAA',
+			'S\t4\tGGGGTTTT',
+			'S\t5\tACGTACGT',
+			'S\t31\tTTTTTTTTTTTT',
+			'W\tref\t0\tchr1\t0\t40\t>1>2>3>4>5',
+			'W\trev\t0\tchr1\t0\t52\t<5<4<3<2<31<1'
+		].join('\n')
+	);
+
+	it('does not bring the flank’s alleles into the window', () => {
+		const a = buildMsaGrid(gfa, { referenceSample: 'ref', windowBp: 16, window: { start: 16, end: 32 } });
+		expect(blockIds(a)).not.toContain('31');
+		expect(blockIds(a)).toEqual(expect.arrayContaining(['3', '4']));
+	});
+});

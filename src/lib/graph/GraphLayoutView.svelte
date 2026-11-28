@@ -382,6 +382,8 @@
 	// on a whole uploaded GFA a loose end is a real graph terminus, not an exit, so
 	// the cue (and its checkbox) are hidden there entirely.
 	let showExits = $state(untrack(() => initialView.exits ?? windowedSubgraph));
+	/** Base tiles on short nodes (`bases=0` turns them off). */
+	let showNodeBases = $state(untrack(() => initialView.bases ?? true));
 
 	// The gene track drawn in a band under the backbone, inside the graph canvas. On
 	// by default; switched off from the side panel.
@@ -852,10 +854,9 @@
 						? { seg: c.endSeg, frac: (c.endSegOffset + 0.5) / Math.max(1, gfa.segments.get(c.endSeg)?.length ?? 1) }
 						: undefined,
 				hom: c.hom,
-				novel: c.novel,
 				label: callSets.length > 1 ? `${callSets.find((s) => s.index === (c.call.set ?? 0))?.name ?? ''}: ${c.label}` : c.label,
 				lane: callSets.length > 1 ? Math.max(0, graphSets.findIndex((s) => s.index === (c.call.set ?? 0))) : undefined,
-				tint: callSets.length > 1 ? callSetColor(c.call.set ?? 0) : undefined
+				tint: c.call.vcf ? callSetColor(c.call.set ?? 0) : undefined
 			}))
 	);
 	// Calls from an ordinary VCF: in reference coordinates, drawn in a band along the
@@ -2366,6 +2367,7 @@
 			theme: lightMode ? 'light' : null,
 			color: colorMode === defaultColorMode ? null : colorMode,
 			genes: showGeneTrack ? null : '0',
+			bases: showNodeBases ? null : '0',
 			labels: lengthLabelMinBp === LENGTH_LABEL_DEFAULT ? null : formatLengthLabels(lengthLabelMinBp),
 			msa: msaOpen ? '1' : null,
 			pileup: pileupOpen || !sample ? null : '0',
@@ -2843,9 +2845,9 @@
 						href="{base}/experimental"
 						data-sveltekit-reload
 						onclick={(e) => (e.currentTarget.href = samplePageHref())}
-						onauxclick={(e) => (e.currentTarget.href = samplePageHref())}>Open this locus in Graphoscope experimental</a
+						onauxclick={(e) => (e.currentTarget.href = samplePageHref())}>Open this locus with reads and variants</a
 					>
-					<a href="{base}/experimental/guide" target="_blank" rel="noopener">Supported formats →</a>
+					<a href="{base}/documentation/reads-and-variants" target="_blank" rel="noopener">Supported formats →</a>
 				</section>
 			{:else}
 				<section class="group sample-empty">
@@ -2862,7 +2864,7 @@
 					{#if onAddSample}
 						<button class="sample-add" onclick={onAddSample}>Open the query menu</button>
 					{/if}
-					<a href="{base}/experimental/guide" target="_blank" rel="noopener">Supported formats, and how to build them →</a>
+					<a href="{base}/documentation/reads-and-variants#files" target="_blank" rel="noopener">Supported formats, and how to build them →</a>
 				</section>
 			{/if}
 			{/if}
@@ -3092,9 +3094,11 @@
 										{#if isPinned || isStraight || w.key === hoverKey}
 											<span class="hl-dot" style="background:{colorForKey(w.key)}"></span>
 										{/if}
-										<span class="hl-count">×{g.members.length}</span>
 										<span class="hl-name"
-											>{w.label}{#if g.members.length > 1}<span class="hl-more"> +{g.members.length - 1}</span>{/if}</span
+											>{#if g.members.length > 1 && g.members.every((m) => m.sample === 'unknown')}{g.members.length.toLocaleString()}
+												{panelNoun}{:else}{w.label}{#if g.members.length > 1}<span class="hl-more">
+														+{g.members.length - 1}</span
+													>{/if}{/if}</span
 										>
 										{#if g.members.length === 1 && w.sample !== 'unknown' && !traversalsArePaths}<span class="hl-hap">hap {w.hapIndex}</span>{/if}
 										<span class="hl-span" title={w.span > 0 ? `${w.span.toLocaleString()} bp` : undefined}
@@ -3457,6 +3461,14 @@
 								</span>
 							</label>
 						{/if}
+						<label class="switch" title="Spell out the bases of nodes under 5 bp as coloured tiles. Drawn only zoomed in, with 20 or fewer such nodes in view.">
+							<input type="checkbox" bind:checked={showNodeBases} />
+							<span class="track"><span class="thumb"></span></span>
+							<span class="switch-text">
+								<span class="switch-label">Bases on short nodes</span>
+								<span class="switch-sub">tiles on nodes under 5 bp, zoomed in</span>
+							</span>
+						</label>
 						<label
 							class="length-labels"
 							title="Label every node on screen at least this long with its length. Where labels would overlap the longer node wins; zoom in to make room. In the assembly view, deletion arcs get what they skip."
@@ -3489,7 +3501,7 @@
 						class:active={graphSettingsOpen}
 						bind:this={graphGearBtn}
 						onclick={() => (graphSettingsOpen = !graphSettingsOpen)}
-						title="Graph view settings: simplify, layout, genes, exits, length labels"
+						title="Graph view settings: simplify, layout, genes, bases, exits, length labels"
 						aria-label="Graph view settings"
 						aria-expanded={graphSettingsOpen}>⚙</button
 					>
@@ -3518,7 +3530,7 @@
 						{bubbleLongestBySeg}
 						{maxBubbleLongest}
 						nodeLabels={msaNames}
-						{nodeBases}
+						nodeBases={showNodeBases ? nodeBases : null}
 						{flashSegment}
 						{flashNonce}
 						glowSegments={pileHoverOne ?? pileHoverShown ?? glowSegments}
@@ -5255,13 +5267,6 @@
 		background: #f6f7f9;
 	}
 	/* The graph view's own buttons, top right over the graph: export and its ⚙ menu. */
-	.hl-count {
-		flex: 0 0 auto;
-		min-width: 2.4em;
-		font-variant-numeric: tabular-nums;
-		font-weight: 600;
-		color: #6b7280;
-	}
 	.hl-more {
 		margin-left: 0.3em;
 		color: #9aa0aa;
@@ -5380,13 +5385,14 @@
 		flex: 1 1 auto;
 		min-height: 0;
 	}
-	/* Stack the sidebar above the canvas on narrow screens. */
+	/* On narrow screens, the graph first and the sidebar under it. */
 	@media (max-width: 640px) {
 		.body {
 			flex-direction: column;
 		}
 		.sidebar {
 			flex-basis: auto;
+			order: 2;
 		}
 		/* More graph on a phone: the inspector no longer overlaps it (it flows below),
 		   so give the canvas a taller frame. */

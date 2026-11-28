@@ -1,7 +1,7 @@
 // The hosted example datasets of /experimental: a sample's reads and variant
 // calls over an HPRC graph, each with a few loci picked to show one thing the
-// page can draw. One list feeds the chips in the query menu, the locus chips
-// shown while an example is loaded, and the gallery at /experimental/examples.
+// page can draw. One list feeds the example button and the locus cards in the
+// query menu, and the list on /documentation/hg003.
 //
 // Pure (no Svelte, no DOM) so it is unit-tested directly.
 
@@ -21,7 +21,10 @@ export interface ExampleLocus {
 	/** One sentence on what to look at there. */
 	note: string;
 	/** What the locus shows off, for the gallery's tag. */
-	shows?: 'nested' | 'novel' | 'phased' | 'sv' | 'dense';
+	shows?: 'nested' | 'phased' | 'sv' | 'dense';
+	/** A small diagram of the change, for the query menu; only loci with one
+	 * are offered there (four at most). */
+	diagram?: 'deletion' | 'ref-odd' | 'nested-ins' | 'calls-in-ins';
 }
 
 export interface Example {
@@ -59,48 +62,6 @@ export interface Example {
 
 export const EXAMPLES: Example[] = [
 	{
-		id: 'hg003-vgcall',
-		chip: 'HG003 · vg call',
-		title: 'HG003 called with vg call',
-		sample: 'HG003, 40× Illumina',
-		sampleName: 'HG003',
-		caller: { name: 'vg call', href: 'https://github.com/vgteam/vg' },
-		blurb:
-			'Every read of HG003 aligned with Giraffe to a personal graph of 32 haplotypes sampled from the full HPRC v2.1 pangenome, then genotyped with vg call’s read-likelihood model. The VCF is on HPRC’s gRef paths, so a variant inside an insertion has a coordinate of its own.',
-		scope: 'calls on chr20 only',
-		manifest: 'hg003/dataset-vgcall.json',
-		graph: 'grch38',
-		graphLabel: 'HPRC v2.1, GRCh38-based: the graph on the main page',
-		locus: 'chr20:2241100-2241500',
-		loci: [
-			{
-				label: 'Calls inside an insertion',
-				locus: 'chr20:2241100-2241500',
-				shows: 'nested',
-				note: 'Three heterozygous calls on sequence GRCh38 does not have. Each is written on the insertion’s own gRef contig, chr20_3198_alt.'
-			},
-			{
-				label: 'A 304 bp insertion',
-				locus: 'chr20:10397100-10397420',
-				shows: 'sv',
-				note: 'A heterozygous insertion from the pangenome, genotyped from short reads: 34 reads follow the inserted nodes, 22 the reference.'
-			},
-			{
-				label: 'A 183 bp deletion',
-				locus: 'chr20:8206850-8207300',
-				shows: 'sv',
-				note: 'A heterozygous deletion: the read depth ribbon halves across the deleted nodes.'
-			},
-			{
-				label: 'Off-panel SNV',
-				locus: 'chr20:101300-101450',
-				shows: 'novel',
-				note: 'T>C at chr20:101,371, in 34 of 58 reads but on no walk of the graph: vg call’s off-panel call (INFO flag OP).'
-			}
-		],
-		about: '/experimental/hg003'
-	},
-	{
 		id: 'hg003',
 		chip: 'HG003 · vg call and DeepVariant',
 		title: 'HG003: two pangenome callers side by side',
@@ -117,8 +78,15 @@ export const EXAMPLES: Example[] = [
 		manifest: 'hg003/dataset.json',
 		graph: 'grch38',
 		graphLabel: 'HPRC v2.1, GRCh38-based: the graph on the main page',
-		locus: 'chr20:63732300-63732400',
+		locus: 'chr20:43643100-43646100',
 		loci: [
+			{
+				label: 'A 2.7 kb deletion on both copies',
+				diagram: 'deletion',
+				locus: 'chr20:43643100-43646100',
+				shows: 'sv',
+				note: 'A 2,724 bp deletion at chr20:43,643,224 on both copies: the reads jump the deleted nodes, which 52 pangenome walks skip too.'
+			},
 			{
 				label: 'A deletion and an insertion',
 				locus: 'chr20:63732300-63732400',
@@ -126,10 +94,11 @@ export const EXAMPLES: Example[] = [
 				note: 'A 3 bp deletion at chr20:63,732,344 and a 30 bp insertion beside it, with both callers’ calls drawn above the reads.'
 			},
 			{
-				label: 'A 1.3 kb insertion on both copies',
+				label: 'The reference is the odd one out',
+				diagram: 'ref-odd',
 				locus: 'chr20:38356095-38356215',
 				shows: 'nested',
-				note: 'vg call: a 1,265 bp insertion at chr20:38,356,155 on both copies, and two more homozygous calls inside it, on its gRef contig chr20_884_alt. DeepVariant, on GRCh38 positions, has no call here.'
+				note: 'All 463 pangenome walks here carry 1.3 kb that GRCh38 lacks, and so does HG003, on both copies: vg call writes it as a 1,265 bp insertion at chr20:38,356,155, with two more calls inside it on its gRef contig chr20_884_alt. DeepVariant, on GRCh38 positions, has no call here.'
 			},
 			{
 				label: 'Two 1.5 kb insertions',
@@ -139,6 +108,7 @@ export const EXAMPLES: Example[] = [
 			},
 			{
 				label: 'Two 1 kb insertions',
+				diagram: 'calls-in-ins',
 				locus: 'chr20:38194520-38194640',
 				shows: 'nested',
 				note: 'Insertions of 952 and 1,004 bp at chr20:38,194,580, one on each copy, with three heterozygous calls inside on chr20_1028_alt.'
@@ -150,10 +120,11 @@ export const EXAMPLES: Example[] = [
 				note: 'Insertions of 521 and 545 bp at chr20:47,670,718, one on each copy. Inside them, an SNV and two small insertions on both copies (chr20_960_alt).'
 			},
 			{
-				label: 'Calls inside a 136 bp insertion',
+				label: 'A big insertion in a big insertion',
+				diagram: 'nested-ins',
 				locus: 'chr20:2241100-2241500',
 				shows: 'nested',
-				note: 'Three heterozygous calls on sequence GRCh38 does not have, written on the insertion’s own gRef contig, chr20_3198_alt.'
+				note: 'An insertion that has another insertion inside it, on some haplotypes. Three heterozygous calls sit on sequence GRCh38 does not have, written on the insertion’s own gRef contig, chr20_3198_alt. Shift-click two walks in the pileup to sort the reads by which one each fits.'
 			},
 			{
 				label: 'A tangle near the telomere',
@@ -166,56 +137,9 @@ export const EXAMPLES: Example[] = [
 				locus: 'chr20:64088794-64088914',
 				shows: 'nested',
 				note: 'Two versions of an 860 bp insertion at chr20:64,088,854, one on each copy, with eleven calls inside on chr20_512_alt. DeepVariant calls two SNVs beside it.'
-			},
-			{
-				label: 'A 2.7 kb deletion on both copies',
-				locus: 'chr20:43643100-43646100',
-				shows: 'sv',
-				note: 'A 2,724 bp deletion at chr20:43,643,224 on both copies: the reads jump the deleted nodes, which 52 pangenome haplotypes skip too.'
 			}
 		],
-		about: '/experimental/hg003'
-	},
-	{
-		id: 'hg002-graph',
-		chip: 'HG002 · graph-space calls',
-		title: 'HG002 with calls in graph coordinates',
-		sample: 'HG002, 40× Illumina',
-		sampleName: 'HG002',
-		caller: { name: 'our variant caller prototype' },
-		listed: false,
-		blurb:
-			'HG002 over a benchmark build of the graph that leaves HG002 out. The calls are a table by node and offset, not a VCF: each one names the walk through the graph that the reads support.',
-		manifest: 'dataset.json',
-		graph: 'grch38',
-		graphLabel: 'HPRC v2.1 GRCh38 benchmark build (HG002, HG005 and NA19240 held out)',
-		locus: 'chr20:1559000-1562000',
-		loci: []
-	},
-	{
-		id: 'hg002-deepvariant',
-		chip: 'HG002 · DeepVariant VCF (chr20)',
-		title: 'HG002 with a linear-reference VCF',
-		sample: 'HG002, 40× Illumina',
-		sampleName: 'HG002',
-		caller: { name: 'pangenome-aware DeepVariant 1.10', href: 'https://github.com/google/deepvariant' },
-		blurb:
-			'The same HG002 reads with calls from an ordinary GRCh38 VCF: pangenome-aware DeepVariant on these alignments, surjected to GRCh38. Each record is placed on the graph by its reference position.',
-		scope: 'calls on chr20 only',
-		listed: false,
-		manifest: 'dataset-deepvariant.json',
-		graph: 'grch38',
-		graphLabel: 'HPRC v2.1 GRCh38 benchmark build (HG002, HG005 and NA19240 held out)',
-		locus: 'chr20:1559000-1562000',
-		// Picked for the most graph left after simplification and many calls in the
-		// window: CHRNA4 89 nodes, 138 calls (five indels of 20 bp or more); NTSR1 38,
-		// 149; SIRPB1, the locus the example opens on, 264 calls; PLCG1 12, 60;
-		// BCL2L1 9, 73; GNAS 4, 61; PRNP, 28.
-		loci: ['CHRNA4', 'NTSR1', 'SIRPB1', 'PLCG1', 'BCL2L1', 'GNAS', 'PRNP'].map((g) => ({
-			label: g,
-			locus: g,
-			note: `Calls across ${g}.`
-		}))
+		about: '/documentation/hg003'
 	}
 ];
 

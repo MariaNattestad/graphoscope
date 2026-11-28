@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { base } from '$app/paths';
 	// The inspector's readout for one variant call: the sample's two alleles over
 	// the site, what each does to the reference, and how many of the pangenome's
 	// haplotypes carry each one.
@@ -97,6 +98,14 @@
 	{/if}
 </div>
 
+{#snippet walksWord()}<a
+		class="walks-link"
+		href="{base}/documentation/reads-and-variants#walks"
+		target="_blank"
+		rel="noopener"
+		title="A walk is one stretch of a haplotype through the graph; one haplotype can be several walks. Click for more.">walks</a
+	>{/snippet}
+
 {#if site.refSeq}
 	<div class="allele ref">
 		<div class="a-head"><span class="tag">reference</span></div>
@@ -104,7 +113,7 @@
 	</div>
 {/if}
 {#each distinct as a, i (i)}
-	<div class="allele" class:novel={a.carriers === 0 && a.change.kind !== 'ref'} class:known={(a.carriers ?? 0) > 0 && a.change.kind !== 'ref'}>
+	<div class="allele">
 		<div class="a-head">
 			<span class="tag">{site.call.vcf?.oneCopy ? 'the copy' : distinct.length === 1 ? 'both copies' : `copy ${i + 1}`}</span>
 			<b>{a.change.label}</b>
@@ -112,20 +121,20 @@
 		<div class="seq">{short(a.seq)}</div>
 		{#if a.change.kind !== 'ref' && recordPh(a) != null}
 			<div class="carry" title="The record's own INFO PH: pangenome haplotypes the caller found carrying this allele.">
-				<b>{caller ?? 'caller'}:</b> {recordPh(a) === 0 ? 'new to the pangenome' : `${recordPh(a)!.toLocaleString()} haplotypes`}
+				<b>{caller ?? 'caller'}:</b> PH {recordPh(a)!.toLocaleString()} (haplotypes it found carrying it)
 			</div>
 		{/if}
 		{#if a.carriers != null && site.haplotypes != null}
 			{#if a.change.kind === 'ref'}
-				<div class="carry">{a.carriers.toLocaleString()} of {site.haplotypes.toLocaleString()} haplotypes</div>
+				<div class="carry">{a.carriers.toLocaleString()} of {site.haplotypes.toLocaleString()} {@render walksWord()}</div>
 			{:else if a.carriers > 0}
 				<div class="carry">
 					<span class="bar"><i style="width:{Math.max(4, (a.carriers / Math.max(1, site.haplotypes)) * 100)}%"></i></span>
-					<b>{a.carriers.toLocaleString()}</b> of {site.haplotypes.toLocaleString()} haplotypes
+					<b>{a.carriers.toLocaleString()}</b> of {site.haplotypes.toLocaleString()} {@render walksWord()}
 				</div>
 			{:else}
 				<div class="carry" title="Counted by Graphoscope between the site's two ends. A haplotype that spells the same sequence through nodes outside them is not counted.">
-					0 of {site.haplotypes.toLocaleString()} haplotypes spell it at this site
+					0 of {site.haplotypes.toLocaleString()} {@render walksWord()} spell it at this site
 				</div>
 			{/if}
 		{/if}
@@ -182,12 +191,10 @@
 		gap: 0.15rem;
 		background: #fafbfc;
 	}
-	.allele.known {
-		border-left-color: #65a30d;
-	}
-	.allele.novel {
-		border-left-color: #db2777;
-		background: #fdf2f8;
+	.walks-link {
+		color: inherit;
+		text-decoration: underline dotted;
+		text-underline-offset: 2px;
 	}
 	.a-head {
 		display: flex;

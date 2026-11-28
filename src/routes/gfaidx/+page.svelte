@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { replaceUrlState } from '$lib/replaceUrl';
 	// A locus browser over a gfaidx index instead of a GBZ-base database.
 	//
 	// What it adds to the front page is names. GBZ-base returns a region's
@@ -169,7 +170,7 @@
 	$effect(() => setAgentWarnings(warnings));
 
 	function replaceUrl(p: URLSearchParams) {
-		window.history.replaceState(window.history.state, '', `${window.location.pathname}?${formatQuery(p)}`);
+		replaceUrlState(`${window.location.pathname}?${formatQuery(p)}`);
 	}
 	function syncQuery() {
 		const example = exampleOf(indexUrl);
@@ -553,7 +554,7 @@
 								<p class="hint">
 									Or open your own: the URL of a graph indexed with <code>gfaidx index_gfa</code>, with its five
 									index files beside it, on a host that allows CORS and range requests.
-									<a href="{base}/gfaidx-docs" target="_blank" rel="noopener">How to build and host one →</a>
+									<a href="{base}/documentation/gfaidx" target="_blank" rel="noopener">How to build and host one →</a>
 								</p>
 							</div>
 
@@ -678,7 +679,7 @@
 									>, compiled to WebAssembly and patched to need fewer requests
 									(<button class="link-inline" onclick={() => (aboutOpen = true)}>how</button>).</span
 								>
-								<a href="{base}/gfaidx-docs">gfaidx docs</a>
+								<a href="{base}/documentation/gfaidx">gfaidx docs</a>
 								<a href="{base}/" data-sveltekit-reload>Locus browser →</a>
 							</div>
 						</div>

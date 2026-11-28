@@ -27,7 +27,7 @@
 <p class="agent-note">
 	For AI agents and scripts: every view is set by URL parameters, and the page sets
 	html[data-status="done"] when it is ready to screenshot. Reference: <a href="{base}/llms.txt">{base}/llms.txt</a>.
-	About: <a href="{base}/about">{base}/about</a>.
+	Documentation: <a href="{base}/documentation">{base}/documentation</a>.
 	Numbers without drawing: <a href="{base}/api">{base}/api</a>.
 </p>
 

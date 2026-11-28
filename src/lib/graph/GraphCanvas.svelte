@@ -68,11 +68,9 @@
 		end?: { seg: string; frac: number };
 		/** Both chromosomes carry a non-reference allele. */
 		hom: boolean;
-		/** An allele no haplotype in the graph carries; null while that isn't known. */
-		novel: boolean | null;
 		label: string;
 		/** With several call sets side by side: the set's row above the node
-		 * (0 on it), and its colour for the dot's ring. */
+		 * (0 on it). `tint` is the call set's colour, the dot's fill. */
 		lane?: number;
 		tint?: string;
 	}
@@ -1307,9 +1305,8 @@
 		label: string;
 	}
 	let callHits: CallHit[] = [];
-	const CALL_KNOWN = '#a3e635';
-	const CALL_NOVEL = '#f472b6';
-	const CALL_UNKNOWN = '#a3a3a3';
+	/** A call with no call set colour (a calls table): plain grey. */
+	const CALL_PLAIN = '#a3a3a3';
 
 	// Each call is a dot on the node it was called on, at its offset: filled when
 	// both chromosomes carry it, half-filled when one does. Calls closer than a
@@ -1344,7 +1341,7 @@
 			if (Math.hypot(q.x - p.x, q.y - p.y) < R * 2) continue;
 			const isActive = c.key === activeCallKey;
 			const drop = 11;
-			ctx.strokeStyle = c.novel === true ? CALL_NOVEL : c.novel === false ? CALL_KNOWN : CALL_UNKNOWN;
+			ctx.strokeStyle = c.tint ?? CALL_PLAIN;
 			ctx.globalAlpha = isActive ? 1 : 0.75;
 			ctx.lineWidth = isActive ? 3 : 2;
 			ctx.beginPath();
@@ -1372,9 +1369,9 @@
 			const group = placed.slice(i, j);
 			const x = (group[0].x + group[group.length - 1].x) / 2;
 			const y = group.reduce((s, g) => s + g.y, 0) / group.length;
-			const anyNovel = group.some((g) => g.c.novel === true);
-			const known = group.every((g) => g.c.novel === false);
-			const color = anyNovel ? CALL_NOVEL : known ? CALL_KNOWN : CALL_UNKNOWN;
+			// The call set's colour; a pill of calls from several sets is grey.
+			const tints = new Set(group.map((g) => g.c.tint ?? CALL_PLAIN));
+			const color = tints.size === 1 ? [...tints][0] : CALL_PLAIN;
 			const ring = lightMode ? '#0b0d12' : '#0b0d12';
 			if (group.length === 1) {
 				const c = group[0].c;
@@ -1409,8 +1406,8 @@
 				ctx.fill();
 				ctx.beginPath();
 				ctx.arc(x, y, r, 0, Math.PI * 2);
-				ctx.strokeStyle = isActive ? (lightMode ? '#111827' : '#ffffff') : (c.tint ?? color);
-				ctx.lineWidth = isActive ? 2.5 : c.tint ? 2 : 1.5;
+				ctx.strokeStyle = isActive ? (lightMode ? '#111827' : '#ffffff') : color;
+				ctx.lineWidth = isActive ? 2.5 : 1.5;
 				ctx.stroke();
 				callHits.push({ x, y, key: c.key, label: c.label });
 			} else {
@@ -1537,8 +1534,8 @@
 		ctx.textAlign = 'center';
 		ctx.textBaseline = 'middle';
 		// Only zoomed in: with many short nodes on screen, the tiles would bury
-		// the graph, so none are drawn until a few dozen are left in view.
-		const MAX_TAGGED = 60;
+		// the graph, so none are drawn until 20 or fewer are left in view.
+		const MAX_TAGGED = 20;
 		let onScreen = 0;
 		for (const segId of nodeBases.keys()) {
 			const pts = chainScreenPts(segId);

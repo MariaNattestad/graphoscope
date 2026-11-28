@@ -460,9 +460,12 @@ export function buildMsaGrid(gfa: Gfa, opts: BuildOptions): MsaGrid {
 				gapRuns[lastPos].push(run.nodes);
 				runsSeen.push(run);
 			} else if (bi != null) {
-				// A backbone node outside the window: if we'd already exited past the
-				// right edge, stop; otherwise ignore (still in flank).
-				if (entered && bi > lastIdx) break;
+				// A backbone node outside the window: the walk has left it, on either
+				// side (a walk stored on the other strand leaves to the left). Stop
+				// collecting until it comes back in, so the flank's alleles never
+				// land in the window's first or last gap.
+				entered = false;
+				run = null;
 			} else if (entered) {
 				recordAlt(lastPos, s.id);
 				run?.nodes.push(s.id);

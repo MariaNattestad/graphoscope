@@ -90,7 +90,7 @@ describe('parseLengthLabels', () => {
 describe('parseParams', () => {
 	it('parses a full figure link', () => {
 		const { graph, page, warnings } = parse(
-			'ref=grch38&locus=CD58&layout=strands&theme=light&color=length&genes=0&labels=none&exits=0&range=chr1:1-2000' +
+			'ref=grch38&locus=CD58&layout=strands&theme=light&color=length&genes=0&bases=0&labels=none&exits=0&range=chr1:1-2000' +
 				'&select=42&pin=HG002&pin=HG00438%231&msa=1&mark=chr1:100-200,Alu&mark=chr1:300-400' +
 				'&simplify=250&view=data&chrome=0&size=1600x900'
 		);
@@ -100,6 +100,7 @@ describe('parseParams', () => {
 			theme: 'light',
 			color: 'length',
 			genes: false,
+			bases: false,
 			labels: null,
 			exits: false,
 			range: { contig: 'chr1', start: 0, end: 2000 },

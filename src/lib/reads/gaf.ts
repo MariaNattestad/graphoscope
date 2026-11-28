@@ -125,7 +125,9 @@ export function parseGafLine(line: string): ReadAln | null {
 		pathLen,
 		pathStart,
 		pathEnd,
-		mapq: mapq === 255 ? 0 : mapq,
+		// 255 is "not available", not low: kept as is, so it counts with the
+		// reads placed with confidence (as in the coverage track), not as MAPQ 0.
+		mapq,
 		score,
 		cs,
 		qual,

@@ -3,14 +3,14 @@
 // instead of a URL per file.
 //
 //   {
-//     "name": "HPRC v2.1 with HG002",
-//     "graph": { "url": "hprc-v2.1-mc-grch38-eval.gbz.db", "reference": "grch38" },
+//     "name": "HPRC v2.1 with SAMPLE",
+//     "graph": { "url": "graph.gbz.db", "reference": "grch38" },
 //     "samples": [
-//       { "name": "HG002",
-//         "coverage": "HG002.cov.db",
-//         "calls": "HG002.calls.db",
-//         "reads": "reads/HG002.{contig}.gaf.db",
-//         "readsWide": "reads/HG002.{contig}.wide.gaf.db",
+//       { "name": "SAMPLE",
+//         "coverage": "SAMPLE.cov.db",
+//         "calls": "SAMPLE.vcf.gz",
+//         "reads": "reads/SAMPLE.{contig}.gaf.db",
+//         "readsWide": "reads/SAMPLE.{contig}.wide.gaf.db",
 //         "readsContigs": ["chr20", "chr21", "chr22"] }
 //     ]
 //   }

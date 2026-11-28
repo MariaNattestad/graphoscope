@@ -41,11 +41,9 @@
 		simplified?: boolean;
 	} = $props();
 
-	const novel = $derived(calls.filter((c) => c.novel === true).length);
-	const known = $derived(calls.filter((c) => c.novel === false).length);
-	let filter = $state<'all' | 'novel'>('all');
-	const listed = $derived(filter === 'novel' ? calls.filter((c) => c.novel === true) : calls);
-	const sorted = $derived([...listed].sort((a, b) => (a.refStart ?? 0) - (b.refStart ?? 0)));
+	const sorted = $derived([...calls].sort((a, b) => (a.refStart ?? 0) - (b.refStart ?? 0)));
+	/** A call's dot takes its call set's colour; a calls table's calls are grey. */
+	const dotColor = (c: SiteCall) => (c.call.vcf ? callSetColor(c.call.set ?? 0) : '#a3a3a3');
 	const SHOWN = 200;
 	function toggleSet(i: number) {
 		const next = new Set(hiddenSets);
@@ -64,7 +62,7 @@
 		<div class="line warn mismatch" role="alert">
 			<b>Not the graph these were aligned to.</b>
 			{sample.graphMismatch}
-			<a href="{base}/experimental/guide#match" target="_blank" rel="noopener">Which graph to use →</a>
+			<a href="{base}/documentation/reads-and-variants#match" target="_blank" rel="noopener">Which graph to use →</a>
 		</div>
 	{/if}
 
@@ -127,28 +125,14 @@
 			<span><b>{calls.length.toLocaleString()}</b> variant call{calls.length === 1 ? '' : 's'} here</span>
 		</div>
 		{#if calls.length > 0}
-			{#if walksLoaded}
-				<div class="split" role="group" aria-label="Which calls to list">
-					<button class:active={filter === 'all'} onclick={() => (filter = 'all')}>
-						<i class="dot known"></i>{known.toLocaleString()} in the pangenome
-					</button>
-					<button class:active={filter === 'novel'} onclick={() => (filter = filter === 'novel' ? 'all' : 'novel')}>
-						<i class="dot novel"></i>{novel.toLocaleString()} new to it
-					</button>
-				</div>
-			{:else}
-				<p class="hint">Select a call to compare it with the pangenome's haplotypes.</p>
+			{#if !walksLoaded}
+				<p class="hint">Select a call to compare it with the pangenome's walks.</p>
 			{/if}
 			<ul class="calls">
 				{#each sorted.slice(0, SHOWN) as c (c.call.key)}
 					<li>
 						<button class:active={c.call.key === selectedCallKey} onclick={() => onCall(c.call.key)}>
-							<i
-								class="dot"
-								class:known={c.novel === false}
-								class:novel={c.novel === true}
-								class:het={!c.hom}
-							></i>
+							<i class="dot set" class:het={!c.hom} style="--c:{dotColor(c)}"></i>
 							<span class="pos" title={c.refStart != null ? 'VCF POS' : undefined}
 								>{c.refStart != null ? (c.call.vcf?.pos ?? callPosition(c) ?? 0).toLocaleString() : c.call.startNode}</span
 							>
@@ -286,7 +270,7 @@
 {#snippet callItem(c: SiteCall, pos: string, title: string)}
 	<li>
 		<button class:active={c.call.key === selectedCallKey} onclick={() => onCall(c.call.key)}>
-			<i class="dot" class:known={c.novel === false} class:novel={c.novel === true} class:het={!c.hom}></i>
+			<i class="dot set" class:het={!c.hom} style="--c:{dotColor(c)}"></i>
 			{#if sample.vcf?.sets}<i
 					class="swatch"
 					style="background:{callSetColor(c.call.set ?? 0)}"
@@ -444,27 +428,6 @@
 		border-top: 1px solid #b6e6ef;
 		font-size: 0.76rem;
 	}
-	.split {
-		display: flex;
-		flex-direction: column;
-		gap: 0.2rem;
-	}
-	.split button {
-		display: flex;
-		align-items: center;
-		gap: 0.35rem;
-		font: inherit;
-		font-size: 0.72rem;
-		text-align: left;
-		background: #fff;
-		border: 1px solid #d7dbe2;
-		border-radius: 6px;
-		padding: 0.2rem 0.4rem;
-		cursor: pointer;
-	}
-	.split button.active {
-		border-color: #0e7490;
-	}
 	.dot {
 		flex: 0 0 auto;
 		width: 9px;
@@ -474,23 +437,17 @@
 		border: 1.5px solid #a3a3a3;
 		display: inline-block;
 	}
-	.dot.known {
-		background: #a3e635;
-		border-color: #65a30d;
-	}
-	.dot.novel {
-		background: #f472b6;
-		border-color: #db2777;
+	.dot.set {
+		background: var(--c);
+		border-color: var(--c);
+		color: var(--c);
 	}
 	.dot.het {
 		background: linear-gradient(90deg, currentColor 50%, #fff 50%);
 		color: #a3a3a3;
 	}
-	.dot.het.known {
-		color: #a3e635;
-	}
-	.dot.het.novel {
-		color: #f472b6;
+	.dot.het.set {
+		color: var(--c);
 	}
 	.dot.vcf {
 		background: #38bdf8;
