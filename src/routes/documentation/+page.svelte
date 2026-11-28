@@ -5,6 +5,9 @@
 	// than repeat it here.
 	import { base } from '$app/paths';
 	import { pageTitle } from '$lib/pageTitle';
+	import { EXAMPLES, exampleHref } from '$lib/examples';
+
+	const hg003 = EXAMPLES.find((e) => e.id === 'hg003')!;
 </script>
 
 <svelte:head>
@@ -126,16 +129,54 @@
 
 			<h3>A sample's reads and variant calls <span class="beta">Beta</span></h3>
 			<div class="section">
-				<figure class="narrow">
-					<img
-						src="{base}/data/reads-call-pileup.png"
-						alt="A heterozygous call and the pileup of reads under it, the reads that carry it in gold"
-					/>
-				</figure>
 				<p>
-					<a href="{base}/experimental">Open a sample</a> to draw its read depth on every node and link, its reads
-					base by base, and its variant calls on the graph's own alleles, inside insertions too. Start with the
-					<a href="{base}/tutorial">tutorial</a>; to bring your own files, see
+					Give Graphoscope a sample's reads aligned to the graph (GAF) and its variant calls (a gRef VCF, or any VCF on
+					the reference) and it draws them over the graph: read depth along every node, a dot per call under the graph
+					for each caller, and below, an IGV-style pileup. The pileup runs along the graph's own sequence, inserted
+					sequence included, with the haplotype walks above the reads to compare against. These are HG003's
+					Illumina reads with calls from vg call and pangenome-aware DeepVariant.
+				</p>
+				<div class="pair">
+					<figure>
+						<a href="{base}/documentation/reads-deletion.webp"
+							><img src="{base}/documentation/reads-deletion.webp" alt="A 2.7 kb deletion: the reads jump the deleted stretch and depth drops to zero" /></a
+						>
+						<figcaption>
+							A 2.7 kb deletion on both copies. Depth drops to zero and every read jumps the deleted stretch, like
+							the 52 walks that skip it. <a href={exampleHref(base, hg003, 'chr20:43643100-43646100')}>Open →</a>
+						</figcaption>
+					</figure>
+					<figure>
+						<a href="{base}/documentation/reads-ref-odd.webp"
+							><img src="{base}/documentation/reads-ref-odd.webp" alt="A 1.3 kb insertion that every walk and both copies of HG003 carry, with reads running through it" /></a
+						>
+						<figcaption>
+							Every walk carries 1.3 kb that GRCh38 lacks, and so does HG003: the reads run straight through it.
+							vg call calls it, with a call inside; DeepVariant, on GRCh38 positions, cannot.
+							<a href={exampleHref(base, hg003, 'chr20:38356095-38356215')}>Open →</a>
+						</figcaption>
+					</figure>
+					<figure>
+						<a href="{base}/documentation/reads-insertion.webp"
+							><img src="{base}/documentation/reads-insertion.webp" alt="A 1.5 kb insertion in two versions, with the reads laid along the inserted sequence" /></a
+						>
+						<figcaption>
+							A 1.5 kb insertion in two versions, one on each copy. The reads lie along the inserted sequence, under
+							the walks that carry it. <a href={exampleHref(base, hg003, 'chr20:36396288-36396408')}>Open →</a>
+						</figcaption>
+					</figure>
+					<figure>
+						<a href="{base}/documentation/reads-grouped.webp"
+							><img src="{base}/documentation/reads-grouped.webp" alt="The same reads grouped by two picked walks: 166 fit one, 193 the other, 247 either" /></a
+						>
+						<figcaption>
+							The same place with two walks picked (shift-click): the reads sort by which one each fits, 166 and
+							193, with 247 fitting both equally.
+						</figcaption>
+					</figure>
+				</div>
+				<p>
+					Start with the <a href="{base}/tutorial">tutorial</a>; to bring your own files, see
 					<a href="{base}/documentation/reads-and-variants">reads and variants</a>.
 				</p>
 			</div>
@@ -261,9 +302,6 @@
 		background: #fde68a;
 		border-radius: 999px;
 		padding: 0.1rem 0.5rem;
-	}
-	figure.narrow {
-		max-width: 420px;
 	}
 	.ack-list {
 		margin: 0.4rem 0 0;

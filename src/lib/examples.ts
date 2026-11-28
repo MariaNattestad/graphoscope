@@ -24,7 +24,7 @@ export interface ExampleLocus {
 	shows?: 'nested' | 'phased' | 'sv' | 'dense';
 	/** A small diagram of the change, for the query menu; only loci with one
 	 * are offered there (four at most). */
-	diagram?: 'deletion' | 'ref-odd' | 'nested-ins' | 'calls-in-ins';
+	diagram?: 'deletion' | 'small-indels' | 'ref-odd' | 'nested-ins' | 'calls-in-ins';
 }
 
 export interface Example {
@@ -88,6 +88,13 @@ export const EXAMPLES: Example[] = [
 				note: 'A 2,724 bp deletion at chr20:43,643,224 on both copies: the reads jump the deleted nodes, which 52 pangenome walks skip too.'
 			},
 			{
+				label: 'A small insertion and deletion',
+				diagram: 'small-indels',
+				locus: 'chr20:63626170-63626390',
+				shows: 'dense',
+				note: 'Everyday indels: a 29 bp insertion at chr20:63,626,230 and a 44 bp deletion at chr20:63,626,313, both on the same copy, called by both callers, with SNVs beside them.'
+			},
+			{
 				label: 'A deletion and an insertion',
 				locus: 'chr20:63732300-63732400',
 				shows: 'dense',
@@ -101,27 +108,26 @@ export const EXAMPLES: Example[] = [
 				note: 'All 463 pangenome walks here carry 1.3 kb that GRCh38 lacks, and so does HG003, on both copies: vg call writes it as a 1,265 bp insertion at chr20:38,356,155, with two more calls inside it on its gRef contig chr20_884_alt. DeepVariant, on GRCh38 positions, has no call here.'
 			},
 			{
-				label: 'Two 1.5 kb insertions',
+				label: 'A 1.5 kb insertion, two versions',
 				locus: 'chr20:36396288-36396408',
 				shows: 'nested',
-				note: 'Two different insertions at chr20:36,396,348, of 1,465 and 1,662 bp, one on each copy. Three calls sit inside, on chr20_622_alt.'
+				note: 'One insertion at chr20:36,396,348 in two versions, 1,465 and 1,662 bp, one on each copy (vg call writes one record, genotype 2|1). They share most of their sequence, so the graph draws one loop. Three calls sit inside, on chr20_622_alt.'
 			},
 			{
-				label: 'Two 1 kb insertions',
+				label: 'CCAT repeat region',
 				diagram: 'calls-in-ins',
 				locus: 'chr20:38194520-38194640',
 				shows: 'nested',
-				note: 'Insertions of 952 and 1,004 bp at chr20:38,194,580, one on each copy, with three heterozygous calls inside on chr20_1028_alt.'
+				note: 'One insertion at chr20:38,194,580 in two versions, 952 and 1,004 bp, one on each copy (one record, genotype 2|1), drawn as one loop, with three heterozygous calls inside on chr20_1028_alt.'
 			},
 			{
-				label: 'Two 530 bp insertions',
+				label: 'A 530 bp insertion, two versions',
 				locus: 'chr20:47670658-47670778',
 				shows: 'nested',
-				note: 'Insertions of 521 and 545 bp at chr20:47,670,718, one on each copy. Inside them, an SNV and two small insertions on both copies (chr20_960_alt).'
+				note: 'One insertion at chr20:47,670,718 in two versions, 521 and 545 bp, one on each copy. Inside them, an SNV and two small insertions on both copies (chr20_960_alt).'
 			},
 			{
 				label: 'A big insertion in a big insertion',
-				diagram: 'nested-ins',
 				locus: 'chr20:2241100-2241500',
 				shows: 'nested',
 				note: 'An insertion that has another insertion inside it, on some haplotypes. Three heterozygous calls sit on sequence GRCh38 does not have, written on the insertion’s own gRef contig, chr20_3198_alt. Shift-click two walks in the pileup to sort the reads by which one each fits.'

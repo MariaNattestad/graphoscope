@@ -1565,13 +1565,19 @@
 			<path class="d-ref" d="M4 38 H116" />
 			<path class="d-alt" d="M28 38 C34 10, 86 10, 92 38" />
 			<path class="d-alt2" d="M50 17 C52 -2, 68 -2, 70 17" />
+		{:else if kind === 'small-indels'}
+			<path class="d-ref" d="M4 34 H70 M86 34 H116" />
+			<path class="d-alt" d="M30 34 C33 20, 41 20, 44 34" />
+			<path class="d-gone" d="M70 34 H86" />
+			<path class="d-alt" d="M70 34 C74 44, 82 44, 86 34" />
 		{:else}
+			<!-- One insertion in two versions: a loop that splits for a stretch. -->
 			<path class="d-ref" d="M4 38 H116" />
-			<path class="d-alt" d="M34 38 C40 4, 80 4, 86 38" />
-			<path class="d-alt" d="M34 38 C42 20, 78 20, 86 38" />
-			<circle class="d-call" cx="48" cy="15" r="3.5" />
-			<circle class="d-call" cx="66" cy="11.5" r="3.5" />
-			<circle class="d-call" cx="60" cy="25" r="3.5" />
+			<path class="d-alt" d="M34 38 C36 8, 84 8, 86 38" />
+			<path class="d-alt thin" d="M48 15.5 C54 22, 66 22, 72 15.5" />
+			<circle class="d-call" cx="42" cy="22" r="3.5" />
+			<circle class="d-call" cx="60" cy="14.5" r="3.5" />
+			<circle class="d-call" cx="79" cy="24" r="3.5" />
 		{/if}
 	</svg>
 {/snippet}
