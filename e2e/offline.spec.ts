@@ -263,27 +263,23 @@ test.describe('your own graph, reads and calls', () => {
 		await page.locator('.querypill').click();
 		await expect(page.getByRole('dialog', { name: 'Query' })).toBeVisible();
 	};
-	const own = (page: Page, which: RegExp) => page.getByRole('button', { name: which });
+	/** The file picker on one row of the menu's Your own files panel. */
+	const fileInput = (page: Page, label: string) =>
+		page.locator('.qp-own .qp-sample-row', { has: page.locator('.qp-sample-label', { hasText: new RegExp(`^${label}$`) }) }).locator('input[type="file"]');
 
 	test('local files picked in the query menu load the graph, the reads and the calls', async ({ page }) => {
 		await page.goto(start);
 		await waitForDone(page);
 		expect(await page.evaluate(() => window.graphoscope?.sample)).toBeNull();
 		await openMenu(page);
-		await own(page, /your own graph/).click();
-		await page.locator('.qp-own input[type="file"]').setInputFiles(`${EX}/micb-kir3dl1.gbz.db`);
+		// A graph given in the link already counts as your own files.
+		await expect(page.getByRole('radio', { name: /Your own files/ })).toHaveAttribute('aria-checked', 'true');
+		await fileInput(page, 'Graph').setInputFiles(`${EX}/micb-kir3dl1.gbz.db`);
 		await expect(page.locator('.qp-sample-file')).toHaveText('micb-kir3dl1.gbz.db');
-		await own(page, /your own reads/).click();
-		const files = page.locator('.qp-own input[type="file"]');
-		// A picked file takes its row's input away: coverage's is then the first.
-		await files.first().setInputFiles(`${EX}/micb-kir3dl1_HG003.gaf.db`);
-		await expect(page.locator('.qp-sample-file')).toHaveText(['micb-kir3dl1_HG003.gaf.db']);
-		await files.first().setInputFiles(`${EX}/micb-kir3dl1_HG003.cov.db`);
+		await fileInput(page, 'Reads').setInputFiles(`${EX}/micb-kir3dl1_HG003.gaf.db`);
+		await fileInput(page, 'Coverage').setInputFiles(`${EX}/micb-kir3dl1_HG003.cov.db`);
 		await page.getByPlaceholder("the sample's name, such as HG002").fill('HG003');
-		await own(page, /your own calls/).click();
-		await page
-			.locator('.qp-own input[type="file"]')
-			.setInputFiles([`${EX}/micb-kir3dl1_HG003.vcf.bgz`, `${EX}/micb-kir3dl1_HG003.vcf.bgz.tbi`]);
+		await fileInput(page, 'Calls').setInputFiles([`${EX}/micb-kir3dl1_HG003.vcf.bgz`, `${EX}/micb-kir3dl1_HG003.vcf.bgz.tbi`]);
 		await page.getByRole('button', { name: 'Query', exact: true }).click();
 		await waitForDone(page);
 		const sample = await page.evaluate(() => window.graphoscope?.sample);
@@ -300,6 +296,22 @@ test.describe('your own graph, reads and calls', () => {
 		await expect(page.getByText(/Your own files are loaded/)).toBeVisible();
 	});
 
+	test("the main page's menu offers reads and variants: Your own files opens them, None comes back", async ({ page }) => {
+		// The hosted graph is not fetched here: the menu works whether or not the query does.
+		await page.route(/human-pangenomics/, (route) => route.abort());
+		await page.goto('/?ref=grch38&locus=chr6:31500000-31503000');
+		await expect(page.locator('html[data-status=done], html[data-status=error]')).toHaveCount(1, { timeout: 60_000 });
+		await openMenu(page);
+		await expect(page.getByRole('radio', { name: /^None/ })).toHaveAttribute('aria-checked', 'true');
+		await page.getByRole('radio', { name: /Your own files/ }).click();
+		await expect(page).toHaveURL(/\/experimental\?.*dataset=none/);
+		await expect(page.locator('html[data-status=done], html[data-status=error]')).toHaveCount(1, { timeout: 60_000 });
+		await expect(page.getByRole('dialog', { name: 'Query' })).toBeVisible();
+		await expect(fileInput(page, 'Reads')).toHaveCount(1);
+		await page.getByRole('radio', { name: /^None/ }).click();
+		await expect(page).toHaveURL((u) => u.pathname === '/' && u.searchParams.get('locus') === 'chr6:31500000-31503000');
+	});
+
 	test('a VCF on reference positions goes in the band under the graph', async ({ page }) => {
 		// The same records with no AT declared: an ordinary VCF, placed by position.
 		const { gunzipSync } = await import('node:zlib');
@@ -311,8 +323,7 @@ test.describe('your own graph, reads and calls', () => {
 		await page.goto(start);
 		await waitForDone(page);
 		await openMenu(page);
-		await own(page, /your own calls/).click();
-		await page.locator('.qp-own input[type="file"]').setInputFiles({ name: 'linear.vcf', mimeType: 'text/plain', buffer: Buffer.from(vcf) });
+		await fileInput(page, 'Calls').setInputFiles({ name: 'linear.vcf', mimeType: 'text/plain', buffer: Buffer.from(vcf) });
 		await page.getByRole('button', { name: 'Query', exact: true }).click();
 		await waitForDone(page);
 		expect(await page.evaluate(() => window.graphoscope?.sample?.vcf?.variants)).toBe(2);

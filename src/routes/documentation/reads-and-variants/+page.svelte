@@ -395,7 +395,7 @@
 			Expect <code>206</code>, a <code>content-range</code> and an <code>access-control-allow-origin</code>.
 		</li>
 		<li>
-			<b>Open it.</b> In the query menu on <a href="{base}/experimental">/experimental</a>, paste the manifest's URL under <i>Reads and variant calls</i>, or link to it:
+			<b>Open it.</b> In the query menu, under <i>Reads and variants</i>, choose <i>Your own files</i> and paste the manifest's URL in the last row, or link to it:
 			<pre>{base}/experimental?dataset=https://example.org/dataset.json&amp;locus=chr20:1559000-1562000</pre>
 		</li>
 	</ol>
@@ -415,7 +415,7 @@
 
 	<h2>Files you already have, not a manifest</h2>
 	<p>
-		The query menu also takes each file by itself, as a URL or a file picked from your computer (read in place,
+		Under <i>Your own files</i>, the query menu also takes each file by itself, as a URL or a file picked from your computer (read in place,
 		never uploaded). For a local VCF, pick the <code>.vcf.gz</code> and its <code>.tbi</code> together. The same files
 		can be linked with <code>reads=</code>, <code>coverage=</code>, <code>calls=</code>, <code>db=</code>
 		and <code>sample=</code>; <a href="{base}/llms.txt">llms.txt</a> lists every parameter.

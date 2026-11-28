@@ -60,7 +60,8 @@ comparison of haplotypes.
 Reads and variants are in beta, on
 [`/experimental`](https://graphoscope.omgenomics.com/experimental): variant calling within a
 pangenome graph is still being developed, and so are its formats. The main locus browser at
-`/` stays the graph alone; its query menu and Reads tab link there. The
+`/` stays the graph alone. Both pages share one query menu, whose Reads and variants section
+(None, an example, or your own files) moves between them; the Reads tab links there too. The
 [documentation](https://graphoscope.omgenomics.com/documentation) covers it for users:
 [reads and variants](https://graphoscope.omgenomics.com/documentation/reads-and-variants)
 (formats, which graph to align to, making and hosting your own files, the manifest),
@@ -120,7 +121,7 @@ An 18 kb insertion at chr20:45,869,088 (`chr20_278_alt`): HG00621's 16 variants 
 land on the insertion's nodes, and the G>A at `chr20_278_alt:26` is spelled by 69 of the
 70 walks that cross it, as the VCF's AC=69/AN=70 says.
 
-**Hosted examples.** The query menu's example chips, the loci shown while one is loaded, the
+**Hosted examples.** The query menu's example choices, the places to look shown while one is loaded, the
 loci on [`/documentation/hg003`](https://graphoscope.omgenomics.com/documentation/hg003#loci)
 and the [tutorial](https://graphoscope.omgenomics.com/tutorial) all come from one list,
 `src/lib/examples.ts`: add a dataset or a locus there. A dev build reads the examples from

@@ -25,7 +25,7 @@
 	import { pageTitle } from '$lib/pageTitle';
 	import { parseGaf, type ParsedGaf } from '$lib/reads/gaf';
 	import { parseCalls, type GraphCall } from '$lib/reads/calls';
-	import { LISTED_EXAMPLES, exampleByDataset, exampleDatasetUrl, type Example, type ExampleLocus } from '$lib/examples';
+	import { LISTED_EXAMPLES, exampleByDataset, exampleDatasetUrl, exampleHref, type Example, type ExampleLocus } from '$lib/examples';
 	import { isVcfName } from '$lib/reads/vcf';
 	import { loadGrefSegs, readVcfContigs, readVcfWindow, type VcfInput } from '$lib/reads/vcfReader';
 	import { isAltContig, segsInWindow } from '$lib/gref';
@@ -89,9 +89,8 @@
 	let callsPick = $state<Pick>({ url: '', file: null });
 	let covPick = $state<Pick>({ url: '', file: null });
 	let sampleName = $state('');
-	// The query menu's rows for a graph, reads and calls of your own: folded under
-	// the step of the example flow they replace, one open at a time.
-	let ownOpen = $state<'graph' | 'reads' | 'calls' | null>(null);
+	// The query menu's "Your own files" choice, picked before any file is.
+	let ownChosen = $state(false);
 	// The query menu's Context row stays folded: few need it, and the menu reads
 	// simpler without it.
 	let contextShown = $state(false);
@@ -877,10 +876,22 @@
 			}
 		}
 		initAgentStatus(pageTitle(experimental ? 'Graphoscope: reads and variants' : 'Graphoscope'));
+		if (experimental) {
+			// Arrived from "Your own files" on `/`: open the menu on that choice.
+			try {
+				if (sessionStorage.getItem(OPEN_OWN)) {
+					sessionStorage.removeItem(OPEN_OWN);
+					ownChosen = true;
+					queryOpen = true;
+				}
+			} catch {
+				/* no storage: the menu stays closed */
+			}
+		}
 		initAnalytics();
 		client = new GbzClient();
 		applyUrlParams();
-		run();
+		run('coords', queryOpen);
 		return () => client?.terminate();
 	});
 
@@ -1022,6 +1033,39 @@
 		showSuggest = false;
 		trackEvent('select_graph', { graph: id });
 		run('coords', queryOpen);
+	}
+
+	// The menu's Reads and variants choice. `/` never has a sample, so a sample
+	// choice there opens /experimental, and None there goes back to `/`.
+	const sampleChoice = $derived<string>(
+		ownChosen || ownData ? 'own' : experimental && activeExample ? activeExample.id : 'none'
+	);
+	const OPEN_OWN = 'graphoscope:open-own';
+	function chooseNoSample() {
+		ownChosen = false;
+		if (experimental) window.location.assign(otherPageHref());
+	}
+	function chooseExample(ex: Example) {
+		ownChosen = false;
+		if (!experimental) window.location.assign(exampleHref(base, ex));
+		else if (activeExample?.id !== ex.id) {
+			hiddenSets = new Set();
+			loadExample(ex);
+		}
+	}
+	function chooseOwn() {
+		if (experimental) {
+			ownChosen = true;
+			return;
+		}
+		try {
+			sessionStorage.setItem(OPEN_OWN, '1');
+		} catch {
+			/* the menu just opens closed */
+		}
+		const href = new URL(otherPageHref(), window.location.href);
+		href.searchParams.set('dataset', 'none');
+		window.location.assign(href.pathname + '?' + formatQuery(href.searchParams));
 	}
 
 	function runExampleGene(gene: string) {
@@ -1296,7 +1340,6 @@
 
 			{#if queryOpen}
 				<div class="query-pop" role="dialog" aria-label="Query">
-					{#if !experimental}
 					<div class="qp-block">
 						<span class="qp-head">Reference graph</span>
 						<div class="qp-graphs" role="group" aria-label="Choose pangenome graph">
@@ -1313,9 +1356,6 @@
 							{/each}
 						</div>
 					</div>
-					{:else}
-						{@render sampleFlow()}
-					{/if}
 
 					<div class="qp-block">
 						<span class="qp-head">Locus or gene</span>
@@ -1396,20 +1436,11 @@
 						{/if}
 					</div>
 
+					{@render sampleFlow()}
+
 					<div class="qp-foot">
 						<span>Have your own graph, not an HPRC locus?</span>
 						<a href="{base}/gfa" data-sveltekit-reload>Open the GFA viewer →</a>
-					</div>
-					<div class="qp-foot qp-foot-next">
-						{#if experimental}
-							<span>Just the graph, no reads?</span>
-							<a href="{base}/" data-sveltekit-reload onclick={setHref} onauxclick={setHref}>Back to Graphoscope →</a>
-						{:else}
-							<span>Want to show reads and variant calls?</span>
-							<a href="{base}/experimental" data-sveltekit-reload onclick={setHref} onauxclick={setHref}
-								>Open with reads and variants →</a
-							>
-						{/if}
 					</div>
 				</div>
 			{/if}
@@ -1430,79 +1461,63 @@
 	{/if}
 
 {#snippet sampleFlow()}
+	<!-- Reads and variants: the same section on both routes. Choosing a sample on
+	     `/` opens /experimental; choosing None there goes back to `/`. -->
 	<div class="qp-block">
-		<span class="qp-head">Example data</span>
-		{#if flowExamples.length}
-			<div class="ex-row">
-				{#each flowExamples as ex (ex.id)}
-					{@const on = activeExample?.id === ex.id}
-					<button
-						class="ex-btn"
-						class:on
-						aria-pressed={on}
-						title="{ex.sample} reads, whole genome, on {ex.graphLabel.split(':')[0]}; {ex.scope ?? 'calls on the whole genome'}. Click to load it."
-						onclick={() => (on ? null : (hiddenSets = new Set(), loadExample(ex)))}
-						disabled={running}
-					>
-						<span class="ex-check" aria-hidden="true">{on ? '✓' : ''}</span>
-						<b>{ex.sampleName}</b>
-						<span class="ex-sub">{ex.callers ? ex.callers.map((c) => c.name.replace(/^pangenome-aware /, '')).join(' + ') : ex.caller.name}</span>
-					</button>
-				{/each}
-			</div>
-		{:else}
-			<span class="qp-ctx-help">No example data on this graph.</span>
-		{/if}
-		<div class="own-row" role="group" aria-label="Your own data">
-			<span class="ex-lbl">Your own</span>
-			{#each [['graph', 'graph'], ['reads', 'reads'], ['calls', 'calls']] as [k, label] (k)}
+		<div class="qp-head-row">
+			<span class="qp-head">Reads and variants</span>
+			<span class="qp-beta">Beta</span>
+			<a class="qp-help" href="{base}/documentation/reads-and-variants" target="_blank" rel="noopener">Formats and help →</a>
+		</div>
+		<div class="qp-graphs qp-samples" style="grid-template-columns: repeat({flowExamples.length + 2}, minmax(0, 1fr))" role="radiogroup" aria-label="Sample">
+			<button class="qp-graph" class:active={sampleChoice === 'none'} role="radio" aria-checked={sampleChoice === 'none'} onclick={chooseNoSample} disabled={running}>
+				<b>None</b>
+				<span class="qp-desc">The graph alone</span>
+			</button>
+			{#each flowExamples as ex (ex.id)}
 				<button
-					class="flow-own"
-					aria-label="your own {label}"
-					aria-expanded={ownOpen === k}
-					onclick={() => (ownOpen = ownOpen === k ? null : (k as typeof ownOpen))}>{ownOpen === k ? '▾' : '▸'} {label}</button
+					class="qp-graph"
+					class:active={sampleChoice === ex.id}
+					role="radio"
+					aria-checked={sampleChoice === ex.id}
+					title="{ex.sample} reads, whole genome; {ex.scope ?? 'calls on the whole genome'}."
+					onclick={() => chooseExample(ex)}
+					disabled={running}
 				>
+					<b>{ex.sampleName} example</b>
+					<span class="qp-desc"
+						>{ex.sample.split(', ').slice(1).join(', ')} · {ex.callers ? ex.callers.map((c) => c.name.replace(/^pangenome-aware /, '')).join(' + ') : ex.caller.name}</span
+					>
+				</button>
 			{/each}
-			<a class="qp-doc own-help" href="{base}/documentation/reads-and-variants" target="_blank" rel="noopener">Formats and help →</a>
+			<button class="qp-graph" class:active={sampleChoice === 'own'} role="radio" aria-checked={sampleChoice === 'own'} onclick={chooseOwn} disabled={running}>
+				<b>Your own files</b>
+				<span class="qp-desc">Reads (GAF), calls (VCF)</span>
+			</button>
 		</div>
 
-		{#if ownData}
-			<span class="qp-own-note"
-				>Your own files are loaded, in place of the example data.
-				<button class="qp-more" onclick={() => (clearSample(), run())}>Clear them</button></span
-			>
-		{/if}
-
-		{#if ownOpen === 'graph'}
+		{#if sampleChoice === 'own'}
 			<div class="qp-own">
-				<span class="qp-own-head">Another graph</span>
-				<div class="qp-examples">
-					{#each GRAPHS as g (g.id)}
-						<button class="chip" class:chip-on={g.id === graphId && !sourceOf(dbPick)} onclick={() => selectGraph(g.id)} disabled={running}
-							>HPRC v2.1, {g.label}</button
-						>
-					{/each}
-				</div>
-				{@render fileRow({ pick: dbPick, set: (p: Pick) => setPick('db', p), label: 'Graph', hint: 'or the .gbz.db your reads were aligned to', accept: '.db' })}
-				<span class="qp-ctx-help"
-					>The example data is on the GRCh38-based graph only. Reads must be aligned to the graph you query;
-					Graphoscope warns when they are not.</span
-				>
-			</div>
-		{:else if ownOpen === 'reads'}
-			<div class="qp-own">
-				<span class="qp-own-head">Your own reads</span>
+				{#if ownData}
+					<span class="qp-own-note"
+						>Your own files are loaded.
+						<button class="qp-more" onclick={() => (clearSample(), run())}>Clear them</button></span
+					>
+				{/if}
 				{@render fileRow({ pick: readsPick, set: (p: Pick) => setPick('reads', p), label: 'Reads', hint: 'GAF-base .gaf.db: the pileup', accept: '.db' })}
-				{@render fileRow({ pick: covPick, set: (p: Pick) => setPick('cov', p), label: 'Coverage', hint: '.cov.db: depth at any zoom', accept: '.db' })}
+				{@render fileRow({ pick: callsPick, set: (p: Pick) => setPick('calls', p), label: 'Calls', hint: 'VCF (.vcf.gz with .tbi beside it)', accept: '.vcf,.gz,.bgz,.tbi,.csi,.db,.tsv,.txt', multiple: true })}
+				{@render fileRow({ pick: covPick, set: (p: Pick) => setPick('cov', p), label: 'Coverage', hint: 'optional .cov.db: depth at any zoom', accept: '.db' })}
+				{@render fileRow({ pick: dbPick, set: (p: Pick) => setPick('db', p), label: 'Graph', hint: 'only if not the HPRC graph above: its .gbz.db', accept: '.db' })}
 				<div class="qp-sample-row">
 					<span class="qp-sample-label">Name</span>
 					<input type="text" placeholder="the sample's name, such as HG002" bind:value={sampleName} autocomplete="off" />
 				</div>
-				<div class="qp-sample-row">
-					<span class="qp-sample-label">Dataset</span>
+				<div class="qp-sample-row qp-or">
+					<span class="qp-sample-label">or</span>
 					<input
 						type="text"
-						placeholder="or one dataset.json URL that names every file"
+						placeholder="one dataset.json URL that names every file"
+						aria-label="Dataset manifest URL"
 						bind:value={datasetUrl}
 						onkeydown={(e) => e.key === 'Enter' && run()}
 						autocomplete="off"
@@ -1510,39 +1525,29 @@
 					/>
 				</div>
 				{#if datasetNote}<span class="qp-ctx-help">{datasetNote}</span>{/if}
-				<span class="qp-ctx-help"
-					>Files are read a window at a time, local ones in place and never uploaded. Applied on Query.</span
-				>
+				<div class="qp-own-foot">
+					<span class="qp-ctx-help"
+						>Reads must be aligned to the graph you query. Files are read a window at a time, local ones in place,
+						never uploaded.</span
+					>
+					<button class="go" onclick={() => run()} disabled={running}>{running ? 'Loading…' : 'Load'}</button>
+				</div>
 			</div>
-		{:else if ownOpen === 'calls'}
-			<div class="qp-own">
-				<span class="qp-own-head">Your own calls</span>
-				{@render fileRow({ pick: callsPick, set: (p: Pick) => setPick('calls', p), label: 'Calls', hint: 'VCF (.vcf.gz with .tbi beside it)', accept: '.vcf,.gz,.bgz,.tbi,.csi,.db,.tsv,.txt', multiple: true })}
-				<span class="qp-ctx-help"
-					>A VCF on gRef coordinates is drawn on the graph itself, inside insertions too; any other VCF along the
-					reference. Applied on Query.</span
-				>
-			</div>
-		{/if}
-
-		{#if flowExamples.length && !ownData}
-			{@const ex = activeExample ?? flowExamples[0]}
-			<div class="flow-loci">
-				<span class="ex-lbl">Places to look</span>
+		{:else if sampleChoice !== 'none'}
+			{@const ex = flowExamples.find((e) => e.id === sampleChoice)}
+			{#if ex}
+				<div class="qp-own qp-places">
+				<span class="qp-sub-head">Places to look</span>
 				<div class="ex-cards">
 					{#each ex.loci.filter((l) => l.diagram).slice(0, 5) as l (l.label)}
-						<button
-							class="ex-card"
-							title={l.note}
-							onclick={() => (activeExample?.id === ex.id ? runExampleGene(l.locus) : ((hiddenSets = new Set()), loadExample(ex, l.locus)))}
-							disabled={running}
-						>
+						<button class="ex-card" class:here={l.locus === (queriedGene ?? locusText)} title={l.note} onclick={() => runExampleGene(l.locus)} disabled={running}>
 							{@render changeDiagram(l.diagram!)}
 							<span>{l.label}</span>
 						</button>
 					{/each}
 				</div>
-			</div>
+				</div>
+			{/if}
 		{/if}
 	</div>
 {/snippet}
@@ -1663,7 +1668,7 @@
 							{sample}
 							onAddSample={experimental
 								? () => {
-										ownOpen = 'reads';
+										ownChosen = true;
 										queryOpen = true;
 									}
 								: undefined}
@@ -1820,7 +1825,6 @@
 		align-items: baseline;
 		gap: 0.35rem;
 	}
-	.qp-doc,
 	.qp-more {
 		font: inherit;
 		font-size: 0.74rem;
@@ -1841,7 +1845,7 @@
 		margin-top: 0.3rem;
 	}
 	.qp-sample-label {
-		flex: 0 0 3.2rem;
+		flex: 0 0 4.2rem;
 		font-size: 0.78rem;
 		color: #4b5563;
 	}
@@ -1885,6 +1889,8 @@
 		transform: translateX(-50%);
 		z-index: 101;
 		width: min(540px, 90vw);
+		max-height: calc(100vh - 80px);
+		overflow-y: auto;
 		display: flex;
 		flex-direction: column;
 		gap: 0.9rem;
@@ -2037,57 +2043,6 @@
 	.qp-foot a:hover {
 		text-decoration: underline;
 	}
-	.qp-foot-next {
-		margin-top: 0.4rem;
-		padding-top: 0;
-		border-top: none;
-	}
-	/* The example data: one button per example, and a row to bring your own. */
-	.ex-row,
-	.own-row {
-		display: flex;
-		align-items: center;
-		flex-wrap: wrap;
-		gap: 0.3rem 0.7rem;
-	}
-	.ex-btn {
-		display: inline-flex;
-		align-items: baseline;
-		gap: 0.4rem;
-		font: inherit;
-		font-size: 0.82rem;
-		cursor: pointer;
-		background: #eef2ff;
-		border: 1px solid #c7d2fe;
-		border-radius: 999px;
-		padding: 0.25rem 0.75rem 0.25rem 0.55rem;
-		color: #1f2430;
-	}
-	.ex-btn:hover:not(:disabled):not(.on) {
-		background: #e0e7ff;
-	}
-	.ex-btn.on {
-		background: #4338ca;
-		border-color: #4338ca;
-		color: #fff;
-		cursor: default;
-	}
-	.ex-btn:disabled:not(.on) {
-		opacity: 0.6;
-		cursor: default;
-	}
-	.ex-sub {
-		font-size: 0.74rem;
-		color: #6b7280;
-	}
-	.ex-btn.on .ex-sub {
-		color: #c7d2fe;
-	}
-	.ex-check {
-		display: inline-block;
-		width: 0.75em;
-		text-align: center;
-	}
 	.back-to-graph {
 		all: unset;
 		cursor: pointer;
@@ -2099,20 +2054,56 @@
 	.back-to-graph:hover {
 		text-decoration: underline;
 	}
-	.flow-own {
-		all: unset;
-		cursor: pointer;
-		font-size: 0.72rem;
-		color: #6d28d9;
-		white-space: nowrap;
+	.qp-head-row {
+		display: flex;
+		align-items: center;
+		gap: 0.45rem;
 	}
-	.flow-own:hover {
+	.qp-beta {
+		font-size: 0.6rem;
+		font-weight: 700;
+		letter-spacing: 0.06em;
+		text-transform: uppercase;
+		color: #4c1d95;
+		background: #fde68a;
+		border-radius: 999px;
+		padding: 0.05rem 0.45rem;
+	}
+	.qp-help {
+		margin-left: auto;
+		font-size: 0.76rem;
+		font-weight: 600;
+		color: #6d28d9;
+		text-decoration: none;
+	}
+	.qp-help:hover {
 		text-decoration: underline;
 	}
-	.flow-loci {
+	.qp-sub-head {
+		font-size: 0.7rem;
+		font-weight: 600;
+		color: #6b7280;
+		margin-bottom: 0.2rem;
+	}
+	.qp-places .ex-card {
+		background: #fff;
+	}
+	.qp-own-foot {
 		display: flex;
-		flex-direction: column;
-		gap: 0.3rem;
+		align-items: flex-end;
+		gap: 0.7rem;
+		margin-top: 0.3rem;
+	}
+	.qp-own-foot .go {
+		flex: 0 0 auto;
+	}
+	.qp-or .qp-sample-label {
+		font-style: italic;
+		color: #9aa1ad;
+	}
+	.ex-card.here {
+		border-color: #9333ea;
+		background: #f5f0ff;
 	}
 	.ex-cards {
 		display: grid;
@@ -2183,9 +2174,6 @@
 		stroke: #fff;
 		stroke-width: 1.2;
 	}
-	.own-help {
-		margin-left: auto;
-	}
 	.qp-own {
 		display: flex;
 		flex-direction: column;
@@ -2194,11 +2182,6 @@
 		border: 1px solid #ebe7fb;
 		border-radius: 9px;
 		padding: 0.5rem 0.6rem;
-	}
-	.qp-own-head {
-		font-size: 0.74rem;
-		font-weight: 700;
-		color: #4b5563;
 	}
 	.qp-own .qp-ctx-help {
 		margin-top: 0.3rem;
@@ -2276,11 +2259,6 @@
 		border: 1px solid #e0e7ff;
 		border-radius: 999px;
 		padding: 0.2rem 0.6rem;
-	}
-	.chip-on {
-		background: #4338ca;
-		color: #fff;
-		border-color: #4338ca;
 	}
 	.chip:hover:not(:disabled):not(.chip-on) {
 		background: #e0e7ff;
