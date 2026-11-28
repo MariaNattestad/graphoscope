@@ -12,11 +12,15 @@ Base URL: https://graphoscope.omgenomics.com/
 - [Documentation](https://graphoscope.omgenomics.com/documentation): what Graphoscope draws and how it works, with one line for every documentation page below. Static text, no parameters.
 - [Reads and variants documentation](https://graphoscope.omgenomics.com/documentation/reads-and-variants): the supported formats and the software used to make them: what to bring to lay a sample's reads and calls over a graph (diagram, which files are optional, how to build and host them, the dataset manifest, and why the reads must be aligned to the graph you view). Static text, no parameters.
 - [The HG003 example](https://graphoscope.omgenomics.com/documentation/hg003): how the hosted HG003 example was made (haplotype sampling from the full gRef graph, Giraffe to GAF, vg call; pangenome-aware DeepVariant beside it), what gRef coordinates are, the VCF tags vg call writes (ID, AT, LV, CH, PS, OP), the example loci on chr20 (long insertions with calls inside them, a large deletion, dense stretches; each a plain `/experimental?dataset=…&locus=…` link), and the work it rests on.
-- [Guided tour](https://graphoscope.omgenomics.com/tutorial): the HG003 example one locus at a time, each step the real app in a frame with a card saying what to look at.
+- [Tutorial](https://graphoscope.omgenomics.com/tutorial): a short tour that starts on a deletion in the graph alone, then adds the HG003 example's reads and calls; each step is the real app in a frame, with things to try that tick themselves off.
 - [gfaidx browser](https://graphoscope.omgenomics.com/gfaidx?index=chr21&locus=SOD1) (experimental): the locus browser over a [gfaidx](https://github.com/fawaz-dabbaghieh/gfaidx) index, with haplotypes named but queries much slower. See [/documentation/gfaidx](https://graphoscope.omgenomics.com/documentation/gfaidx).
 - [JSON endpoint](https://graphoscope.omgenomics.com/api?ref=grch38&locus=SMN1): the same query as numbers (node/link/walk counts, variant sites, fetch cost) without drawing anything. `/api` with no locus lists its parameters.
 
 On a phone-width screen the graph comes first and the sidebar (Inspect, Walks, Reads, Settings) is below it.
+
+## Graph structure: acyclic, with inversions
+
+The HPRC v2.1 graphs are Minigraph-Cactus graphs, which are acyclic (DAGs) by design: no walk visits a node twice and the links hold no cycle (checked on C4A, SMN1, LPA, a dense chr20 repeat and 200 kb of chr20). Repeats and copy-number differences are separate nodes, not loops. They are not single-stranded, though: inversions are common. A link can join the end of one node to the end of another (opposite strands; about 1 in 6 links in a dense chr20 region), and a walk can be stored on the reverse strand (`<5<4<3…`), so it crosses a window right to left. Code that reads these graphs must handle orientation, not cycles. A GFA from another pipeline (PGGB, your own) can have cycles.
 
 ## Waiting for a page to finish
 

@@ -65,7 +65,7 @@ pangenome graph is still being developed, and so are its formats. The main locus
 [reads and variants](https://graphoscope.omgenomics.com/documentation/reads-and-variants)
 (formats, which graph to align to, making and hosting your own files, the manifest),
 [the HG003 example](https://graphoscope.omgenomics.com/documentation/hg003) (how it was made,
-gRef coordinates, example loci) and a [guided tour](https://graphoscope.omgenomics.com/tutorial).
+gRef coordinates, example loci) and a [tutorial](https://graphoscope.omgenomics.com/tutorial).
 Every URL parameter is in [`static/llms.txt`](static/llms.txt).
 
 Give it reads aligned to the graph and a VCF of calls, and it draws them on the graph itself.
@@ -122,7 +122,7 @@ land on the insertion's nodes, and the G>A at `chr20_278_alt:26` is spelled by 6
 
 **Hosted examples.** The query menu's example chips, the loci shown while one is loaded, the
 loci on [`/documentation/hg003`](https://graphoscope.omgenomics.com/documentation/hg003#loci)
-and the [guided tour](https://graphoscope.omgenomics.com/tutorial) all come from one list,
+and the [tutorial](https://graphoscope.omgenomics.com/tutorial) all come from one list,
 `src/lib/examples.ts`: add a dataset or a locus there. A dev build reads the examples from
 `VITE_EXAMPLES_BASE` (a local folder served by `scripts/db-server.mjs`) when it is set.
 

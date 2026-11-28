@@ -22,26 +22,37 @@
 				<b>Graphoscope</b>, by <a href="https://github.com/MariaNattestad">Maria Nattestad</a>, is a visualization tool for pangenomes, built to make pangenome graphs accessible
 				to everyone who works with human genomes. It uses a reference-anchored layout to show the pangenome graph
 				structure, and has tons of features for exploring the graph and inspecting all the underlying data.
+				In addition to the graph itself, Graphoscope can show read alignments (GAF) and variants (gRef VCF) in the
+				graph's coordinates, showing full IGV-style read pileups with the graph's context and haplotype walks to
+				compare against.
 			</p>
+
+			<p class="try">Try the <a href="{base}/tutorial">tutorial</a> →</p>
 
 			<nav class="docs" aria-label="Documentation pages">
 				<ul>
-					<li><a href="{base}/tutorial">Guided tour</a>: the HG003 example one locus at a time, with what to look at.</li>
 					<li>
 						<a href="{base}/documentation/reads-and-variants">Reads and variants</a> <span class="beta">Beta</span>: lay
 						a sample's reads and calls over the graph. Supported formats, which graph to align to, and how to make your
 						own files.
-					</li>
-					<li>
-						<a href="{base}/documentation/hg003">The HG003 example</a>: how the hosted reads and call sets were made,
-						what gRef coordinates are, and the example loci.
+						<ul>
+							<li>
+								<a href="{base}/documentation/hg003">The HG003 example</a>: how the hosted reads and call sets were
+								made, what gRef coordinates are, and the example loci.
+							</li>
+						</ul>
 					</li>
 					<li>
 						<a href="{base}/documentation/gfaidx">gfaidx indexes</a> (experimental): build, host and open a gfaidx
 						index on <a href="{base}/gfaidx">/gfaidx</a>.
 					</li>
-					<li><a href="{base}/llms.txt">llms.txt</a>: every URL parameter, for links, scripts and AI agents.</li>
-					<li><a href="{base}/api">/api</a>: the same query as JSON numbers, without drawing.</li>
+					<li>
+						Automation and AI-friendly
+						<ul>
+							<li><a href="{base}/llms.txt">llms.txt</a>: every URL parameter, for links, scripts and AI agents.</li>
+							<li><a href="{base}/api">/api</a>: the same query as JSON numbers, without drawing.</li>
+						</ul>
+					</li>
 				</ul>
 			</nav>
 
@@ -124,7 +135,7 @@
 				<p>
 					<a href="{base}/experimental">Open a sample</a> to draw its read depth on every node and link, its reads
 					base by base, and its variant calls on the graph's own alleles, inside insertions too. Start with the
-					<a href="{base}/tutorial">guided tour</a>; to bring your own files, see
+					<a href="{base}/tutorial">tutorial</a>; to bring your own files, see
 					<a href="{base}/documentation/reads-and-variants">reads and variants</a>.
 				</p>
 			</div>
@@ -224,6 +235,15 @@
 		border: 1px solid #e3e7ee;
 		border-radius: 8px;
 		background: #f8f9fc;
+	}
+	.try {
+		margin: 1rem 0 0;
+		font-size: 1rem;
+		font-weight: 600;
+	}
+	.docs ul ul {
+		padding-left: 1.2rem;
+		list-style: circle;
 	}
 	.docs ul {
 		margin: 0;

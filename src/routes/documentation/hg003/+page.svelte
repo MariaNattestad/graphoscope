@@ -32,7 +32,7 @@
 </svelte:head>
 
 <main>
-	<p class="back"><a href="{base}/documentation">← Documentation</a> · <a href="{base}/tutorial">Guided tour</a></p>
+	<p class="back"><a href="{base}/documentation">← Documentation</a> · <a href="{base}/tutorial">Tutorial</a></p>
 	<h1>HG003 on the whole pangenome <span class="beta">Beta</span></h1>
 	<p class="lead">
 		One person's short reads, aligned to the HPRC v2.1 pangenome and called with
@@ -313,7 +313,7 @@
 	<h2 id="loci">Example loci</h2>
 	<p>
 		Each opens the example at one place on chr20 picked to show something; the
-		<a href="{base}/tutorial">guided tour</a> walks through them with what to look at.
+		<a href="{base}/tutorial">tutorial</a> walks through them with what to look at.
 	</p>
 	<ul class="loci">
 		{#each both.loci as l (l.label)}

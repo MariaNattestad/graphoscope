@@ -78,9 +78,11 @@ test.describe('documentation pages', () => {
 
 	test('the hub links every documentation page', async ({ page }) => {
 		await page.goto('/documentation');
-		for (const href of ['/tutorial', '/api', '/llms.txt', ...pages.slice(1).map(([p]) => p)]) {
+		for (const href of ['/api', '/llms.txt', ...pages.slice(1).map(([p]) => p)]) {
 			await expect(page.locator(`nav a[href="${href}"]`)).toHaveCount(1);
 		}
+		// The tutorial sits under the first paragraph, not in the list of pages.
+		await expect(page.locator('main p.try a[href="/tutorial"]')).toHaveCount(1);
 	});
 
 	// Old doc URLs are linked from outside (and from older builds of the app), so

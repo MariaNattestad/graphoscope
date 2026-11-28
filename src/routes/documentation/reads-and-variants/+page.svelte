@@ -188,7 +188,7 @@
 		callers side by side: vg call's gRef VCF, drawn on the graph, and pangenome-aware DeepVariant on GRCh38
 		positions, in its own row of the band under the graph. <a href="{base}/documentation/hg003">How the HG003
 		example was made</a>; <a href="{base}/documentation/hg003#loci">its example loci</a>; the
-		<a href="{base}/tutorial">guided tour</a>.
+		<a href="{base}/tutorial">tutorial</a>.
 	</p>
 
 	<h2 id="dots">Call dots</h2>

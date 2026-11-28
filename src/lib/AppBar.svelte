@@ -37,6 +37,7 @@
 		<a class="link-btn" href="https://github.com/MariaNattestad/graphoscope" target="_blank" rel="noopener">
 			GitHub ↗
 		</a>
+		<a class="link-btn" href="{base}/tutorial" target="_blank" rel="noopener">Tutorial</a>
 		<a class="link-btn" href="{base}/documentation" target="_blank" rel="noopener">Documentation</a>
 	</div>
 </header>
