@@ -71,8 +71,8 @@ export const READS_QUALITY_MAX_BP = 60_000;
  * context, so a read that hangs over the edge is still whole. */
 export const PILEUP_READS_CONTEXT_BP = 200;
 
-/** Colours of call sets laid side by side, by set index. Kept away from the
- * base colours (green, blue, orange, red), the insertion purple and the pink
- * and lime of call markers, since a caller's rows are filled with its colour. */
+/** Colors of call sets laid side by side, by set index. Kept away from the
+ * base colors (green, blue, orange, red), the insertion purple and the pink
+ * and lime of call markers, since a caller's rows are filled with its color. */
 export const CALL_SET_COLORS = ['#2bb3a3', '#c9a66b', '#9d8cf0', '#7c93b8', '#d98fb0'];
 export const callSetColor = (i: number) => CALL_SET_COLORS[i % CALL_SET_COLORS.length];

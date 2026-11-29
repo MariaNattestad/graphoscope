@@ -45,12 +45,12 @@ export const COLOR_MODES: ColorModeInfo[] = [
 
 export const BACKBONE_COLOR = '#f2f4f8';
 
-// --- base (nucleotide) colours, for the MSA view ----------------------------
+// --- base (nucleotide) colors, for the MSA view ----------------------------
 // One saturated fill per nucleotide, in the widely-recognised IGV convention
 // (A green, C blue, G amber, T red) so anyone who has looked at a read pileup
 // reads them without a legend. The same hues are used as zoomed-out blocks and
 // as the tinted cell a letter sits on when zoomed in; `letter` is the glyph
-// colour drawn over the block, chosen for contrast against these fills.
+// color drawn over the block, chosen for contrast against these fills.
 export interface BaseTheme {
 	/** Fill per uppercased base; `other` covers ambiguity codes (R,Y,N,…). */
 	A: string;
@@ -60,7 +60,7 @@ export interface BaseTheme {
 	other: string;
 	/** A cell the row skips (gap / deletion relative to this column's node). */
 	gap: string;
-	/** Glyph colour for the base letter drawn over its cell. */
+	/** Glyph color for the base letter drawn over its cell. */
 	letter: string;
 	/** Faint tint behind a whole node's block, so node boundaries stay visible. */
 	nodeBandEven: string;
@@ -153,7 +153,7 @@ export function heatmapColor(ratio: number, low: Rgb, high: Rgb): string {
 	return `rgb(${r}, ${g}, ${b})`;
 }
 
-// Perceptually-uniform, colour-vision-deficiency-friendly sequential colormaps,
+// Perceptually-uniform, color-vision-deficiency-friendly sequential colormaps,
 // sampled from D3/matplotlib's viridis and plasma. Giving "node length" and
 // "bubble size" their own ramp keeps them visually distinct from the gold→red
 // coverage heatmap (and from each other): viridis reads blue→green→yellow,

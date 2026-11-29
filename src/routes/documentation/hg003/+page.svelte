@@ -217,13 +217,35 @@
 			</ul>
 		</div>
 	</div>
-	<p class="note">
-		<b>An example, not a benchmark.</b> DeepVariant ran on HPRC's Giraffe alignments to the v2.1 evaluation build:
-		the same v2.1 graph, with HG002 among the samples held out. Its pangenome input was hprc-v1.1, as in
-		DeepVariant's case study. vg call ran on a personal graph sampled from the full v2.1 graph, so that its gRef
-		coordinates match the full graph Graphoscope draws. HG002, HG003's son, is in that full graph. So this dataset
-		should not be used to benchmark callers. It is here to show how Graphoscope draws variants and reads.
-	</p>
+	<div class="note">
+		<p><b>An example, not a benchmark.</b> The two callers did not see the same graph:</p>
+		<table>
+			<thead>
+				<tr><th></th><th>vg call</th><th>DeepVariant</th></tr>
+			</thead>
+			<tbody>
+				<tr>
+					<td>Reads aligned to</td>
+					<td>a 32-haplotype personal graph sampled from the full v2.1 graph</td>
+					<td>the v2.1 evaluation graph (HPRC's own alignments, HG002 held out)</td>
+				</tr>
+				<tr>
+					<td>Pangenome the caller used</td>
+					<td>that personal graph</td>
+					<td><code>hprc-v1.1</code>, as in DeepVariant's case study</td>
+				</tr>
+				<tr>
+					<td>Has HG002 (HG003's son)</td>
+					<td>yes</td>
+					<td>no</td>
+				</tr>
+			</tbody>
+		</table>
+		<p>
+			vg call used the full v2.1 graph so that its gRef coordinates match the graph Graphoscope draws. So this dataset
+			shows how Graphoscope draws variants and reads; it should not be used to compare the callers.
+		</p>
+	</div>
 	<p class="note">
 		<b>No reads on a node does not always mean HG003 lacks it.</b> The reads were aligned to the 32-haplotype personal
 		graph and are drawn on the full graph. A node of the full graph that the sampling did not keep had nowhere for

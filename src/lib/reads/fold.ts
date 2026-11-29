@@ -2,7 +2,7 @@
 // allele has columns of its own, so a read on the reference shows a gap across
 // the columns of a SNV's other base. Here the small alleles are folded onto the
 // reference columns they replace, as a genome browser draws them: a substitution
-// is a coloured base in the reference column, a short deletion a line across the
+// is a colored base in the reference column, a short deletion a line across the
 // bases it lacks, a short insertion a tick between two columns. An allele too
 // long to be a mark (a large insertion) keeps its columns.
 //
@@ -187,7 +187,7 @@ export function foldSmallAlleles(
 	});
 	const before: number[][] = blocks.map(() => []);
 	const after: number[][] = blocks.map(() => []);
-	// An allele joined to its neighbour through a reversed end (an inversion) is
+	// An allele joined to its neighbor through a reversed end (an inversion) is
 	// left on its own columns.
 	const turned = new Set<number>();
 	for (const l of links) {
@@ -208,7 +208,7 @@ export function foldSmallAlleles(
 
 	// Where each allele starts and ends on the reference: the first and the last
 	// reference block it replaces (end = start - 1 for an insertion). From its
-	// reference neighbours first, then through alleles that follow one another
+	// reference neighbors first, then through alleles that follow one another
 	// with no reference node between them.
 	const start = new Map<number, number>();
 	const end = new Map<number, number>();
@@ -256,7 +256,7 @@ export function foldSmallAlleles(
 		if (e < s - 1 || s < 0 || e >= bbOrder.length) return false;
 		const b = blocks[i];
 		if (b.isSelected || b.bpLen > opts.maxBp || (seqs[i] ?? '').length !== b.bpLen) return false;
-		// Every neighbour has to agree on where the allele sits.
+		// Every neighbor has to agree on where the allele sits.
 		for (const j of before[i]) if (!bbPos.has(j) && end.has(j) && end.get(j)! + 1 !== s) return false;
 		for (const j of after[i]) if (!bbPos.has(j) && start.has(j) && start.get(j)! - 1 !== e) return false;
 		let refBp = 0;

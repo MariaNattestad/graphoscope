@@ -66,7 +66,7 @@ export interface Step {
 export type WalkKind = 'W' | 'P' | 'synthetic';
 
 /** A haplotype traversal (GFA W-line), a named path (P-line), or a computed
- * backbone — all normalised to one shape. See {@link WalkKind}. */
+ * backbone — all normalized to one shape. See {@link WalkKind}. */
 export interface Walk {
 	sample: string;
 	hapIndex: number;

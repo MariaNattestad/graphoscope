@@ -27,7 +27,7 @@ import type { SegmentChain, SimNode, LayoutResult } from './forceLayout';
  *     lane it fits in without overlapping, and so on. Alternative alleles
  *     between the same anchors fan out into parallel lanes rather than piling
  *     onto one x.
- *  4. Each bubble is centred over the reference span it replaces, so a point
+ *  4. Each bubble is centered over the reference span it replaces, so a point
  *     insertion forms a symmetric tent above its cut site. Bubbles are never
  *     magnified: a short insertion in a wide window is drawn short, and zooming
  *     in is how to read it.
@@ -81,9 +81,9 @@ interface Bubble {
 	/** Leftmost and rightmost reference x the bubble attaches at. */
 	entryX: number;
 	exitX: number;
-	/** Midpoint of that span: the bubble is centred about it. */
-	centre: number;
-	/** Segment start x and width, already centred. */
+	/** Midpoint of that span: the bubble is centered about it. */
+	center: number;
+	/** Segment start x and width, already centered. */
 	xs: Map<string, number>;
 	widths: Map<string, number>;
 	lane: Map<string, number>;
@@ -182,7 +182,7 @@ export function placeBubbleLanes(input: LaneLayoutInput): void {
 			baselineY,
 			entryX,
 			exitX,
-			centre: (entryX + exitX) / 2,
+			center: (entryX + exitX) / 2,
 			xs: new Map(),
 			widths: new Map(),
 			lane: new Map(),
@@ -281,16 +281,16 @@ export function placeBubbleLanes(input: LaneLayoutInput): void {
 		}
 		for (const l of b.lanes) l.sort((p, q) => xs.get(p)! - xs.get(q)!);
 
-		// Centre over the reference span.
-		const shift = b.centre - (minX + maxX) / 2;
+		// Center over the reference span.
+		const shift = b.center - (minX + maxX) / 2;
 		for (const s of b.members) b.xs.set(s, xs.get(s)! + shift);
 		b.altWidth = maxX - minX;
 		setFootprint(b);
 	}
 
 	function setFootprint(b: Bubble) {
-		b.lo = Math.min(b.centre - b.altWidth / 2, b.entryX) - bubblePad;
-		b.hi = Math.max(b.centre + b.altWidth / 2, b.exitX) + bubblePad;
+		b.lo = Math.min(b.center - b.altWidth / 2, b.entryX) - bubblePad;
+		b.hi = Math.max(b.center + b.altWidth / 2, b.exitX) + bubblePad;
 	}
 
 	// --- 5. Stack bubbles: narrow first, each in the lowest clear band of rows ---

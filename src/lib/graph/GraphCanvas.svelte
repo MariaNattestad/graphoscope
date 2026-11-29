@@ -52,7 +52,7 @@
 		/** Flat-ended strands smoothed with a centripetal Catmull-Rom spline, and
 		 * links drawn as curves leaving/arriving along their nodes' direction. */
 		shape: boolean;
-		/** Reference coloured by position (a rainbow along it), the rest grey. */
+		/** Reference colored by position (a rainbow along it), the rest gray. */
 		rainbow: boolean;
 		/** Strand width follows carriage (haplotypes through the node). */
 		carriage: boolean;
@@ -70,7 +70,7 @@
 		hom: boolean;
 		label: string;
 		/** With several call sets side by side: the set's row above the node
-		 * (0 on it). `tint` is the call set's colour, the dot's fill. */
+		 * (0 on it). `tint` is the call set's color, the dot's fill. */
 		lane?: number;
 		tint?: string;
 	}
@@ -186,7 +186,7 @@
 		discoPath?: DiscoStep[] | null;
 		/** Cycling glow color for the current disco walk. */
 		discoColor?: string;
-		/** Multiple walks to spotlight at once, each in its own colour (haplotype
+		/** Multiple walks to spotlight at once, each in its own color (haplotype
 		 * comparison). When set, it supersedes the single `discoPath`/`discoColor`. */
 		discoPaths?: { path: DiscoStep[]; color: string }[] | null;
 		/** When true, dim the base graph so the spotlit walk pops. */
@@ -246,13 +246,13 @@
 		flashNonce?: number;
 		/** Displayed segment ids to draw a persistent glow halo behind — nodes newly
 		 * pulled in by a context increase. The halo sits under the strand so the node
-		 * keeps its own colour. Null/empty draws none. */
+		 * keeps its own color. Null/empty draws none. */
 		glowSegments?: Set<string> | null;
 		/** Like {@link glowSegments} but a green halo — nodes that were shown as alt
 		 * before and now appear on the reference walk. */
 		glowGreenSegments?: Set<string> | null;
-		/** Hands the parent a small API (PNG export + the live node-fill colour, so the
-		 * MSA colour track can mirror exactly what the graph draws) once mounted. */
+		/** Hands the parent a small API (PNG export + the live node-fill color, so the
+		 * MSA color track can mirror exactly what the graph draws) once mounted. */
 		/** The stretch of reference in view (reference-based layouts only), reported
 		 * as the user pans and zooms; null when there's no reference axis. */
 		onViewRange?: (range: { contig: string; start: number; end: number } | null) => void;
@@ -264,7 +264,7 @@
 		 * forward strand), drawn as a ribbon under the strand whose thickness follows
 		 * the depth. Null draws none.
 		 * `lowBins` is the part of that depth from reads with a low mapping quality,
-		 * drawn as a core of another colour inside the ribbon. */
+		 * drawn as a core of another color inside the ribbon. */
 		sampleDepth?: Map<string, { bins: Float32Array; low?: number; lowBins?: Float32Array }> | null;
 		/** `${from}>${to}` → reads that cross that link, drawn as the link's thickness. */
 		sampleLinks?: Map<string, number> | null;
@@ -285,15 +285,15 @@
 		 * draws the band with nothing in it. */
 		refVariants?: VcfVariant[] | null;
 		/** The band's rows, top to bottom: one per call set (`set` null: every
-		 * variant in one row), each with its label and colour. */
+		 * variant in one row), each with its label and color. */
 		refVariantRows?: { set: number | null; label: string; color: string | null }[] | null;
 		/** Named at the band's left edge. */
 		/** Calls a link points at: each gets an arrow above its dot. */
 		pointCallKeys?: ReadonlySet<string> | null;
 		refVariantsLabel?: string;
-		/** The band's colour: the call set's own, where callers are told apart by colour. */
+		/** The band's color: the call set's own, where callers are told apart by color. */
 		refVariantsColor?: string | null;
-		/** Each record's colour, when the band holds several call sets. */
+		/** Each record's color, when the band holds several call sets. */
 		refVariantColorOf?: ((v: VcfVariant) => string) | null;
 		activeRefVariantKey?: string | null;
 		onSelectRefVariant?: (key: string | null) => void;
@@ -777,7 +777,7 @@
 		const cap = Math.min(8, Number.isFinite(minRowHeight) ? MAX_ROW_PX / minRowHeight : 8);
 		const fill = (fitH * 0.9) / Math.max(1e-6, maxY - minY);
 		const scale = Math.min(fill, cap);
-		// Same framing as the full fit: centred when the content fills the frame.
+		// Same framing as the full fit: centered when the content fills the frame.
 		// When the row cap leaves it short, it keeps the full fit's bottom margin
 		// instead of floating up to the middle, so the axis stays where it was.
 		const pan = scale < fill ? fitH * 0.95 - maxY * scale : fitH / 2 - ((minY + maxY) / 2) * scale;
@@ -921,7 +921,7 @@
 			if (!a || !b) continue;
 			const onBackbone =
 				!layout.assembly && layout.backboneSegIds.has(link.from) && layout.backboneSegIds.has(link.to);
-			// The reference's own link between two neighbouring reference nodes runs
+			// The reference's own link between two neighboring reference nodes runs
 			// along the axis (straight across the small gap between them), not as a bow.
 			const alongAxis = onBackbone && (layout.axisLinks?.has(`${link.from}>${link.to}`) ?? false);
 			const isDeletionSkip = onBackbone && !alongAxis;
@@ -930,7 +930,7 @@
 			// An edge belonging to the spotlit bubble — either internal to it, or the
 			// link that attaches it to a reference node (only one end is a member). We
 			// don't dim these, so the whole bubble reads as one connected unit; they keep
-			// their normal link colour (not the node highlight) so it stays understated.
+			// their normal link color (not the node highlight) so it stays understated.
 			const inBubble = hl != null && (hl.has(link.from) || hl.has(link.to));
 			const ax = toScreenX(a.x);
 			const ay = toScreenY(a.y);
@@ -995,7 +995,7 @@
 			// Reads of the sample that cross this link: the same curve again, as thick
 			// as that many reads. A link no read crosses stays the hairline it was.
 			const crossing = sampleLinks?.get(`${link.from}>${link.to}`) ?? 0;
-			// (Not the link between two neighbouring reference nodes: their own ribbons
+			// (Not the link between two neighboring reference nodes: their own ribbons
 			// already meet there.)
 			const adjacent = isDeletionSkip && Math.abs(bx - ax) <= 14;
 			if (crossing > 0 && sampleBaseline > 0 && !adjacent) {
@@ -1049,7 +1049,7 @@
 
 		// Glow halos for nodes newly pulled in by a context increase. Drawn UNDER the
 		// strands (before the strand loop) so the halo surrounds each node while its own
-		// colour still reads on top. Green = a node that was alt before and is now on the
+		// color still reads on top. Green = a node that was alt before and is now on the
 		// reference walk; neutral = any other newly-fetched node.
 		if ((glowSegments && glowSegments.size) || (glowGreenSegments && glowGreenSegments.size)) {
 			ctx.save();
@@ -1228,7 +1228,7 @@
 	function drawDepthRibbon(ctx: CanvasRenderingContext2D, rawPts: { x: number; y: number }[], bins: Float32Array) {
 		const n = bins.length;
 		// Along the curve the strand itself is drawn on, not its straight-sided
-		// skeleton: round a bend the ribbon stays centred on the strand.
+		// skeleton: round a bend the ribbon stays centered on the strand.
 		const pts = asm?.shape ? rawPts : smoothPts(rawPts);
 		if (pts.length === 1) {
 			const r = ribbonWidth(bins[0]) / 2;
@@ -1305,7 +1305,7 @@
 		label: string;
 	}
 	let callHits: CallHit[] = [];
-	/** A call with no call set colour (a calls table): plain grey. */
+	/** A call with no call set color (a calls table): plain gray. */
 	const CALL_PLAIN = '#a3a3a3';
 
 	// Each call is a dot on the node it was called on, at its offset: filled when
@@ -1369,7 +1369,7 @@
 			const group = placed.slice(i, j);
 			const x = (group[0].x + group[group.length - 1].x) / 2;
 			const y = group.reduce((s, g) => s + g.y, 0) / group.length;
-			// The call set's colour; a pill of calls from several sets is grey.
+			// The call set's color; a pill of calls from several sets is gray.
 			const tints = new Set(group.map((g) => g.c.tint ?? CALL_PLAIN));
 			const color = tints.size === 1 ? [...tints][0] : CALL_PLAIN;
 			const ring = lightMode ? '#0b0d12' : '#0b0d12';
@@ -1517,8 +1517,8 @@
 		ctx.restore();
 	}
 
-	// A short node's bases, one IGV-coloured tag each, on the middle of its
-	// strand, once the view is zoomed in to a few dozen short nodes. Tags that would overlap ones already placed
+	// A short node's bases, one IGV-colored tag each, on the middle of its
+	// strand, once the view is zoomed in to fewer than 20 nodes. Tags that would overlap ones already placed
 	// are left out; zooming in makes room for them.
 	/** Where drawNodeBases put its tags, so a call's dot can sit over them. */
 	let baseTagBoxes: { x0: number; y0: number; x1: number; y1: number }[] = [];
@@ -1533,15 +1533,14 @@
 		ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, monospace';
 		ctx.textAlign = 'center';
 		ctx.textBaseline = 'middle';
-		// Only zoomed in: with many short nodes on screen, the tiles would bury
-		// the graph, so none are drawn until 20 or fewer are left in view.
-		const MAX_TAGGED = 20;
+		// Only zoomed right in: none are drawn until fewer than 20 nodes of any
+		// length are left in view, so the tiles never bury the graph.
+		const MAX_IN_VIEW = 19;
 		let onScreen = 0;
-		for (const segId of nodeBases.keys()) {
+		for (const segId of chainBySeg.keys()) {
 			const pts = chainScreenPts(segId);
-			if (!pts || pts.length === 0) continue;
-			const m = pts[Math.floor(pts.length / 2)];
-			if (m.x >= 0 && m.x <= width && m.y >= 0 && m.y <= height && ++onScreen > MAX_TAGGED) {
+			if (!pts) continue;
+			if (pts.some((m) => m.x >= 0 && m.x <= width && m.y >= 0 && m.y <= height) && ++onScreen > MAX_IN_VIEW) {
 				ctx.restore();
 				return;
 			}
@@ -1708,11 +1707,11 @@
 		// axis and the gene track both rely on — is false.
 		//
 		// A tolerance guards against false positives: the force layout can nudge a very
-		// short reference segment a pixel past its neighbour, flipping their draw order
+		// short reference segment a pixel past its neighbor, flipping their draw order
 		// by a bp or two (seen on graphs with 1 bp reference nodes, e.g. minigraph rGFA).
 		// That's cosmetically invisible on the axis, so only a backward jump larger than
 		// a small fraction of the whole reference span — the signature of a genuine
-		// mis-ordering, like a reverse-strand segment placed far from its neighbours —
+		// mis-ordering, like a reverse-strand segment placed far from its neighbors —
 		// is worth flagging.
 		const refSpan = Math.max(
 			1,
@@ -1818,7 +1817,7 @@
 		ctx.save();
 		ctx.font = '600 11px ui-sans-serif, system-ui, sans-serif';
 		ctx.textBaseline = 'middle';
-		// Label pills stack into rows from the top so neighbouring marks don't overlap.
+		// Label pills stack into rows from the top so neighboring marks don't overlap.
 		const rowsRight: number[] = [];
 		const ROW_H = 20;
 		const TOP = 8;

@@ -112,7 +112,7 @@
 			<text x="630" y="186" class="t b">calls.vcf.gz (gRef)</text>
 			<text x="630" y="204" class="t s">vg call · bgzip · tabix</text>
 			<text x="630" y="224" class="t get">Variant dots and the call list,</text>
-			<text x="630" y="240" class="t get">one colour per caller</text>
+			<text x="630" y="240" class="t get">one color per caller</text>
 
 			<text x="20" y="152" class="t tag" text-anchor="start">each one optional</text>
 
@@ -193,13 +193,13 @@
 
 	<h2 id="dots">Call dots</h2>
 	<p>
-		Each call is a dot on the node its allele sits on, in its call set's colour: every caller has its own colour,
+		Each call is a dot on the node its allele sits on, in its call set's color: every caller has its own color,
 		the same as its row in the band and in the pileup, so two callers' calls at one site can be told apart. A half
 		disc is one copy (heterozygous), a whole disc both copies. Graphoscope does not judge whether a called allele
 		is new: it draws what the VCF says, and the Sample tab counts the walks that spell each allele.
 	</p>
 	<div class="diagram-wrap">
-		<svg viewBox="0 0 760 90" role="img" aria-label="Two callers' dots on one node: a half disc for one copy and a whole disc for both, one colour per caller" class="diagram small">
+		<svg viewBox="0 0 760 90" role="img" aria-label="Two callers' dots on one node: a half disc for one copy and a whole disc for both, one color per caller" class="diagram small">
 			<rect x="230" y="34" width="300" height="24" rx="5" class="seg" />
 			<path d="M330 22 a12 12 0 0 1 0 24 z" class="dot c1" />
 			<circle cx="330" cy="34" r="12" class="dot-ring c1s" />
@@ -410,7 +410,7 @@
 	<p>
 		To compare callers on one sample, make <code>calls</code> a list:
 		<code>[{'{'} "name": "vg call", "url": "a.vcf.gz" {'}'}, {'{'} "name": "DeepVariant", "url": "b.vcf.gz" {'}'}]</code>.
-		Each set gets its own colour, its own row in the pileup and a switch in the Reads tab. Short names fit best.
+		Each set gets its own color, its own row in the pileup and a switch in the Reads tab. Short names fit best.
 	</p>
 
 	<h2>Files you already have, not a manifest</h2>

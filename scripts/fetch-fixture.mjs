@@ -170,7 +170,7 @@ const genes = JSON.parse(readFileSync(resolve(ROOT, `static/genes/genes-${refKey
 const entry = genes[gene.toUpperCase()] ?? genes[gene];
 if (!entry) throw new Error(`gene ${gene} not found in genes-${refKey}.json`);
 const [contig, gStart, gEnd] = entry;
-// Match the app's window: at least 20 kb, centred on the gene (see geneToLocus).
+// Match the app's window: at least 20 kb, centered on the gene (see geneToLocus).
 const MIN = 20000;
 const pad = Math.max(0, MIN - (gEnd - gStart)) / 2;
 const start = Math.max(0, Math.round(gStart - pad));

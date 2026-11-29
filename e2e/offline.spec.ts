@@ -193,9 +193,8 @@ test.describe('links for agents', () => {
 		await expect.poll(() => new URL(page.url()).searchParams.get('labels')).toBe('100');
 
 		await page.keyboard.press('Escape');
-		await page.getByRole('tablist', { name: 'Sidebar' }).getByRole('tab', { name: 'Settings' }).click();
 		const download = page.waitForEvent('download');
-		await page.getByRole('button', { name: /Export PNG/ }).first().click();
+		await page.locator('.graph-tools').getByRole('button', { name: 'Export PNG' }).click();
 		const png = readFileSync((await (await download).path())!);
 		const meta = readPngText(new Uint8Array(png));
 		expect(meta.Software).toBe('Graphoscope');
@@ -308,7 +307,6 @@ test.describe('your own graph, reads and calls', () => {
 		await expect(page).toHaveURL((u) => u.pathname === '/' && !u.searchParams.has('reads') && !u.searchParams.has('db') && u.searchParams.get('locus') === 'chr6:31500000-31503000');
 		await expect(page.locator('html[data-status=done], html[data-status=error]')).toHaveCount(1, { timeout: 60_000 });
 		expect(await page.evaluate(() => window.graphoscope?.sample)).toBeNull();
-		await expect(page.locator('.beta-strip')).toHaveCount(0);
 		await expect(page.getByRole('radio', { name: /^None/ })).toHaveAttribute('aria-checked', 'true');
 		await page.getByRole('radio', { name: /Your own files/ }).click();
 		await expect(fileInput(page, 'Reads')).toHaveCount(1);

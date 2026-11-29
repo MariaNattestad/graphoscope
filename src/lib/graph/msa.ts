@@ -1,8 +1,8 @@
 // Build the MSA view's grid for a window of a pangenome graph: the reference
 // plus the haplotypes crossing that window, laid out base by base along the
-// reference axis. This is the data model behind the MSA view (MsaCanvas.svelte).
+// reference axis. This is the data model behind the MSA view and the read pileup (reads/PileupPanel.svelte).
 // The window is either a fixed stretch of reference (what the graph has in view)
-// or centred on a clicked node.
+// or centered on a clicked node.
 //
 // NO ALIGNMENT IS COMPUTED HERE. The name "MSA" is borrowed from multiple sequence
 // alignment because the picture looks like one, but nothing is aligned: the graph
@@ -93,13 +93,13 @@ export interface MsaGrid {
 
 export interface BuildOptions {
 	referenceSample?: string;
-	/** Node to centre on and highlight. Optional when `window` is given. */
+	/** Node to center on and highlight. Optional when `window` is given. */
 	selectedSegId?: string | null;
-	/** Half-window on the reference axis, in bp (columns each side of centre).
+	/** Half-window on the reference axis, in bp (columns each side of center).
 	 * Ignored when `window` is given. */
 	windowBp: number;
 	/** Show exactly this reference-coordinate window (e.g. the part of the
-	 * reference in view), instead of a window centred on the selected node. */
+	 * reference in view), instead of a window centered on the selected node. */
 	window?: { start: number; end: number };
 	/** Hard caps (clamped, with truncation flags set). */
 	maxColumns?: number;
@@ -118,7 +118,7 @@ export interface BuildOptions {
 /**
  * Keep the alt nodes that one drawn node holds together: each group goes where
  * its first node is, with its nodes in the order they had. A node the drawing
- * leaves out (a small variant folded into its neighbour) stays with the node
+ * leaves out (a small variant folded into its neighbor) stays with the node
  * before it.
  */
 export function groupGapAlts(alts: string[], groupOf: (segId: string) => string | null | undefined): string[] {
@@ -328,7 +328,7 @@ export function buildMsaGrid(gfa: Gfa, opts: BuildOptions): MsaGrid {
 	const projSelected = throughSelected.map((w) => ({ w, p: project(w.steps, o2d) }));
 	const projRef = project(ref.steps, o2d);
 
-	// --- centre the window on the reference axis --------------------------------
+	// --- center the window on the reference axis --------------------------------
 	let center: number;
 	let selectedOnBackbone = false;
 	if (selected && backboneIdx.has(selected)) selectedOnBackbone = true;
@@ -339,7 +339,7 @@ export function buildMsaGrid(gfa: Gfa, opts: BuildOptions): MsaGrid {
 		center = (b.refStart + b.refEnd) / 2;
 		selectedOnBackbone = true;
 	} else {
-		// An alt node: centre between the nearest backbone anchors flanking the
+		// An alt node: center between the nearest backbone anchors flanking the
 		// selected step in some walk that carries it.
 		center = NaN;
 		for (const { p } of projSelected) {
@@ -387,7 +387,7 @@ export function buildMsaGrid(gfa: Gfa, opts: BuildOptions): MsaGrid {
 	const backboneBp = (a: number, b: number) =>
 		backbone.slice(a, b + 1).reduce((s, n) => s + (n.refEnd - n.refStart), 0);
 	while (lastIdx > firstIdx && backboneBp(firstIdx, lastIdx) > maxColumns) {
-		// Trim from whichever end is further from centre.
+		// Trim from whichever end is further from center.
 		const distFirst = center - backbone[firstIdx].refEnd;
 		const distLast = backbone[lastIdx].refStart - center;
 		if (distFirst > distLast) firstIdx++;
@@ -507,7 +507,7 @@ export function buildMsaGrid(gfa: Gfa, opts: BuildOptions): MsaGrid {
 	// Ensure the selected alt node is always present, even if capped out (a fixed
 	// window shows only what's inside it).
 	if (selected && !fixedWindow && !selectedOnBackbone && !altSeen.has(selected)) {
-		// Place it in the gap nearest the window centre.
+		// Place it in the gap nearest the window center.
 		const mid = Math.round((lastIdx - firstIdx) / 2);
 		gapAlts[mid].unshift(selected);
 		altSeen.add(selected);

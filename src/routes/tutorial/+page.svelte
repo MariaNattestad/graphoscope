@@ -10,10 +10,11 @@
 	import { EXAMPLES, exampleDatasetUrl } from '$lib/examples';
 
 	const ex = EXAMPLES.find((e) => e.id === 'hg003')!;
+	const FIRST = 'chr20:61390000-61390900';
 	const DELETION = 'chr20:43643100-43646100';
 	const NESTED = 'chr20:2241100-2241500';
 
-	type Check = 'node' | 'zoom' | 'walk' | 'example' | 'pileup' | 'call' | 'group';
+	type Check = 'node' | 'zoom' | 'disco' | 'walk' | 'msa' | 'example' | 'pileup' | 'call' | 'group';
 	interface Step {
 		title: string;
 		/** Where the frame goes when the step opens; none keeps it where it is. */
@@ -29,22 +30,27 @@
 	const STEPS: Step[] = [
 		{
 			title: 'A pangenome graph',
-			src: graphOnly(DELETION),
+			src: graphOnly(FIRST),
 			look: [
-				'The straight line is GRCh38, the reference. The other lines are paths that the 464 haplotype walks of the HPRC pangenome take.',
-				'The arc skips 2,724 bp of the reference: a deletion that 52 walks carry. Its thickness is how many walks take it.'
+				'The straight line along the bottom is GRCh38, the reference. Everything off it is sequence that some of the 464 haplotype walks of the HPRC pangenome take instead.',
+				'Loops are insertions and the low arcs over the line are deletions: here a 106 bp repeat unit is gained or lost, and 49 of the walks carry 795 bp more. Color says how many walks go through a node (its legend is in the graph’s ⚙ menu).'
 			],
 			todo: [
 				{ id: 'node', text: 'Click a node to inspect it' },
-				{ id: 'zoom', text: 'Zoom in with scroll or a pinch' }
+				{ id: 'zoom', text: 'Zoom in with scroll or a pinch' },
+				{ id: 'disco', text: 'Play 🪩 disco-walks in the Walks tab' }
 			]
 		},
 		{
 			title: 'Walks through the graph',
 			look: [
-				'Each walk is one stretch of a haplotype. Many walks take the same path; the Walks tab on the left lists the distinct ones, with how many take each.'
+				'Each walk is one stretch of a haplotype. Many walks take the same path; the Walks tab on the left lists the distinct ones, with how many take each.',
+				'The MSA lays the same walks out base by base under the graph, one row per distinct path. Hover a node in either view to find it in the other; click a row to trace that walk.'
 			],
-			todo: [{ id: 'walk', text: 'In the Walks tab, click a walk to trace it' }]
+			todo: [
+				{ id: 'walk', text: 'In the Walks tab, click a walk to trace it' },
+				{ id: 'msa', text: 'Click a node, then “Show MSA” in its box' }
+			]
 		},
 		{
 			title: 'Add a sample’s reads and variants',
@@ -55,9 +61,11 @@
 			todo: [{ id: 'example', text: 'Load the HG003 example from the top menu' }]
 		},
 		{
-			title: 'Reads and calls on the deletion',
+			title: 'Reads and calls on a deletion',
+			src: withSample(DELETION),
 			look: [
-				'The reads take the arc on both copies, so depth drops to nothing over the deleted stretch.',
+				'A simpler place to start: the arc skips 2,724 bp of the reference, a deletion that 52 walks carry.',
+				'HG003’s reads take the arc on both copies, so depth drops to nothing over the deleted stretch.',
 				'Each caller has its own row under the graph and in the pileup. A whole dot means both copies; a half dot, one.'
 			],
 			todo: [
@@ -87,7 +95,7 @@
 	const step = $derived(STEPS[i]);
 	let src = $state(STEPS[0].src!);
 	let collapsed = $state(false);
-	let done = $state<Record<Check, boolean>>({ node: false, zoom: false, walk: false, example: false, pileup: false, call: false, group: false });
+	let done = $state<Record<Check, boolean>>({ node: false, zoom: false, disco: false, walk: false, msa: false, example: false, pileup: false, call: false, group: false });
 	let frame: HTMLIFrameElement | undefined = $state();
 
 	function goto(k: number) {
@@ -120,6 +128,8 @@
 		if (q.get('select')) next.node = true;
 		if (q.get('range')) next.zoom = true;
 		if (q.get('pin')) next.walk = true;
+		if (q.get('msa') === '1') next.msa = true;
+		if (doc.querySelector('button.disco.on')) next.disco = true;
 		if ((q.get('dataset') ?? '').includes('/hg003/')) next.example = true;
 		if ([...doc.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Close the read pileup')) next.pileup = true;
 		if ([...doc.querySelectorAll('.insp-title')].some((t) => /^Variant/.test(t.textContent ?? ''))) next.call = true;
@@ -139,7 +149,7 @@
 	<title>{pageTitle('Tutorial · Graphoscope')}</title>
 	<meta
 		name="description"
-		content="A short guided tour of Graphoscope: a deletion in the HPRC pangenome graph, haplotype walks, then one person's reads and two callers' variant calls on it, and sorting reads by the walk they fit."
+		content="A short guided tour of Graphoscope: insertions and deletions in the HPRC pangenome graph and its haplotype walks, then one person's reads and two callers' variant calls on a deletion, and sorting reads by the walk they fit."
 	/>
 </svelte:head>
 

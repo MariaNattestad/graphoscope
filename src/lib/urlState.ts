@@ -92,7 +92,7 @@ export const PARAMS: ParamDoc[] = [
 		name: 'color',
 		pages: ['locus', 'gfa', 'gfaidx'],
 		values: COLOR_MODES.map((m) => m.mode).join(' | '),
-		description: 'What node colour encodes. Default coverage (length for a graph with no walks).'
+		description: 'What node color encodes. Default coverage (length for a graph with no walks).'
 	},
 	{ name: 'genes', pages: ['locus', 'gfa', 'gfaidx'], values: '1 | 0', description: 'Draw the gene track. Default 1.' },
 	{
@@ -105,7 +105,7 @@ export const PARAMS: ParamDoc[] = [
 		name: 'bases',
 		pages: ['locus', 'gfa', 'gfaidx'],
 		values: '1 | 0',
-		description: 'Spell out the bases of nodes under 5 bp, as coloured tiles, when 20 or fewer are in view. Default 1.'
+		description: 'Spell out the bases of nodes under 5 bp, as colored tiles, when the read pileup or MSA is open and fewer than 20 nodes are in view. Default 1.'
 	},
 	{
 		name: 'exits',
@@ -127,7 +127,7 @@ export const PARAMS: ParamDoc[] = [
 		values: 'walk name, repeatable',
 		description: 'Trace a walk: a sample name, sample#haplotype, a full key, or "Walk 3".'
 	},
-	{ name: 'msa', pages: ['locus', 'gfa', 'gfaidx'], values: '1', description: 'Open the alignment panel under the graph.' },
+	{ name: 'msa', pages: ['locus', 'gfa', 'gfaidx'], values: '1', description: 'Open the MSA under the graph: every distinct walk base by base, as the read pileup draws them, without reads.' },
 	{
 		name: 'db',
 		pages: ['locus'],
@@ -177,14 +177,14 @@ export const PARAMS: ParamDoc[] = [
 		pages: ['locus'],
 		values: 'ref | strand',
 		description:
-			'How the pileup colours reads. `ref` (default): grey where a read matches the reference, base colours where it does not. `strand`: blue forward, pink reverse, gold on a pangenome allele.'
+			'How the pileup colors reads. `ref` (default): gray where a read matches the reference, base colors where it does not. `strand`: blue forward, pink reverse, gold on a pangenome allele.'
 	},
 	{
 		name: 'columns',
 		pages: ['locus'],
 		values: 'graph | reference',
 		description:
-			'What gets columns in the pileup. `graph` (default): every node of the graph, so each allele has columns of its own. `reference`: reference-centric, alleles of up to 10 bp are drawn as marks on the reference columns (a coloured base, a deletion line, an insertion tick) and longer alleles keep their columns.'
+			'What gets columns in the pileup. `graph` (default): every node of the graph, so each allele has columns of its own. `reference`: reference-centric, alleles of up to 10 bp are drawn as marks on the reference columns (a colored base, a deletion line, an insertion tick) and longer alleles keep their columns.'
 	},
 	{
 		name: 'callview',
@@ -331,7 +331,7 @@ export interface GraphViewParams {
 	pileup?: boolean;
 	/** Pileup rows shrunk until every read is in view. */
 	squish?: boolean;
-	/** How the pileup colours reads. */
+	/** How the pileup colors reads. */
 	readcolor?: 'strand' | 'ref';
 	/** What gets columns in the pileup. */
 	columns?: 'graph' | 'reference';

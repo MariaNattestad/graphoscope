@@ -147,7 +147,7 @@ done`;
 		</tbody>
 	</table>
 	<p>
-		Every other view setting (layout, simplify, colours, marks, size) works as on the locus browser; the full list
+		Every other view setting (layout, simplify, colors, marks, size) works as on the locus browser; the full list
 		is in <a href="{base}/llms.txt">llms.txt</a>.
 	</p>
 

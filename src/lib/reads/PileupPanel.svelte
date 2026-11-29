@@ -4,7 +4,7 @@
 	// own nodes, under the reference and the haplotypes of the pangenome (pileup.ts
 	// places them; the node columns are the alignment view's, from graph/msa.ts).
 	// The window is the stretch of reference the graph is zoomed in on, or one
-	// centred on the selected node or call.
+	// centered on the selected node or call.
 	import { untrack } from 'svelte';
 	import type { Gfa } from '../gfa';
 	import { buildMsaGrid, type MsaBlock, type MsaGrid } from '../graph/msa';
@@ -57,8 +57,18 @@
 		onExport,
 		onVisible,
 		onMatchGraph,
-		simplifyOff = null
+		simplifyOff = null,
+		walksOnly = false,
+		rowHighlights = null,
+		onWalkClick
 	}: {
+		/** The MSA view: the pangenome's walks alone, every distinct one a row, with no
+		 * reads and no calls. */
+		walksOnly?: boolean;
+		/** Walk key → the color it is traced in on the graph: its row's label echoes it. */
+		rowHighlights?: ReadonlyMap<string, string> | null;
+		/** A walk row was clicked: trace that walk in the graph. */
+		onWalkClick?: (walkKey: string) => void;
 		/** The graph view's "simplify off where the reads are": a switch in the gear menu. */
 		simplifyOff?: { on: boolean; count: number; canForce: boolean; set: (on: boolean) => void; force: () => void } | null;
 		/** The full graph (every node and haplotype walk), or null while it loads. */
@@ -95,8 +105,8 @@
 		fullGraphBlocked?: boolean;
 		/** Shrink the read rows until every read is in view, with no scrolling. */
 		squish?: boolean;
-		/** How reads are coloured. `ref`: grey where a read matches the haplotype it
-		 * is compared to (the reference, until another row is picked), base colours
+		/** How reads are colored. `ref`: gray where a read matches the haplotype it
+		 * is compared to (the reference, until another row is picked), base colors
 		 * where it does not. `strand`: by strand, with gold on alleles off the reference. */
 		readColor?: 'strand' | 'ref';
 		/** What gets columns. `graph`: every node of the graph, so each allele has
@@ -160,9 +170,9 @@
 					selectedSegId: anchorSegId,
 					groupOf,
 					window: region ?? undefined,
-					windowBp: 400,
+					windowBp: walksOnly ? limits.maxMsaColumns : 400,
 					maxColumns: limits.maxMsaColumns,
-					maxRows: 300
+					maxRows: walksOnly ? limits.maxMsaRows : 300
 				})
 			: null
 	);
@@ -248,9 +258,10 @@
 	let shadeMapq = $state(true);
 	let shadeQual = $state(true);
 	let showClips = $state(true);
-	/** Which bases a read (and a haplotype row) shows in base colours: only where it
+	/** Which bases a read (and a haplotype row) shows in base colors: only where it
 	 * differs from the graph (`novel`), also on alt nodes (`alt`), or every base. */
-	let readBases = $state<'novel' | 'alt' | 'all'>('novel');
+	// The MSA spells out the alleles off the reference from the start.
+	let readBases = $state<'novel' | 'alt' | 'all'>(untrack(() => (walksOnly ? 'alt' : 'novel')));
 	const shownReads = $derived(minMapq > 0 ? placed.filter((r) => r.aln.mapq >= minMapq) : placed);
 	const selSet = $derived(new Set(selectedSegIds ?? []));
 	// The pangenome's haplotypes over this window, most carried first: which of the
@@ -263,7 +274,7 @@
 	/** Which haplotype groups get a row: the paths the reads fit best, and the
 	 * most common ones (relevantRows). Keys of rows. */
 	const hapPick = $derived.by(() => {
-		if (!fullGrid || !fullOk) return null;
+		if (walksOnly || !fullGrid || !fullOk) return null;
 		const all = fullGrid.rows.filter((r) => !r.isReference);
 		const ref = fullGrid.rows.find((r) => r.isReference);
 		const pick = relevantRows(all, ref?.cells ?? null, fullGrid.blocks, basePile?.reads ?? [], {
@@ -275,14 +286,20 @@
 	/** The reference first, then the haplotype groups: the most common by size,
 	 * then (after a break) the ones shown because the reads fit them. */
 	const hapRows = $derived.by(() => {
-		if (!grid || !ok || !hapPick) return [];
+		if (!grid || !ok) return [];
+		if (walksOnly) {
+			// Every distinct walk, most common first.
+			const haps = grid.rows.filter((r) => !r.isReference).sort((a, b) => b.multiplicity - a.multiplicity);
+			return refRow ? [refRow, ...haps] : haps;
+		}
+		if (!hapPick) return [];
 		const byKey = new Map(grid.rows.map((r) => [r.key, r]));
 		const haps = [...hapPick.common, ...hapPick.best].map((k) => byKey.get(k)).filter((r) => r != null);
 		return refRow ? [refRow, ...haps] : haps;
 	});
 	/** The first row after the break between the most common paths and the ones
 	 * the reads picked, or -1. */
-	const hapBreak = $derived(hapPick?.best.length ? (refRow ? 1 : 0) + hapPick.common.length : -1);
+	const hapBreak = $derived(!walksOnly && hapPick?.best.length ? (refRow ? 1 : 0) + hapPick.common.length : -1);
 	const refName = $derived(referenceSample || 'reference');
 	// The row the reads are compared to: the reference, until another is picked
 	// (right-click a row). A window without the picked row falls back to it.
@@ -298,9 +315,10 @@
 	// No yellow: gold is an allele the read's group does not have.
 	const SPLIT_COLORS = ['#22d3ee', '#e879f9', '#4ade80', '#fb7185'];
 	const SPLIT_TIE = '#64748b';
-	/** A picked row's colour: the reference stays grey, the others are colourful. */
+	/** A picked row's color: the reference stays gray, the others are colorful. */
 	const splitColor = (i: number) => (splitRows[i]?.isReference ? '#cbd5e1' : SPLIT_COLORS[i % SPLIT_COLORS.length]);
-	const rowName = (r: (typeof hapRows)[number]) => (r.isReference ? refName : `×${r.multiplicity}`);
+	/** A walk row's name: how many walks take that path, as the Walks tab counts them. */
+	const walksName = (n: number) => `${n.toLocaleString()} walk${n === 1 ? '' : 's'}`;
 	/** Per column, whether a row has the column's own base there: it passes
 	 * through, and (reference-centric) carries no mark on it. `subs` are the
 	 * bases it has instead. */
@@ -931,11 +949,14 @@
 	/** Bottom of the calls' markers. */
 	const MARK_Y = $derived(RULER_H - NODE_H - GRAPH_H - 2);
 	const REF_H = 16;
-	const HAP_H = 8;
-	const COV_H = 46;
+	// The MSA's walk rows are tall enough for letters; the pileup's are thin strips.
+	const HAP_H = $derived(walksOnly ? 14 : 8);
+	const COV_H = $derived(walksOnly ? 0 : 46);
 	const HAP_BREAK = 8;
 	const hapY = (r: number) => r * HAP_H + (hapBreak >= 0 && r >= hapBreak ? HAP_BREAK : 0);
 	const hapBand = $derived(hapRows.length ? hapY(hapRows.length) + 8 : 0);
+	/** Top of the walk rows; in the MSA they scroll under the reference row. */
+	const HAP_TOP = $derived(RULER_H + REF_H + 4);
 	// A caller's row: two halves of this height, one per copy of the genome.
 	const GENO_H = 8;
 	const LANE_H = 2 * GENO_H + 3;
@@ -981,6 +1002,8 @@
 	let pxPerBp = $state(4);
 	let panX = $state(0);
 	let scrollY = $state(0);
+	/** How far the MSA's walk rows are scrolled; the pileup's stay put. */
+	const hapScroll = $derived(walksOnly ? scrollY : 0);
 	let userAdjusted = false;
 	let selectedRead = $state<PileRead | null>(null);
 	let hover = $state<{ x: number; y: number; lines: string[] } | null>(null);
@@ -1012,7 +1035,11 @@
 		}
 		return { tops, total: y };
 	});
-	const maxScrollY = $derived(Math.max(0, Math.ceil(groupTops.total - (height - READS_TOP) + 8)));
+	const maxScrollY = $derived(
+		walksOnly
+			? Math.max(0, Math.ceil(hapBand - (height - HAP_TOP)))
+			: Math.max(0, Math.ceil(groupTops.total - (height - READS_TOP) + 8))
+	);
 
 	function clamp() {
 		const minPan = matrixW - dispTotal * pxPerBp - 30;
@@ -1052,7 +1079,7 @@
 		clamp();
 	}
 
-	// Re-fit when the window or what it is centred on changes.
+	// Re-fit when the window or what it is centered on changes.
 	let lastKey = '';
 	let lastColumns = untrack(() => columns);
 	let lastBlocks: MsaBlock[] = [];
@@ -1223,6 +1250,7 @@
 		groupIdx;
 		folded;
 		hapRows;
+		rowHighlights;
 		linkSet;
 		ownHover;
 		ownHoverSeg;
@@ -1269,7 +1297,7 @@
 			? { fwd: '#9db4d6', rev: '#d3a9b8', line: '#94a3b8', del: '#0f172a', ins: '#7c3aed', clip: '#ea580c', alt: '#f59e0b', altText: '#422006' }
 			: { fwd: '#5b7396', rev: '#8a5f70', line: '#64748b', del: '#e2e8f0', ins: '#c084fc', clip: '#fb923c', alt: '#fbbf24', altText: '#422006' }
 	);
-	/** A read where it matches the reference, when reads are coloured by that. */
+	/** A read where it matches the reference, when reads are colored by that. */
 	const matchFill = $derived(lightMode ? '#c3c8d0' : '#596170');
 	/** The haplotype row the reads are compared to. */
 	const compareFill = $derived(lightMode ? '#6b7280' : '#b6bdc9');
@@ -1354,7 +1382,7 @@
 				c = e;
 			}
 		};
-		/** Columns a to b in base colours (letters when there is room): the bases
+		/** Columns a to b in base colors (letters when there is room): the bases
 		 * setting's "alt" and "all". */
 		const paintBases = (a: number, b: number, y: number, h: number, withLetters: boolean) => {
 			const lo = Math.max(a, c0);
@@ -1399,7 +1427,7 @@
 			ctx.lineTo(Math.round(x0) + 0.5, height);
 			ctx.stroke();
 		});
-		// The node track: every node a pill of its own, the reference's grey and the
+		// The node track: every node a pill of its own, the reference's gray and the
 		// others gold. The node under the pointer (here or in the graph view) and the
 		// selected one are marked on their pill only: nothing is tinted below.
 		const linked = (b: (typeof grid.blocks)[number]) => (ownHoverSeg != null ? b.segId === ownHoverSeg : linkSet.has(b.segId));
@@ -1441,7 +1469,7 @@
 				ctx.globalAlpha = 1;
 			}
 		});
-		// The edges, over the pills in a light grey: from the end of one node to the start of the
+		// The edges, over the pills in a light gray: from the end of one node to the start of the
 		// next, except two nodes that touch on the same level.
 		{
 			const yMid = (l: number) => yNode + 1 + (NODE_H - 4) / 2 - l * LEVEL_H;
@@ -1588,9 +1616,19 @@
 		});
 
 		// The pangenome's haplotypes: which blocks each group passes through.
-		const yHap = RULER_H + REF_H + 4;
+		const yHap = HAP_TOP - hapScroll;
+		ctx.save();
+		ctx.beginPath();
+		ctx.rect(GUTTER, HAP_TOP - 2, matrixW, height - HAP_TOP + 2);
+		ctx.clip();
+		if (walksOnly && letters) {
+			ctx.font = `${Math.min(10, Math.floor(k))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+			ctx.textAlign = 'center';
+			ctx.textBaseline = 'middle';
+		}
 		hapRows.forEach((row, r) => {
 			const y = yHap + hapY(r);
+			if (y + HAP_H < HAP_TOP - 2 || y > height) return;
 			grid.blocks.forEach((b, i) => {
 				if (b.colStart + b.bpLen < c0 || b.colStart > c1) return;
 				const x0 = X(b.colStart);
@@ -1608,9 +1646,9 @@
 					}
 				} else {
 					// Gold where a row leaves the reference; when reads are compared to a
-					// row, that row is grey and gold is where another leaves it.
+					// row, that row is gray and gold is where another leaves it.
 					const same = byRef ? cmp.byBlock[i] : b.isBackbone;
-					// A row picked to split the reads by is in its group's colour all the
+					// A row picked to split the reads by is in its group's color all the
 					// way across, fainter where it runs along the reference.
 					const pick = splitRows.indexOf(row);
 					if (pick >= 0) {
@@ -1620,8 +1658,8 @@
 						ctx.fillStyle =
 							byRef && row === compareRow ? compareFill : same ? (lightMode ? '#cbd5e1' : '#475569') : strand.alt;
 					if (showBases && pick < 0 && (readBases === 'all' || (readBases === 'alt' && !b.isBackbone)))
-						// The bases setting: the row's bases in their colours, as the reads'.
-						paintBases(b.colStart, b.colStart + b.bpLen, y + 1, HAP_H - 2, false);
+						// The bases setting: the row's bases in their colors, as the reads'.
+						paintBases(b.colStart, b.colStart + b.bpLen, y + 1, HAP_H - 2, walksOnly && letters);
 					else ctx.fillRect(x0, y + 1, Math.max(1, w), HAP_H - 2);
 					ctx.globalAlpha = 1;
 				}
@@ -1659,9 +1697,10 @@
 			const yb = yHap + hapBreak * HAP_H + HAP_BREAK / 2 - 0.5;
 			for (let x = GUTTER + 2; x < width; x += 6) ctx.fillRect(x, yb, 2, 1);
 		}
+		ctx.restore();
 
 		// Coverage: reads on each column, with the share that differs from the node
-		// coloured by base (and deletions dark), as in a genome browser.
+		// colored by base (and deletions dark), as in a genome browser.
 		const yCov = RULER_H + REF_H + hapBand;
 		const covMax = Math.max(1, pile.maxDepth);
 		const step = Math.max(1, Math.floor(1 / k));
@@ -1731,7 +1770,7 @@
 			}
 			const outline = lightMode ? '#111827' : '#ffffff';
 			setRows.forEach((cs, slot) => {
-				// With several callers, each one's rows are filled with its colour.
+				// With several callers, each one's rows are filled with its color.
 				const rowFill = callSets.length > 1 ? callSetColor(cs.index) : matchFill;
 				const mine = genoTracks.filter((t) => callSets.length < 2 || setOf(t) === cs.index);
 				for (let lane = 0; lane < setTops.lanes[slot]; lane++) {
@@ -1797,7 +1836,7 @@
 										while (e < b && cmp.byCol[e]) e++;
 										if (e - c > 2) {
 											// A record that changes bases in several places (a caller that
-											// writes neighbouring variants as one): the bases it leaves as
+											// writes neighboring variants as one): the bases it leaves as
 											// they are, between its changes, are drawn faint, so the changes
 											// stand out and the row is not one heavy block.
 											ctx.fillStyle = rowFill;
@@ -1812,7 +1851,7 @@
 										}
 										c = e;
 									} else {
-										// On a node off the compared row: the alt colour, as in the
+										// On a node off the compared row: the alt color, as in the
 										// haplotype rows and the reads, with the base it carries.
 										ctx.fillStyle = strand.alt;
 										ctx.fillRect(X(c), y, Math.max(1.5, k), GH);
@@ -1921,7 +1960,7 @@
 					ctx.fillText('fit the picked haplotypes equally here', GUTTER + 8, y + GROUP_H / 2);
 					return;
 				}
-				// The haplotype the group fits, in its colour, as in its row above:
+				// The haplotype the group fits, in its color, as in its row above:
 				// fainter along the reference, a deletion where it skips reference bases.
 				const hy = y + 4;
 				const hh = GROUP_H - 9;
@@ -1949,8 +1988,8 @@
 			if (r.maxCol < c0 || r.minCol > c1) continue;
 			const y = READS_TOP + (groupTops.tops[r.group] ?? 0) + r.row * rowH - scrollY;
 			// Split reads are compared to the haplotype of their own group: where they
-			// follow it off the reference, its colour; an allele it does not have,
-			// gold; a deletion it shares, its colour; one it does not, a deletion.
+			// follow it off the reference, its color; an allele it does not have,
+			// gold; a deletion it shares, its color; one it does not, a deletion.
 			// The reads that fit the picked rows equally are compared as before.
 			const grp = readGroup && groupCmp && r.group < splitRows.length ? r.group : -1;
 			const own = grp >= 0 ? groupCmp![grp] : cmp;
@@ -1968,8 +2007,8 @@
 			ctx.globalAlpha = lowMq ? 0.35 : 1;
 			for (const s of r.spans) {
 				if (byRef) {
-					// Grey along the compared haplotype; off it, not a match: every base
-					// in its own colour.
+					// Gray along the compared haplotype; off it, not a match: every base
+					// in its own color.
 					const a = Math.max(s.c0, c0);
 					const b = Math.min(s.c1, c1);
 					for (let c = a; c < b; ) {
@@ -1985,7 +2024,7 @@
 							c = e;
 						} else {
 							// On a node off the compared row, agreeing with it: the alt
-							// colour. Only a base that differs from its column gets its own.
+							// color. Only a base that differs from its column gets its own.
 							let e = c + 1;
 							while (e < b && !mask[e]) e++;
 							if (showBases && readBases !== 'novel') paintBases(c, e, y, H, readLetters);
@@ -1998,7 +2037,7 @@
 					}
 					continue;
 				}
-				// On an allele off the reference: gold, the colour of those alleles in
+				// On an allele off the reference: gold, the color of those alleles in
 				// the haplotype rows above. The read agrees with the graph here.
 				if (showBases && (readBases === 'all' || (readBases === 'alt' && s.alt))) {
 					paintBases(s.c0, s.c1, y, H, readLetters);
@@ -2047,7 +2086,7 @@
 		// Inserted columns: white, with the bases the calls and the reads put in
 		// there. Rows that pass without bases there get a hairline across.
 		if (slots.size) {
-			// Light grey, near white but not paper white: columns the graph does not
+			// Light gray, near white but not paper white: columns the graph does not
 			// have. Rows that cross without bases there get a dark hairline.
 			const slotBg = lightMode ? '#e3e8ef' : '#a9b3c1';
 			const slotEdge = 'rgba(15,23,42,0.4)';
@@ -2148,15 +2187,27 @@
 		ctx.fillText('sequence', GUTTER - 6, yRef + REF_H / 2);
 		ctx.fillText('nodes', GUTTER - 6, RULER_H - NODE_H + (NODE_H - 3) / 2 + 0.5);
 		ctx.font = '8.5px ui-sans-serif, system-ui, sans-serif';
+		ctx.save();
+		ctx.beginPath();
+		ctx.rect(0, HAP_TOP - 2, GUTTER, height - HAP_TOP + 2);
+		ctx.clip();
 		hapRows.forEach((row, r) => {
 			const pick = splitRows.indexOf(row);
-			const on = byRef && (pick >= 0 || (!splitRows.length && row === compareRow));
-			ctx.font = `${on ? '700 ' : ''}9px ui-sans-serif, system-ui, sans-serif`;
-			ctx.fillStyle = on ? (lightMode ? '#111827' : '#ffffff') : theme.gutterText;
-			const text = row.isReference ? refName.slice(0, 10) : `×${row.multiplicity}`;
+			// In the MSA nothing is compared, so the reference row is not marked.
+			const on = !walksOnly && byRef && (pick >= 0 || (!splitRows.length && row === compareRow));
+			const lit = rowHighlights?.get(row.key);
+			ctx.font = `${on || lit ? '700 ' : ''}9px ui-sans-serif, system-ui, sans-serif`;
+			ctx.fillStyle = lit ?? (on ? (lightMode ? '#111827' : '#ffffff') : theme.gutterText);
+			const text = row.isReference ? refName.slice(0, 10) : walksName(row.multiplicity);
 			const label = on && pick < 0 ? `▸ ${text}` : text;
 			const y = yHap + hapY(r);
+			if (y + HAP_H < HAP_TOP - 2 || y > height) return;
 			ctx.fillText(label, GUTTER - 6, y + HAP_H / 2);
+			if (lit) {
+				// Traced in the graph in this color.
+				ctx.fillStyle = lit;
+				ctx.fillRect(GUTTER - 4, y + 1, 3, HAP_H - 2);
+			}
 			if (hapPick?.fit.has(row.key)) {
 				// A path the reads here fit: a dot before its count.
 				ctx.beginPath();
@@ -2189,6 +2240,11 @@
 				ctx.fillText('⋯', GUTTER - 6, yHap + hapBreak * HAP_H + HAP_BREAK / 2);
 			}
 		}
+		ctx.restore();
+		if (walksOnly) {
+			drawnKey = wantKey;
+			return;
+		}
 		ctx.fillStyle = theme.gutterText;
 		ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
 		ctx.fillText(`${pile.maxDepth}×`, GUTTER - 6, yCov + 8);
@@ -2198,7 +2254,7 @@
 				const y = genoY(yGeno, slot, 0, 0);
 				const h = setTops.lanes[slot] * LANE_H - 3;
 				if (callSets.length > 1) {
-					// The caller's name beside its rows, with its colour.
+					// The caller's name beside its rows, with its color.
 					ctx.fillStyle = callSetColor(cs.index);
 					ctx.fillRect(GUTTER - 4, y, 2, h);
 					ctx.fillStyle = theme.gutterText;
@@ -2211,7 +2267,7 @@
 			});
 		}
 		if (splitRows.length) {
-			// Each group of split reads: its haplotype's colour down the gutter.
+			// Each group of split reads: its haplotype's color down the gutter.
 			const allReads = Math.max(1, pile.groupReads.reduce((a, b) => a + b, 0));
 			ctx.save();
 			ctx.beginPath();
@@ -2221,7 +2277,7 @@
 				const y = READS_TOP + groupTops.tops[g] - GROUP_H - scrollY;
 				ctx.fillStyle = g < splitRows.length ? splitColor(g) : SPLIT_TIE;
 				ctx.fillRect(GUTTER - 4, y + 1, 3, GROUP_H + n * rowH);
-				// A group is named by its colour, matching its haplotype row above: here,
+				// A group is named by its color, matching its haplotype row above: here,
 				// how many reads fit it best, and their share as a small bar.
 				const reads = pile.groupReads[g] ?? 0;
 				ctx.fillStyle = theme.gutterText;
@@ -2259,13 +2315,14 @@
 		return null;
 	}
 	function hapRowAt(py: number) {
-		const yy = py - (RULER_H + REF_H + 4);
+		if (py < HAP_TOP - 2) return null;
+		const yy = py - HAP_TOP + hapScroll;
 		for (let r = 0; r < hapRows.length; r++) if (yy >= hapY(r) && yy < hapY(r) + HAP_H) return hapRows[r];
 		return null;
 	}
 	function onContextMenu(e: MouseEvent) {
 		const rect = canvasEl!.getBoundingClientRect();
-		const row = hapRowAt(e.clientY - rect.top);
+		const row = walksOnly ? null : hapRowAt(e.clientY - rect.top);
 		if (!row) return;
 		e.preventDefault();
 		hover = null;
@@ -2421,13 +2478,20 @@
 							? `${hap.label}: one pangenome walk`
 						: `${hap.multiplicity.toLocaleString()} of ${hapTotal.toLocaleString()} pangenome walks take this path`
 			);
-			if (hapPick?.fit.has(hap.key))
+			if (!hap.isReference)
+				lines.push(
+					rowHighlights?.has(hap.key)
+						? 'Traced in the graph. Click to stop tracing it.'
+						: `Click to trace ${hap.multiplicity === 1 ? 'it' : `one of them (${hap.label})`} in the graph.`
+				);
+			if (!walksOnly && hapPick?.fit.has(hap.key))
 				lines.push(
 					hapPick.best.includes(hap.key)
 						? '● Shown because the reads here fit this path, though few walks take it.'
 						: '● One of the paths the reads here fit best.'
 				);
-			lines.push(
+			if (!walksOnly)
+				lines.push(
 					splitRows.includes(hap)
 						? 'The reads that fit it best are grouped below. Shift-click to take it out.'
 						: readColor === 'ref' && hap === compareRow
@@ -2491,7 +2555,9 @@
 		const hap = hapRowAt(py);
 		if (hap) {
 			// Shift-click: compare the reads to a row; with one already compared, split between the two.
-			if (e.shiftKey) picked.length || hap.isReference ? togglePick(hap) : compareTo(hap);
+			if (e.shiftKey && !walksOnly) picked.length || hap.isReference ? togglePick(hap) : compareTo(hap);
+			// A click: trace the walk in the graph.
+			else if (!hap.isReference) onWalkClick?.(hap.key);
 			return;
 		}
 		if (py >= RULER_H - NODE_H - GRAPH_H && py < RULER_H + REF_H) {
@@ -2523,9 +2589,25 @@
 <section class="pile" class:light={lightMode} class:fullscreen>
 	<header>
 		<div class="title">
-			<span class="badge">Reads</span>
-			<span class="who">{sampleLabel}</span>
-			{#if ok && grid && pile}
+			<span class="badge">{walksOnly ? 'MSA' : 'Reads'}</span>
+			{#if !walksOnly}<span class="who">{sampleLabel}</span>{/if}
+			{#if walksOnly && ok && grid}
+				<span class="dim">
+					{#if grid.contig && grid.window}{grid.contig}:{(Math.round(grid.window.start) + 1).toLocaleString()}–{Math.round(
+							grid.window.end
+						).toLocaleString()} ·{/if}
+					{hapTotal.toLocaleString()} pangenome <a
+						class="walks-link"
+						href="{base}/documentation/reads-and-variants#walks"
+						target="_blank"
+						rel="noopener"
+						title="A walk is one stretch of a haplotype through the graph; one haplotype can be several walks.">walks</a
+					>, {(hapRows.length - (refRow ? 1 : 0)).toLocaleString()} distinct{#if grid.truncatedRows}
+						· {grid.truncatedRows.toLocaleString()} more not shown{/if}{#if grid.truncatedWindow}
+						· clipped to {limits.maxMsaColumns.toLocaleString()} bp{/if}{#if !grid.hasSequence}
+						· <span class="note">this graph has no sequences, so no bases</span>{/if}
+				</span>
+			{:else if ok && grid && pile}
 				<span class="dim">
 					{#if grid.contig && grid.window}{grid.contig}:{(Math.round(grid.window.start) + 1).toLocaleString()}–{Math.round(
 							grid.window.end
@@ -2549,6 +2631,11 @@
 				</span>
 			{:else if grid?.note}
 				<span class="dim">{grid.note}</span>
+			{:else if walksOnly}
+				<span class="dim"
+					>The MSA shows the walks base by base on up to {limits.maxMsaColumns.toLocaleString()} bp: zoom the graph in
+					that far, or select a node.</span
+				>
 			{:else}
 				<span class="dim"
 					>The pileup shows reads base by base on up to {limits.maxMsaColumns.toLocaleString()} bp: zoom the graph in
@@ -2557,7 +2644,23 @@
 			{/if}
 		</div>
 		<div class="controls">
-			{#if ok}
+			{#if ok && walksOnly}
+				<span class="key"><i style="background:{lightMode ? '#cbd5e1' : '#475569'}"></i>on the reference</span>
+				<span class="key"><i style="background:{strand.alt}"></i>off the reference</span>
+				<button onclick={() => zoomBy(1 / 1.6)} title="Zoom out" aria-label="Zoom out">−</button>
+				<button onclick={() => zoomBy(1.6)} title="Zoom in" aria-label="Zoom in">+</button>
+				<button onclick={fit} title="Fit">Fit</button>
+				<button
+					class:active={columns === 'reference'}
+					aria-pressed={columns === 'reference'}
+					onclick={() => (columns = columns === 'reference' ? 'graph' : 'reference')}
+					title="Reference-centric view: alleles of up to {FOLD_MAX_BP} bp are drawn as marks on the reference columns (a colored base, a deletion line, an insertion tick), as in a genome browser. Longer alleles keep columns of their own."
+					>Reference-centric</button
+				>
+				{#if onMatchGraph && !fullscreen}
+					<button onclick={onMatchGraph} title="Move the MSA to the stretch the graph view shows. It stays put when the graph is panned or zoomed.">⌖ Graph view</button>
+				{/if}
+			{:else if ok}
 				{#if readColor === 'ref'}
 					<span class="key"><i style="background:{matchFill}"></i>matches {compareLabel}</span>
 					<span class="key"><i style="background:{strand.alt}"></i>another allele</span>
@@ -2589,7 +2692,7 @@
 					class:active={columns === 'reference'}
 					aria-pressed={columns === 'reference'}
 					onclick={() => (columns = columns === 'reference' ? 'graph' : 'reference')}
-					title="Reference-centric view: alleles of up to {FOLD_MAX_BP} bp are drawn as marks on the reference columns (a coloured base, a deletion line, an insertion tick), as in a genome browser. Longer alleles keep columns of their own."
+					title="Reference-centric view: alleles of up to {FOLD_MAX_BP} bp are drawn as marks on the reference columns (a colored base, a deletion line, an insertion tick), as in a genome browser. Longer alleles keep columns of their own."
 					>Reference-centric</button
 				>
 				{#if splitRows.length || !comparesRef}
@@ -2618,12 +2721,48 @@
 				<button
 					class="gear"
 					class:active={settingsOpen}
-					title="Pileup settings"
-					aria-label="Pileup settings"
+					title={walksOnly ? 'MSA settings' : 'Pileup settings'}
+					aria-label={walksOnly ? 'MSA settings' : 'Pileup settings'}
 					aria-expanded={settingsOpen}
 					onclick={() => (settingsOpen = !settingsOpen)}>⚙</button
 				>
-				{#if settingsOpen}
+				{#if settingsOpen && walksOnly}
+					<div class="settings-pop" style="max-height:{Math.max(220, height - 8)}px">
+						<div class="settings-title">MSA settings</div>
+						<div class="set-cols">
+							<div class="set-sec">
+								<div class="set-group">Columns</div>
+								<label class="set-row">
+									<input type="radio" name="msa-cols" checked={columns === 'graph'} onchange={() => (columns = 'graph')} />
+									<span>Graph nodes<span class="set-sub">Every node has columns of its own, so each allele of a site sits beside the others.</span></span>
+								</label>
+								<label class="set-row">
+									<input type="radio" name="msa-cols" checked={columns === 'reference'} onchange={() => (columns = 'reference')} />
+									<span
+										>Reference-centric<span class="set-sub"
+											>Alleles of up to {FOLD_MAX_BP} bp are marks on the reference columns. Longer alleles keep their columns.</span
+										></span
+									>
+								</label>
+							</div>
+							<div class="set-sec">
+								<div class="set-group">Bases on the walk rows</div>
+								<label class="set-row">
+									<input type="radio" name="msa-bases" checked={readBases === 'alt'} onchange={() => (readBases = 'alt')} />
+									<span>Off the reference<span class="set-sub">Every base on a node off the reference; the reference's nodes gray.</span></span>
+								</label>
+								<label class="set-row">
+									<input type="radio" name="msa-bases" checked={readBases === 'all'} onchange={() => (readBases = 'all')} />
+									<span>All<span class="set-sub">Every base, the reference's too.</span></span>
+								</label>
+								<label class="set-row">
+									<input type="radio" name="msa-bases" checked={readBases === 'novel'} onchange={() => (readBases = 'novel')} />
+									<span>None<span class="set-sub">Gray on the reference, gold off it.</span></span>
+								</label>
+							</div>
+						</div>
+					</div>
+				{:else if settingsOpen}
 					<div class="settings-pop" style="max-height:{Math.max(220, height - 8)}px">
 						<div class="settings-title">Pileup settings</div>
 						<div class="set-cols">
@@ -2649,7 +2788,7 @@
 									<span
 										>Reference-centric<span class="set-sub"
 											>As in a linear genome browser: alleles of up to {FOLD_MAX_BP} bp are marks on the reference
-											columns (a coloured base, a deletion line, an insertion tick). Longer alleles keep their columns.</span
+											columns (a colored base, a deletion line, an insertion tick). Longer alleles keep their columns.</span
 										></span
 									>
 								</label>
@@ -2682,12 +2821,12 @@
 								</label>
 							</div>
 							<div class="set-sec">
-								<div class="set-group">Read colour</div>
+								<div class="set-group">Read color</div>
 								<label class="set-row">
 									<input type="radio" name="pile-color" checked={readColor === 'ref'} onchange={() => (readColor = 'ref')} />
 									<span
 										>Compared to a haplotype<span class="set-sub"
-											>Grey where a read matches {compareLabel}, gold on an allele it does not have, base colours where a base differs. Shift-click a
+											>Gray where a read matches {compareLabel}, gold on an allele it does not have, base colors where a base differs. Shift-click a
 											haplotype row to group the reads by it.</span
 										></span
 									>
@@ -2696,7 +2835,7 @@
 									<input type="radio" name="pile-color" checked={readColor === 'strand'} onchange={() => (readColor = 'strand')} />
 									<span
 										>Strand<span class="set-sub"
-											>Blue forward, pink reverse, gold on a pangenome allele. A base is coloured where it differs from
+											>Blue forward, pink reverse, gold on a pangenome allele. A base is colored where it differs from
 											the graph.</span
 										></span
 									>
@@ -2740,7 +2879,7 @@
 					</div>
 				{/if}
 			</div>
-			{#if onClose}<button class="close" title="Close the reads panel" onclick={onClose}>✕</button>{/if}
+			{#if onClose}<button class="close" title={walksOnly ? 'Close the MSA view' : 'Close the reads panel'} onclick={onClose}>✕</button>{/if}
 		</div>
 	</header>
 	<div class="canvas-wrap" bind:this={wrapEl}>

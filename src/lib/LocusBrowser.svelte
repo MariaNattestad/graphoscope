@@ -994,7 +994,7 @@
 
 	// The menu's Reads and variants choice: no sample, a hosted example, or files of your own.
 	const sampleChoice = $derived<string>(ownChosen || ownData ? 'own' : activeExample ? activeExample.id : 'none');
-	/** A sample is loaded: the page says reads and variants are in beta. */
+	/** A sample is loaded (an example or files of your own). */
 	const sampleLoaded = $derived(!!activeExample || ownData);
 	function chooseNoSample() {
 		ownChosen = false;
@@ -1266,11 +1266,6 @@
 	<AppBar
 		tagline={sampleLoaded ? 'Reads and variant calls over HPRC graphs' : 'HPRC pangenome graphs, queried by locus'}
 	>
-		{#snippet links()}
-			{#if sampleLoaded}
-				<a class="beta-badge" href="{base}/documentation/reads-and-variants" title="Reads and variant calls are in beta: what is supported">Beta</a>
-			{/if}
-		{/snippet}
 		{#snippet children()}
 		<div class="querypill-wrap">
 			<button
@@ -1395,17 +1390,6 @@
 		</div>
 		{/snippet}
 	</AppBar>
-	{#if sampleLoaded}
-		<div class="beta-strip" role="note">
-			<b>Beta</b>
-			<span
-				>Reads and variant calls over the graph are in active development: variant calling within a pangenome
-				graph is new, and its file formats and standards are still shifting.</span
-			>
-			<a href="{base}/tutorial">Take the tour →</a>
-			<a href="{base}/documentation">Documentation →</a>
-		</div>
-	{/if}
 	{/if}
 
 {#snippet sampleFlow()}
@@ -1499,7 +1483,7 @@
 	</div>
 {/snippet}
 
-<!-- A sketch of each example's change: the reference as a grey line, the other
+<!-- A sketch of each example's change: the reference as a gray line, the other
      alleles in amber, calls as teal dots. -->
 {#snippet changeDiagram(kind: NonNullable<ExampleLocus['diagram']>)}
 	<svg class="ex-svg" viewBox="0 0 120 46" aria-hidden="true">
@@ -2133,39 +2117,6 @@
 	.qp-own-note {
 		font-size: 0.76rem;
 		color: #92400e;
-	}
-	.beta-strip {
-		flex: 0 0 auto;
-		padding: 0.3rem 1rem;
-		font-size: 0.78rem;
-		line-height: 1.4;
-		color: #78350f;
-		background: #fffbeb;
-		border-bottom: 1px solid #fde68a;
-	}
-	.beta-strip b {
-		margin-right: 0.4rem;
-		text-transform: uppercase;
-		letter-spacing: 0.06em;
-		font-size: 0.7rem;
-	}
-	.beta-strip a {
-		margin-left: 0.4rem;
-		color: #6d28d9;
-		font-weight: 600;
-		text-decoration: none;
-		white-space: nowrap;
-	}
-	.beta-badge {
-		font-size: 0.7rem;
-		font-weight: 700;
-		letter-spacing: 0.06em;
-		text-transform: uppercase;
-		color: #4c1d95;
-		background: #fde68a;
-		border-radius: 999px;
-		padding: 0.15rem 0.55rem;
-		text-decoration: none;
 	}
 	.locus-input {
 		position: relative;

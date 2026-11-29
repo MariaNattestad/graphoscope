@@ -26,7 +26,6 @@
 	} from './layoutModes';
 	import GraphCanvas, { type CanvasSkip, type CanvasApi } from './GraphCanvas.svelte';
 	import LayoutModePicker from './LayoutModePicker.svelte';
-	import MsaPanel from './MsaPanel.svelte';
 	import PileupPanel from '../reads/PileupPanel.svelte';
 	import SampleBox from '../reads/SampleBox.svelte';
 	import { base } from '$app/paths';
@@ -131,8 +130,8 @@
 		backboneNote?: string | null;
 		/** Whether the graph has real haplotype walks / paths to trace. False for a
 		 * reference-less GFA whose only "walk" is the computed backbone: walk-tracing
-		 * and walk-coverage colouring are meaningless there, so the walk hover mode
-		 * shows a note and the default colouring avoids coverage. Defaults to true (the
+		 * and walk-coverage coloring are meaningless there, so the walk hover mode
+		 * shows a note and the default coloring avoids coverage. Defaults to true (the
 		 * hosted locus browser, whose walks load on demand). */
 		hasTraversals?: boolean;
 		/** Layout mode to open on (before the user touches the control). The /gfa page
@@ -277,8 +276,8 @@
 	// funnel through the `context` prop and a new `gfa`), the graph gains nodes that
 	// were outside the previous window. Glow those new nodes until the info message is
 	// dismissed, and glow GREEN the ones that used to show as alt but now sit on the
-	// reference walk. "Don't change the colour scheme" — the glow is a halo behind the
-	// node (see GraphCanvas), not a recolour.
+	// reference walk. "Don't change the color scheme" — the glow is a halo behind the
+	// node (see GraphCanvas), not a recolor.
 	let glowSegments = $state<Set<string>>(new Set());
 	let glowGreenSegments = $state<Set<string>>(new Set());
 	let contextGlowMsg = $state(false);
@@ -389,7 +388,7 @@
 	//   'bubble' — light up every node of the bubble the hovered node belongs to,
 	//              and show that bubble's shortest/longest path in the inspector.
 	//   'walk'   — trace (disco-style) every haplotype walk that passes through the
-	//              hovered node, each in its own colour.
+	//              hovered node, each in its own color.
 	// Info by default so nothing extra is computed until asked — the two richer modes
 	// build an index over the graph (and walk mode may load the full-walk graph), so
 	// on a large locus they carry a slow-down warning (see hoverModeHeavy). This is
@@ -479,28 +478,11 @@
 
 	// What each node's fill encodes. Defaults to walk coverage (the original heatmap),
 	// except on a graph with no real walks/paths — there every node's coverage is 0, so
-	// the heatmap is a flat uniform colour; fall back to node length, which is always
+	// the heatmap is a flat uniform color; fall back to node length, which is always
 	// meaningful. The picker lives in the on-graph legend at the foot of the canvas.
 	const defaultColorMode: ColorMode = untrack(() => hasTraversals) ? 'coverage' : 'length';
 	let colorMode = $state<ColorMode>(untrack(() => initialView.color) ?? defaultColorMode);
 	const colorModeInfo = $derived(COLOR_MODES.find((m) => m.mode === colorMode) ?? COLOR_MODES[0]);
-	// The graph's fill colour for a node, handed to the MSA colour track so it mirrors
-	// the graph exactly. `colorMode`/`lightMode` are read only so this re-derives (and
-	// the track redraws) when the "color by" setting or theme changes.
-	const msaColorForSeg = $derived.by(() => {
-		colorMode;
-		lightMode;
-		const api = canvasApi;
-		const map = fullToShown;
-		// MSA ids are full-graph ids: colour each by the node on screen that holds it,
-		// and a node that was folded away in the reference tone.
-		return api
-			? (segId: string) => {
-					const shown = map.get(segId);
-					return shown ? api.colorForSegment(shown) : legendTheme.backbone;
-				}
-			: undefined;
-	});
 	// The legend swatch is drawn from the same ramp the canvas uses, so it tracks the
 	// light/dark theme (the picker itself sits on the app's light chrome regardless).
 	const legendTheme = $derived(lightMode ? lightTheme : darkTheme);
@@ -523,6 +505,8 @@
 	// selected node is highlighted in it.
 	let msaOpen = $state(false);
 	let msaHeight = $state(360);
+	/** The MSA's columns: every node of the graph, or reference-centric. */
+	let msaColumns = $state<'graph' | 'reference'>('graph');
 	// The MSA view is base-level, so it always reads the full graph (every walk,
 	// every small variant), loaded in the background, while the graph above keeps
 	// showing whatever it shows (sites or full). It shows either a fixed
@@ -537,7 +521,7 @@
 	const viewFitsMsa = $derived(viewSpan > 0 && viewSpan <= limits.maxMsaColumns);
 	// Opened from the node inspector: the stretch of reference in view when the
 	// graph is zoomed in that far (reference-based layouts), otherwise a window
-	// centred on the selected node.
+	// centered on the selected node.
 	function openMsaFromInspector() {
 		pileupOpen = false;
 		msaRegion = viewRange && viewFitsMsa ? { start: viewRange.start, end: viewRange.end } : null;
@@ -1191,7 +1175,7 @@
 		flashNonce++;
 	}
 	// Walks the user clicked in the MSA rows: each is traced (disco-style) in the graph
-	// in its own colour, and that colour is echoed back onto the MSA row label. Cleared
+	// in its own color, and that color is echoed back onto the MSA row label. Cleared
 	// on a new graph (its walk keys won't carry over).
 	let msaWalkKeys = $state<string[]>([]);
 	function toggleMsaWalk(key: string) {
@@ -1220,8 +1204,8 @@
 		}
 		return out;
 	});
-	// Walk key → highlight colour for every walk currently spotlit in the graph, so the
-	// MSA can echo the colour on the matching row. Covers MSA-clicked walks plus any
+	// Walk key → highlight color for every walk currently spotlit in the graph, so the
+	// MSA can echo the color on the matching row. Covers MSA-clicked walks plus any
 	// haplotype-panel pins/hover that happen to be lit.
 	const msaRowHighlights = $derived.by((): Map<string, string> => {
 		const m = new Map<string, string>();
@@ -1402,7 +1386,7 @@
 		// locus (e.g. HLA-A) gbz-base fragments haplotypes into many identical short
 		// walk records; left in, the cycle spends seconds re-highlighting the same
 		// handful of nodes, which reads as one node "blinking" forever. Direction
-		// doesn't change the drawn line, so normalise a walk and its reverse to one
+		// doesn't change the drawn line, so normalize a walk and its reverse to one
 		// key and keep only the first walk with each distinct trace.
 		const seen = new Set<string>();
 		for (const w of src.walks) {
@@ -1485,12 +1469,12 @@
 		return out;
 	});
 	// Haplotypes the user has pinned by clicking rows: each is traced at once, in its
-	// own colour, so several can be compared side by side. Cleared on a new graph and
+	// own color, so several can be compared side by side. Cleared on a new graph and
 	// when cycling disco starts.
 	let pinnedKeys = $state<string[]>([]);
 	// The one haplotype the layout straightens into a horizontal track above the
 	// reference (see the straightenPath layout option). Distinct from `pinnedKeys`
-	// (a colour-only comparison set): straighten reshapes the layout, so only one
+	// (a color-only comparison set): straighten reshapes the layout, so only one
 	// walk can hold it. Cleared on a new graph and when its key drops out of the list.
 	let straightenKey = $state<string | null>(null);
 	let haploFilter = $state('');
@@ -1543,11 +1527,11 @@
 	let hoverKey = $state<string | null>(null);
 	const hoverWalk = $derived(hoverKey ? (namedWalks.find((w) => w.key === hoverKey) ?? null) : null);
 
-	// A stable colour per haplotype, keyed to its position in the list so a given
-	// haplotype keeps its colour whether hovered, pinned, or cycled. A fixed cycle of
-	// six, all clear of the red–orange–yellow band the strands are coloured in and of
-	// the near-white backbone, ordered so neighbours in the list never share a hue.
-	// Lightness is tuned per colour so blue and violet don't read dimmer than green.
+	// A stable color per haplotype, keyed to its position in the list so a given
+	// haplotype keeps its color whether hovered, pinned, or cycled. A fixed cycle of
+	// six, all clear of the red–orange–yellow band the strands are colored in and of
+	// the near-white backbone, ordered so neighbors in the list never share a hue.
+	// Lightness is tuned per color so blue and violet don't read dimmer than green.
 	const WALK_COLORS: readonly { dark: string; light: string }[] = [
 		{ dark: '#4ade80', light: '#16a34a' }, // green
 		{ dark: '#b794ff', light: '#7c3aed' }, // violet
@@ -1670,10 +1654,10 @@
 	function projectWalk(steps: DiscoStep[]): DiscoStep[] | null {
 		return projectWalkOnto(steps, origToDisplayed);
 	}
-	// The set of coloured paths the canvas draws. Priority: a hover preview (single),
+	// The set of colored paths the canvas draws. Priority: a hover preview (single),
 	// then — while disco is cycling — the blinking walk (so straighten + disco shows
 	// every walk sweeping through the straightened layout), otherwise the pinned
-	// comparison set plus the straightened track's own colour.
+	// comparison set plus the straightened track's own color.
 	const discoPaths = $derived.by((): { path: DiscoStep[]; color: string }[] => {
 		if (hoverWalk) {
 			const p = projectWalk(hoverWalk.steps);
@@ -1688,7 +1672,7 @@
 			const p = projectWalk(w.steps);
 			if (p) out.push({ path: p, color: colorForKey(w.key) });
 		}
-		// Always colour the straightened track (unless it's already pinned), so the
+		// Always color the straightened track (unless it's already pinned), so the
 		// walk the layout reshaped around is easy to pick out from the floating rest.
 		if (straightenKey && !pinnedKeys.includes(straightenKey) && straightenPath) {
 			out.push({ path: straightenPath, color: colorForKey(straightenKey) });
@@ -1727,7 +1711,7 @@
 	});
 
 	// Dedupe a list of walk traces (a repetitive locus files many identical ones),
-	// colour them, and cap the count so a hover stays smooth.
+	// color them, and cap the count so a hover stays smooth.
 	function traceOverlays(paths: (DiscoStep[] | null)[]): { path: DiscoStep[]; color: string }[] {
 		const out: { path: DiscoStep[]; color: string }[] = [];
 		const seen = new Set<string>();
@@ -2674,7 +2658,7 @@
 			Software: 'Graphoscope',
 			...(locusLabel ? { Title: locusLabel } : {})
 		};
-		const pile = pileupOpen ? pileupApi : null;
+		const pile = pileupOpen || msaOpen ? pileupApi : null;
 		if (!pile) {
 			canvasApi?.exportImage(`${base}.png`, meta);
 			return;
@@ -2850,7 +2834,7 @@
 			<!-- Hover mode: what pointing at a node does, over and above the tooltip.
 			     Info (default) keeps hover cheap; Bubbles and Walks each build an index
 			     over the graph, so they read as opt-in and warn on a large locus. -->
-			<!-- The graph view's own key: what the colours mean and how to move about.
+			<!-- The graph view's own key: how to move about (the colors are in the graph's ⚙ menu).
 			     Here, not under the graph, so the graph and the reads get that height. -->
 			<section class="group view-key">
 				<div class="vk-head">
@@ -2861,31 +2845,6 @@
 						onclick={() => canvasApi?.resetView()}
 						title="Reset the view to the whole locus">⟲ Reset view</button
 					>
-				</div>
-				<label class="vk-color" title="What each node's fill encodes">
-					<span class="vk-k">Colour</span>
-					<select
-						class="color-select"
-						bind:value={colorMode}
-						onchange={() => trackEvent('widget_interact', { widget: 'graph_layout', action: 'color_mode' })}
-					>
-						{#each COLOR_MODES as m (m.mode)}
-							<option value={m.mode}>{m.label}</option>
-						{/each}
-					</select>
-				</label>
-				<div class="vk-scale">
-					<span
-						class="sw vk-bar"
-						class:grad={colorModeInfo.kind === 'heatmap'}
-						class:bubbles={colorModeInfo.kind === 'discrete'}
-						style={colorModeInfo.kind === 'heatmap' ? `background:${legendGradientCss(colorMode, lightMode, legendTheme)}` : ''}
-					></span>
-					<span class="vk-cap">{colorModeInfo.caption}{colorModeInfo.kind === 'heatmap' ? ' →' : ''}</span>
-				</div>
-				<div class="vk-scale">
-					<span class="sw backbone vk-bar"></span>
-					<span class="vk-cap">reference backbone</span>
 				</div>
 				<dl class="vk-keys">
 					<dt>scroll</dt>
@@ -2933,7 +2892,7 @@
 						role="radio"
 						aria-checked={hoverMode === 'walk'}
 						onclick={() => (hoverMode = 'walk')}
-						title="Trace every walk that passes through the hovered node, each in its own colour (needs the full-walk graph)."
+						title="Trace every walk that passes through the hovered node, each in its own color (needs the full-walk graph)."
 						>Walks</button
 					>
 				</div>
@@ -3156,9 +3115,6 @@
 								<span class="switch-sub">white background for figures</span>
 							</span>
 						</label>
-						<button class="action" onclick={() => exportImage()} title="Download the current view as a high-resolution PNG (the link to this view is embedded in the file)">
-							<svg class="cam" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" /><circle cx="12" cy="13" r="3" /></svg> Export PNG
-						</button>
 						<button
 							class="action"
 							onclick={copyLink}
@@ -3361,7 +3317,7 @@
 									<label title="Flat-ended strands smoothed with a centripetal Catmull-Rom spline; edges as curves that leave and arrive along the nodes">
 										<input type="checkbox" bind:checked={assemblyStyle.shape} /> Smooth strands, tangent edges
 									</label>
-									<label title="Colour the reference by position (a rainbow along it) and everything else dark grey">
+									<label title="Color the reference by position (a rainbow along it) and everything else dark gray">
 										<input type="checkbox" bind:checked={assemblyStyle.rainbow} /> Rainbow reference
 									</label>
 									<label title="Width follows how many haplotypes pass through the node">
@@ -3414,6 +3370,34 @@
 						</label>
 						{/if}
 			</section>
+			<section class="group ctl-panel view-key">
+				<span class="group-title">Color</span>
+					<label class="vk-color" title="What each node's fill encodes">
+						<span class="vk-k">By</span>
+						<select
+							class="color-select"
+							bind:value={colorMode}
+							onchange={() => trackEvent('widget_interact', { widget: 'graph_layout', action: 'color_mode' })}
+						>
+							{#each COLOR_MODES as m (m.mode)}
+								<option value={m.mode}>{m.label}</option>
+							{/each}
+						</select>
+					</label>
+					<div class="vk-scale">
+						<span
+							class="sw vk-bar"
+							class:grad={colorModeInfo.kind === 'heatmap'}
+							class:bubbles={colorModeInfo.kind === 'discrete'}
+							style={colorModeInfo.kind === 'heatmap' ? `background:${legendGradientCss(colorMode, lightMode, legendTheme)}` : ''}
+						></span>
+						<span class="vk-cap">{colorModeInfo.caption}{colorModeInfo.kind === 'heatmap' ? ' →' : ''}</span>
+					</div>
+					<div class="vk-scale">
+						<span class="sw backbone vk-bar"></span>
+						<span class="vk-cap">reference backbone</span>
+					</div>
+			</section>
 			<section class="group ctl-panel">
 				<span class="group-title">View</span>
 						{#if !referenceFree}
@@ -3439,14 +3423,6 @@
 								</span>
 							</label>
 						{/if}
-						<label class="switch" title="Spell out the bases of nodes under 5 bp as coloured tiles. Drawn only zoomed in, with 20 or fewer such nodes in view.">
-							<input type="checkbox" bind:checked={showNodeBases} />
-							<span class="track"><span class="thumb"></span></span>
-							<span class="switch-text">
-								<span class="switch-label">Bases on short nodes</span>
-								<span class="switch-sub">tiles on nodes under 5 bp, zoomed in</span>
-							</span>
-						</label>
 						<label
 							class="length-labels"
 							title="Label every node on screen at least this long with its length. Where labels would overlap the longer node wins; zoom in to make room. In the assembly view, deletion arcs get what they skip."
@@ -3469,6 +3445,14 @@
 								{#each LENGTH_LABEL_STEPS as bp (bp)}<span>{fmtStep(bp)}</span>{/each}
 							</span>
 						</label>
+						<label class="switch" title="Spell out the bases of nodes under 5 bp as colored tiles. Drawn only with the read pileup or the MSA open, zoomed in to fewer than 20 nodes.">
+							<input type="checkbox" bind:checked={showNodeBases} />
+							<span class="track"><span class="thumb"></span></span>
+							<span class="switch-text">
+								<span class="switch-label">Bases on short nodes</span>
+								<span class="switch-sub">with the pileup or MSA open, zoomed in to under 20 nodes</span>
+							</span>
+						</label>
 			</section>
 			{/snippet}
 			<div class="stage" class:msa-open={msaOpen || pileupOpen}>
@@ -3479,7 +3463,7 @@
 						class:active={graphSettingsOpen}
 						bind:this={graphGearBtn}
 						onclick={() => (graphSettingsOpen = !graphSettingsOpen)}
-						title="Graph view settings: simplify, layout, genes, bases, exits, length labels"
+						title="Graph view settings: simplify, layout, color, genes, exits, length labels, bases"
 						aria-label="Graph view settings"
 						aria-expanded={graphSettingsOpen}>⚙</button
 					>
@@ -3508,7 +3492,7 @@
 						{bubbleLongestBySeg}
 						{maxBubbleLongest}
 						nodeLabels={msaNames}
-						nodeBases={showNodeBases ? nodeBases : null}
+						nodeBases={showNodeBases && (pileupOpen || msaOpen) ? nodeBases : null}
 						{flashSegment}
 						{flashNonce}
 						glowSegments={pileHoverOne ?? pileHoverShown ?? glowSegments}
@@ -3684,24 +3668,36 @@
 						title="Drag to resize"
 					></div>
 					<div class="msa-split-inner">
-						<MsaPanel
+						<!-- The MSA is the read pileup without reads or calls: the same columns,
+						     node track, hover links and settings, every distinct walk a row. -->
+						<PileupPanel
+							walksOnly
+							onReady={(api) => (pileupApi = api)}
+							onExport={exportImage}
 							gfa={msaGfa}
 							{referenceSample}
-							selectedSegId={msaSelected}
+							placed={[]}
+							anchorSegId={msaSelected}
+							selectedSegIds={selected ? fullIdsOf(selected) : null}
+							groupOf={pileGroupOf}
+							hoverSegIds={hoveredNode ? fullIdsOf(hoveredNode) : null}
+							onHoverExact={(id) => (pileHoverExact = id)}
+							onHoverNode={(id) => (pileHoverSeg = id)}
 							region={msaRegion}
 							{lightMode}
-							colorForSeg={msaColorForSeg}
-							{colorMode}
-							rowHighlights={msaRowHighlights}
 							loadingFullGraph={discoLoading && !msaGfa}
 							fullGraphBlocked={!msaGfa && !discoAvailable}
+							bind:columns={msaColumns}
+							rowHighlights={msaRowHighlights}
+							onWalkClick={toggleMsaWalk}
+							onMatchGraph={viewRange && viewFitsMsa ? () => (msaRegion = { start: viewRange!.start, end: viewRange!.end }) : undefined}
 							onClose={() => {
 								msaOpen = false;
 								msaRegion = null;
+								pileHoverSeg = null;
+								pileHoverExact = null;
 							}}
-							onNames={(m) => (msaNamesFull = m)}
 							onNodeFlash={flashGraphNode}
-							onWalkSpotlight={toggleMsaWalk}
 						/>
 					</div>
 				</div>
@@ -3751,6 +3747,8 @@
 							bind:callDraw
 							bind:picked={pileupPicks}
 							simplifyOff={simplifyOffCtl}
+							rowHighlights={msaRowHighlights}
+							onWalkClick={toggleMsaWalk}
 							onClose={() => {
 								pileupOpen = false;
 								pileupRegion = null;
@@ -4740,7 +4738,7 @@
 		align-items: center;
 		gap: 0.15rem;
 	}
-	/* Gear + close share one square, flex-centred box so the two glyphs line up
+	/* Gear + close share one square, flex-centered box so the two glyphs line up
 	   despite their different sizes and metrics. */
 	.insp-gear,
 	.insp-close {
@@ -5139,14 +5137,15 @@
 	/* Legend of the pinned comparison set, top-right over the graph. */
 	.trace-legend {
 		position: absolute;
-		top: 10px;
-		right: 44px;
+		/* under the camera and ⚙ buttons, not over them */
+		top: 38px;
+		right: 6px;
 		z-index: 6;
 		display: flex;
 		flex-direction: column;
 		gap: 0.2rem;
 		max-width: 260px;
-		max-height: calc(100% - 20px);
+		max-height: calc(100% - 48px);
 		overflow-y: auto;
 		padding: 0.35rem 0.5rem;
 		border-radius: 10px;
@@ -5296,6 +5295,10 @@
 	.graph-settings-pop .layout-panel {
 		min-height: 0;
 		overflow: visible;
+	}
+	/* The menu scrolls as a whole; its sections keep their own height. */
+	.graph-settings-pop .group {
+		flex: 0 0 auto;
 	}
 	.gsp-title {
 		font-size: 0.72rem;

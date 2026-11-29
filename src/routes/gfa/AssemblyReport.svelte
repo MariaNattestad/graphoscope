@@ -12,7 +12,7 @@
 	let open = $state(false);
 	let query = $state('');
 
-	// Neighbour index (undirected), built once per graph — powers the segment lookup.
+	// Neighbor index (undirected), built once per graph — powers the segment lookup.
 	const neighbors = $derived.by(() => {
 		const m = new Map<string, Set<string>>();
 		for (const l of gfa.links) {

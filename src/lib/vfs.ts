@@ -245,7 +245,7 @@ abstract class BlockCachedReader implements RangeReader {
 		let firstBlock = index;
 		let limit = index + windowBlocks;
 		if (windowBlocks < this.minWindow) {
-			// A lookup that hops around a neighbourhood (a read set's node records):
+			// A lookup that hops around a neighborhood (a read set's node records):
 			// take the whole aligned chunk the block sits in, behind it as well as
 			// ahead, so the next hops land in it.
 			const chunk = Math.floor(index / this.minWindow) * this.minWindow;

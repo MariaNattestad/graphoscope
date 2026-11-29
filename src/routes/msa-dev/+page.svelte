@@ -4,7 +4,7 @@
 	// stays open so changes are visible immediately. Not part of the product nav.
 	import { parseGfa, type Gfa } from '$lib/gfa';
 	import { ALL_FIXTURES, type Fixture } from '$lib/graph/fixtures';
-	import MsaPanel from '$lib/graph/MsaPanel.svelte';
+	import PileupPanel from '$lib/reads/PileupPanel.svelte';
 	import GraphLayoutView from '$lib/graph/GraphLayoutView.svelte';
 
 	let selectedId = $state(ALL_FIXTURES[0].id);
@@ -108,7 +108,7 @@
 
 	<div class="msa-embed">
 		{#key selectedId}
-			<MsaPanel {gfa} referenceSample={fixture.referenceSample} selectedSegId={selectedNode} {lightMode} />
+			<PileupPanel walksOnly {gfa} referenceSample={fixture.referenceSample} placed={[]} anchorSegId={selectedNode} selectedSegIds={selectedNode ? [selectedNode] : null} {lightMode} />
 		{/key}
 	</div>
 </main>

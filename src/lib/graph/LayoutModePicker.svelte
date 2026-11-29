@@ -46,7 +46,7 @@
 					<line class="ref" x1="3" y1="35" x2="61" y2="35" />
 				{/if}
 				{#if m.id === 'classic'}
-					<!-- Bubbles as horizontal lanes, each centred over its anchor. -->
+					<!-- Bubbles as horizontal lanes, each centered over its anchor. -->
 					<path class="link" d="M14 35 L9 25 M14 35 L19 25" />
 					<path class="alt" d="M9 25 H19" />
 					<path class="link" d="M32 35 L28 25 M32 35 L36 25 M31 35 L29 16 M33 35 L35 16" />

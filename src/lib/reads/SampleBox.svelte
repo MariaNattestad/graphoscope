@@ -42,7 +42,7 @@
 	} = $props();
 
 	const sorted = $derived([...calls].sort((a, b) => (a.refStart ?? 0) - (b.refStart ?? 0)));
-	/** A call's dot takes its call set's colour; a calls table's calls are grey. */
+	/** A call's dot takes its call set's color; a calls table's calls are gray. */
 	const dotColor = (c: SiteCall) => (c.call.vcf ? callSetColor(c.call.set ?? 0) : '#a3a3a3');
 	const SHOWN = 200;
 	function toggleSet(i: number) {

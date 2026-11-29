@@ -449,7 +449,7 @@ export function rotateReferenceLeftToRight(
 }
 
 /** Part 2, after layout: split each run's polyline back into its members, in
- * proportion to their drawn lengths, so hit-testing, labels and colour work per
+ * proportion to their drawn lengths, so hit-testing, labels and color work per
  * original node again. */
 function splitRuns(
 	res: LayoutResult,

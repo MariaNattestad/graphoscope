@@ -36,7 +36,7 @@ the published arrangements.
 
 ![Hovering one MLPH node traces the single haplotype that carries it](docs/images/trace-walk.png)
 
-Hover a node to trace every walk through it, each in its own colour. This MLPH
+Hover a node to trace every walk through it, each in its own color. This MLPH
 node is carried by one haplotype, whose walk runs the outer ring. Turn on
 "disco-walks" to flash many haplotype walks in rapid succession.
 
@@ -73,8 +73,8 @@ Nothing is surjected onto the linear reference first, so what the graph knows is
 
 - **Read depth is a ribbon along every node**, and every link is as thick as the reads
   that cross it. A read that carries an allele the graph has lies on that allele's node.
-- **Each call is a dot on the node it sits on**, in its call set's colour (each caller its
-  own colour). A half disc is one copy, a whole disc both. Clicking a call gives the count
+- **Each call is a dot on the node it sits on**, in its call set's color (each caller its
+  own color). A half disc is one copy, a whole disc both. Clicking a call gives the count
   of walks in the graph that spell each allele ("N of M walks"; counts are of
   [walks, not haplotypes](https://graphoscope.omgenomics.com/documentation/reads-and-variants#walks)).
 - **The pileup shows reads base by base on the graph's node columns**, under the
@@ -325,7 +325,7 @@ The parsed `Gfa` (from `src/lib/gfa.ts`) drives several views:
     have no nodes, so their structural-link arc is made hoverable/clickable to
     inspect the same way.
   - **Walks** — hovering any node traces every walk that passes through it, each in
-    its own colour (a live, hover-driven version of the disco-walks spotlight).
+    its own color (a live, hover-driven version of the disco-walks spotlight).
     Hovering a deletion (skip) arc traces the walks that *take* that deletion —
     walks don't name their edges, but a walk takes a skip exactly when its projected
     path steps straight from the skip's two reference nodes with nothing between, so
@@ -349,13 +349,13 @@ The parsed `Gfa` (from `src/lib/gfa.ts`) drives several views:
   to the same haplotype); on
   the `/gfa` viewer their real sample names are kept. It's the paused counterpart to
   disco-walks: hover a row to preview its path, click to pin one or several in their
-  own colours for side-by-side comparison, or from the node inspector restrict the list
+  own colors for side-by-side comparison, or from the node inspector restrict the list
   to the walks through a clicked node. Each row also has a **straighten** (📐) toggle —
   a layout mode that pins that one walk's off-reference segments to a single horizontal
   track a clear gap *below* the reference, laid out left-to-right in walk order so its
   alt alleles read as a second genome-browser track anchored near the reference nodes
   they branch from. The bubbles hanging directly off that walk get permission to settle
-  down beside the track (a bounded BFS through non-backbone neighbours, exempt from the
+  down beside the track (a bounded BFS through non-backbone neighbors, exempt from the
   usual "stay above the line" push), while every unrelated bubble keeps force-relaxing
   above the reference (`straightenPath` in `forceLayout.ts`). Straightening and
   disco-walks compose: straighten by one walk, then start disco to watch every other
@@ -378,8 +378,11 @@ The parsed `Gfa` (from `src/lib/gfa.ts`) drives several views:
   reference in view when the reference-based graph is zoomed in to 6 kb or less
   (3 kb on a phone), otherwise across a window around the selected node. It reads
   the full graph in the background, while the graph above keeps its view and
-  simplification; MSA node names and clicks map onto the simplified nodes
-  that hold them.
+  simplification; clicks and hovers map onto the simplified nodes that hold
+  them. It is the read pileup's panel (`PileupPanel.svelte` with `walksOnly`)
+  without reads or calls: the same node track, hover links and reference-centric
+  columns, with every distinct walk as a row (most common first, named by how
+  many walks take it). Click a row to trace that walk in the graph.
 - **Assembly graph** layout (`src/lib/graph/assemblyLayout.ts`, under
   Reference-free) — a force layout that reads like an assembly-graph view: the
   reference as a backbone running left to right, each variant a visible bubble or
@@ -435,7 +438,7 @@ synthetic fixtures are also what the Rust unit tests assert on
   (left alone when two fit, as an SNP's two alleles do). The segments table
   (`*.gref-segs.tsv.gz`, a few MB per HPRC graph, fetched once) says which `_alt` contigs
   hang off a window.
-- **Pileup** (`pileup.ts`, `PileupPanel.svelte`). The MSA view's node columns, with reads
+- **Pileup** (`pileup.ts`, `PileupPanel.svelte`). The MSA's node columns, with reads
   as rows packed like a genome browser's. A read on an allele that is not on the reference
   lies on that allele's columns, and a base is marked only where it differs from the
   allele. `findDifferences` lists the places where reads agree on a difference from the
@@ -557,13 +560,13 @@ An error returns `{ "ok": false, "error": "…", "query": { … } }` with the sa
 
 Agents learn the app from `static/llms.txt`, `/api`'s help and this README, not
 from the UI. So a UI change that adds, renames or removes a setting, layout,
-colour mode, example or loading step is incomplete until it is reflected in
+color mode, example or loading step is incomplete until it is reflected in
 these places:
 
 | What changed | Update |
 | --- | --- |
 | A view setting (new control, renamed option, new default) | `PARAMS` and the parser in `src/lib/urlState.ts`; seed it from `initialView` and report it in the `onParams` effect in `src/lib/graph/GraphLayoutView.svelte`, so a link sets it and the address bar follows it |
-| A layout or colour mode added, renamed or removed | `src/lib/graph/layoutModes.ts` / `colors.ts`, plus any alias in `parseLayoutMode` (`urlState.ts`) |
+| A layout or color mode added, renamed or removed | `src/lib/graph/layoutModes.ts` / `colors.ts`, plus any alias in `parseLayoutMode` (`urlState.ts`) |
 | A `/gfa` example | give it an `id` in `EXAMPLES` (`src/routes/gfa/+page.svelte`) |
 | A `/gfaidx` index that can be opened by name | give it an `id` in `EXAMPLES` (`src/routes/gfaidx/+page.svelte`) |
 | Any of the above | `static/llms.txt` (the parameter reference and its examples) |
@@ -573,7 +576,7 @@ these places:
 | A new kind of sample data (a file format, a track) | its loading status in `onRenderState`'s wait list, its counts in `setAgentSample` (`src/lib/LocusBrowser.svelte`), and `llms.txt`'s sample section (the parameter, the manifest key, what is drawn) |
 
 `src/lib/urlState.test.ts` fails when `llms.txt` is missing a parameter, layout id,
-colour mode, `/gfa` example id or `/gfaidx` index id, and the "links for agents" tests in
+color mode, `/gfa` example id or `/gfaidx` index id, and the "links for agents" tests in
 `e2e/offline.spec.ts` check that a link reaches `done` with its settings applied.
 Prose, defaults and examples aren't checked, so read the `llms.txt` lines you touch.
 

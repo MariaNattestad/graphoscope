@@ -66,7 +66,7 @@ export function rgfaBackbone(gfa: Gfa): RgfaBackbone | null {
 
 	// Some rGFAs leave a shared root/tip segment untagged (e.g. gfatools' MT.gfa
 	// doesn't tag its first segment). Extend the rank-0 chain through such untagged
-	// neighbours at either end — following an unambiguous single link — so the
+	// neighbors at either end — following an unambiguous single link — so the
 	// backbone stays whole and its coordinates start at the true 0.
 	const inAdj = new Map<string, string[]>();
 	const outAdj = new Map<string, string[]>();

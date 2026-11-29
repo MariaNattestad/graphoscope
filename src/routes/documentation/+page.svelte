@@ -98,7 +98,7 @@
 					<img src="{base}/about/trace-walk.png" alt="Hovering one MLPH node traces the single haplotype that carries it" />
 				</figure>
 				<p>
-					Hover a node to trace every walk through it, each in its own colour. This MLPH node is
+					Hover a node to trace every walk through it, each in its own color. This MLPH node is
 					carried by one haplotype, whose walk runs the outer ring. Turn on "disco-walks" to flash many
 					haplotype walks in rapid succession.
 				</p>
