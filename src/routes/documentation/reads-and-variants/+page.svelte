@@ -273,7 +273,7 @@
 	<p>
 		Graphoscope checks this itself. Every alignment records the length of the walk it was aligned to, and in
 		the right graph that is exactly the sum of the nodes' lengths. If the reads on a window disagree with the
-		graph shown, the Reads tab says so in red, with one read as the example, instead of drawing a picture
+		graph shown, the Sample tab says so in red, with one read as the example, instead of drawing a picture
 		that looks right and is not. Coverage is checked the same way, against the bases its reads left
 		uncovered on each node.
 	</p>
@@ -410,7 +410,7 @@
 	<p>
 		To compare callers on one sample, make <code>calls</code> a list:
 		<code>[{'{'} "name": "vg call", "url": "a.vcf.gz" {'}'}, {'{'} "name": "DeepVariant", "url": "b.vcf.gz" {'}'}]</code>.
-		Each set gets its own color, its own row in the pileup and a switch in the Reads tab. Short names fit best.
+		Each set gets its own color, its own row in the pileup and a switch in the Sample tab. Short names fit best.
 	</p>
 
 	<h2>Files you already have, not a manifest</h2>

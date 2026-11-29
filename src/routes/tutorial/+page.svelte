@@ -38,18 +38,18 @@
 			todo: [
 				{ id: 'node', text: 'Click a node to inspect it' },
 				{ id: 'zoom', text: 'Zoom in with scroll or a pinch' },
-				{ id: 'disco', text: 'Play 🪩 disco-walks in the Walks tab' }
+				{ id: 'disco', text: 'Play 🪩 disco-walks (a button over the graph)' }
 			]
 		},
 		{
 			title: 'Walks through the graph',
 			look: [
-				'Each walk is one stretch of a haplotype. Many walks take the same path; the Walks tab on the left lists the distinct ones, with how many take each.',
-				'The MSA lays the same walks out base by base under the graph, one row per distinct path. Hover a node in either view to find it in the other; click a row to trace that walk.'
+				'Each walk is one stretch of a haplotype, and many walks take the same path.',
+				'The pileup lays them out base by base under the graph: one row per distinct path, named by how many walks take it. Hover a node in either view to find it in the other.'
 			],
 			todo: [
-				{ id: 'walk', text: 'In the Walks tab, click a walk to trace it' },
-				{ id: 'msa', text: 'Click a node, then “Show MSA” in its box' }
+				{ id: 'msa', text: 'Click a node, then “Show the pileup” in its box' },
+				{ id: 'walk', text: 'Click a walk row in the pileup to trace it' }
 			]
 		},
 		{
@@ -69,7 +69,7 @@
 				'Each caller has its own row under the graph and in the pileup. A whole dot means both copies; a half dot, one.'
 			],
 			todo: [
-				{ id: 'pileup', text: 'Open the read pileup (Reads tab, or it opens by itself)' },
+				{ id: 'pileup', text: 'Open the pileup (Sample tab, or it opens by itself)' },
 				{ id: 'call', text: 'Click a call to read it' }
 			]
 		},
@@ -128,10 +128,10 @@
 		if (q.get('select')) next.node = true;
 		if (q.get('range')) next.zoom = true;
 		if (q.get('pin')) next.walk = true;
-		if (q.get('msa') === '1') next.msa = true;
-		if (doc.querySelector('button.disco.on')) next.disco = true;
+		if (q.get('pileup') === '1' || q.get('msa') === '1') next.msa = true;
+		if (doc.querySelector('button[aria-label="Disco-walks"][aria-pressed="true"]')) next.disco = true;
 		if ((q.get('dataset') ?? '').includes('/hg003/')) next.example = true;
-		if ([...doc.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Close the read pileup')) next.pileup = true;
+		if ([...doc.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Close the pileup')) next.pileup = true;
 		if ([...doc.querySelectorAll('.insp-title')].some((t) => /^Variant/.test(t.textContent ?? ''))) next.call = true;
 		if ((q.get('haps') ?? '').split(',').filter((k) => k && k !== '#ref').length >= 2) next.group = true;
 		if (Object.keys(next).some((k) => next[k as Check] !== done[k as Check])) done = next;

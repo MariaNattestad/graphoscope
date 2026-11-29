@@ -1,6 +1,7 @@
 <script lang="ts">
-	// Sidebar box for a sample laid over the graph: what was loaded, the switch for
-	// the depth ribbons, the door to the pileup, and the list of calls.
+	// Sidebar box for a sample laid over the graph: what was loaded, the key to the
+	// depth ribbons (their switch is in the graph's ⚙ menu), the door to the pileup,
+	// and the list of calls.
 	import { base } from '$app/paths';
 	import { callSetColor, type SampleData } from './sample';
 	import { LOW_MAPQ, type ReadTrack } from './model';
@@ -12,7 +13,7 @@
 		track,
 		calls,
 		walksLoaded,
-		showDepth = $bindable(true),
+		showDepth = true,
 		hiddenSets = $bindable(new Set<number>()),
 		pileupOpen,
 		selectedCallKey,
@@ -75,10 +76,6 @@
 			{#if track.source === 'reads'}<b>{track.placed.length.toLocaleString()}</b> reads ·{/if}
 			<b>{Math.round(track.baseline).toLocaleString()}×</b> typical depth{track.source === 'coverage' ? ' in this window' : ''}
 		</div>
-		<label class="check">
-			<input type="checkbox" bind:checked={showDepth} />
-			<span>Read depth on the graph</span>
-		</label>
 		{#if showDepth}
 			<div
 				class="legend"
@@ -99,7 +96,7 @@
 		{/if}
 		{#if sample.readsStatus !== 'none' && sample.readsStatus !== 'too-wide'}
 			<button class="primary" class:on={pileupOpen} onclick={onPileup}>
-				{pileupOpen ? 'Close the read pileup' : 'Open the read pileup'}
+				{pileupOpen ? 'Close the pileup' : 'Open the pileup'}
 			</button>
 			{#if track.source === 'coverage'}
 				<p class="hint">
@@ -330,12 +327,6 @@
 	.line.mismatch a {
 		color: inherit;
 		font-weight: 600;
-	}
-	.check {
-		display: flex;
-		align-items: center;
-		gap: 0.35rem;
-		cursor: pointer;
 	}
 	.legend {
 		display: flex;

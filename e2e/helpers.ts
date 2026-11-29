@@ -93,7 +93,7 @@ async function sweepCanvas(page: Page) {
 }
 
 /** Drive the graph view's main controls: each node-inspector mode with a canvas
- * sweep, the reference-free layout and back, and the MSA panel. */
+ * sweep, the reference-free layout and back, and the pileup. */
 export async function exerciseGraphView(page: Page) {
 	await waitForLayout(page);
 	const modes = page.getByRole('radiogroup', { name: 'Node inspector mode' });
@@ -106,25 +106,26 @@ export async function exerciseGraphView(page: Page) {
 	// The layout picker lives in the graph view's ⚙ menu (a click on the graph closes it).
 	const gear = page.getByRole('button', { name: 'Graph view settings' });
 	await gear.click();
-	const family = page.getByRole('group', { name: 'Layout family' });
+	const family = page.getByRole('radiogroup', { name: 'Layout family' });
 	if (await family.isVisible()) {
-		await family.getByRole('button', { name: 'Reference-free' }).click();
+		await family.getByRole('radio', { name: 'Reference-free' }).click();
 		await waitForLayout(page);
 		await page.keyboard.press('Escape');
 		await sweepCanvas(page);
 		await gear.click();
-		await family.getByRole('button', { name: 'Reference-based' }).click();
+		await family.getByRole('radio', { name: 'Reference-based' }).click();
 		await waitForLayout(page);
 	}
 	await page.keyboard.press('Escape');
-	await page.getByRole('tablist', { name: 'Sidebar' }).getByRole('tab', { name: 'Inspect' }).click();
+	const inspect = page.getByRole('tablist', { name: 'Sidebar' }).getByRole('tab', { name: 'Inspect' });
+	if (await inspect.isVisible()) await inspect.click();
 
-	// The MSA opens from the node inspector, once the sweep's click selected a node.
-	const msa = page.getByRole('button', { name: /Show MSA/ });
-	if (await msa.isVisible()) {
-		await msa.click();
-		await expect(page.getByLabel('Resize the MSA panel')).toBeVisible({ timeout: 120_000 });
-		// With the panel open, a node click rebuilds its MSA grid.
+	// The pileup opens from the node inspector, once the sweep's click selected a node.
+	const pileup = page.getByRole('button', { name: /Show the pileup/ });
+	if (await pileup.isVisible()) {
+		await pileup.click();
+		await expect(page.getByLabel('Resize the pileup')).toBeVisible({ timeout: 120_000 });
+		// With the panel open, a node click rebuilds its grid.
 		await sweepCanvas(page);
 	}
 }

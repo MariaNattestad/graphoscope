@@ -23,8 +23,11 @@
 		querying = false,
 		computing = false,
 		layoutMs = 0,
-		walkNoun = 'haplotype walks'
+		walkNoun = 'haplotype walks',
+		onRawData
 	}: {
+		/** Open the graph as GFA text and tables. */
+		onRawData?: () => void;
 		locusLabel: string;
 		stats?: GfaStats | null;
 		reduced?: ReducedStats | null;
@@ -172,6 +175,7 @@
 			{/if}
 		</div>
 	{:else}
+		<div class="rep-line-wrap">
 		<button class="rep-line" onclick={() => (open = true)} title="Show the full query report">
 			<span class="rep-name">{locusLabel}</span>
 			{#if stats}
@@ -183,10 +187,37 @@
 			{/if}
 			<span class="rep-caret" aria-hidden="true">▾</span>
 		</button>
+		{#if onRawData}
+			<button class="rep-raw" onclick={onRawData} title="The graph as GFA text and tables: segments, links and walks, with a download">GFA</button>
+		{/if}
+		</div>
 	{/if}
 </div>
 
 <style>
+	.rep-line-wrap {
+		display: flex;
+		align-items: stretch;
+	}
+	.rep-line-wrap .rep-line {
+		flex: 1 1 auto;
+		min-width: 0;
+	}
+	.rep-raw {
+		flex: 0 0 auto;
+		font: inherit;
+		font-size: 0.68rem;
+		font-weight: 700;
+		color: #6d28d9;
+		background: transparent;
+		border: 0;
+		border-left: 1px solid #e6e8ec;
+		padding: 0 0.55rem;
+		cursor: pointer;
+	}
+	.rep-raw:hover {
+		background: #f5f3ff;
+	}
 	.report {
 		background: #fff;
 		border: 1px solid #e6e8ec;

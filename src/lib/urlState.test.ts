@@ -156,6 +156,9 @@ describe('parseParams', () => {
 		expect(parse('call=here', 'locus').warnings[0]).toMatch(/contig:position/);
 		expect(parse('callview=graph', 'locus').graph.callview).toBe('graph');
 		expect(parse('callview=best', 'locus').warnings[0]).toMatch(/record or graph/);
+		expect(parse('walkrows=all', 'locus').graph.walkrows).toBe('all');
+		expect(parse('walkrows=some', 'locus').warnings[0]).toMatch(/relevant or all/);
+		expect(parse('pileup=1', 'gfa').graph.pileup).toBe(true);
 		expect(parse('haps=%23ref,HG00733%231', 'locus').graph.haps).toEqual(['#ref', 'HG00733#1']);
 		expect(parse('columns=igv', 'locus').warnings[0]).toMatch(/graph or reference/);
 		expect(parse('layout=strands&gene=SMN1', 'locus').warnings).toEqual([]);

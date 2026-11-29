@@ -51,6 +51,10 @@
 	import { buildCoverageTrack } from '../reads/tracks';
 	import type { CanvasCall } from './GraphCanvas.svelte';
 	import QueryReport from './QueryReport.svelte';
+	import SettingsMenu from '../settings/SettingsMenu.svelte';
+	import SettingsSection from '../settings/SettingsSection.svelte';
+	import SettingsChoice from '../settings/SettingsChoice.svelte';
+	import SettingsSwitch from '../settings/SettingsSwitch.svelte';
 	import { computeBubbles } from './bubbles';
 	import { looseEnds } from './exitCues';
 	import { DEFAULT_ASSEMBLY, LENGTH_MAPS, type AssemblyOptions } from './assemblyLayout';
@@ -408,10 +412,10 @@
 	// The skip-edge bubble under the pointer (reported by the canvas).
 	let hoveredSkip = $state<string | null>(null);
 
-	// The sidebar's two top-level tabs: Inspect (Simplify, the node inspector,
-	// haplotypes) and Settings (layout and view options). Settings sits beside the
-	// graph rather than over it, so a change can be watched as it lands.
-	let sideTab = $state<'inspect' | 'walks' | 'sample' | 'settings'>('inspect');
+	// The sidebar's two tabs: Inspect (the node inspector) and Sample (its reads,
+	// call sets and calls). The graph's settings are in its ⚙ menu, the walks in the
+	// pileup, and the view's buttons over the graph.
+	let sideTab = $state<'inspect' | 'sample'>('inspect');
 	// The graph view's own settings (its ⚙ menu): what applies to the graph view only.
 	let graphSettingsOpen = $state(false);
 	let graphGearBtn = $state<HTMLElement>();
@@ -447,12 +451,16 @@
 		hadSample = has;
 	});
 	// The inspectors live in the Inspect tab: selecting something brings it forward.
+	// A call or a variant opens in the Sample tab's list, under its row, when that
+	// tab is the one showing.
 	$effect(() => {
-		const subject = selectedCallKey ?? selectedVariantKey ?? (hoverMode !== 'none' ? selected : null) ?? selectedFeature ?? selectedSkip ?? selectedExit;
-		if (subject != null && !untrack(() => inspectorDismissed)) untrack(() => (sideTab = 'inspect'));
-	});
-	$effect(() => {
-		if (sideTab === 'walks' && !showHaploBox) untrack(() => (sideTab = 'inspect'));
+		const call = selectedCallKey ?? selectedVariantKey;
+		const subject = call ?? (hoverMode !== 'none' ? selected : null) ?? selectedFeature ?? selectedSkip ?? selectedExit;
+		if (subject == null || untrack(() => inspectorDismissed)) return;
+		untrack(() => {
+			if (call != null && sideTab === 'sample') return;
+			sideTab = 'inspect';
+		});
 	});
 
 	// Label nodes on screen with their length (e.g. "6 kb"): those at least the
@@ -503,10 +511,7 @@
 	// the haplotypes in a window, laid out base by base along the graph's nodes
 	// (msa.ts; no alignment is computed). Opened from the node inspector; the
 	// selected node is highlighted in it.
-	let msaOpen = $state(false);
 	let msaHeight = $state(360);
-	/** The MSA's columns: every node of the graph, or reference-centric. */
-	let msaColumns = $state<'graph' | 'reference'>('graph');
 	// The MSA view is base-level, so it always reads the full graph (every walk,
 	// every small variant), loaded in the background, while the graph above keeps
 	// showing whatever it shows (sites or full). It shows either a fixed
@@ -515,25 +520,8 @@
 	const msaGfa = $derived(discoWalksGfa ?? (inputGfa.reduced ? null : inputGfa));
 	/** Stretch of reference on screen, from the canvas (reference-based layouts only). */
 	let viewRange = $state<{ contig: string; start: number; end: number } | null>(null);
-	/** The window the open MSA view covers. */
-	let msaRegion = $state<{ start: number; end: number } | null>(null);
 	const viewSpan = $derived(viewRange ? viewRange.end - viewRange.start : Infinity);
 	const viewFitsMsa = $derived(viewSpan > 0 && viewSpan <= limits.maxMsaColumns);
-	// Opened from the node inspector: the stretch of reference in view when the
-	// graph is zoomed in that far (reference-based layouts), otherwise a window
-	// centered on the selected node.
-	function openMsaFromInspector() {
-		pileupOpen = false;
-		msaRegion = viewRange && viewFitsMsa ? { start: viewRange.start, end: viewRange.end } : null;
-		msaOpen = true;
-		if (!msaGfa && discoAvailable && !discoLoading) onRequestDiscoGraph?.();
-		trackEvent('widget_interact', {
-			widget: 'graph_layout',
-			action: 'open_msa',
-			source: msaRegion ? 'view' : 'node'
-		});
-	}
-
 	// ---- A sample over the graph: reads and calls --------------------------------
 	// Reads are placed on the graph as drawn (depth along each node, reads across
 	// each link), so Simplify on or off both show them; the base-level pileup
@@ -547,6 +535,8 @@
 	let callDraw = $state<'record' | 'graph'>(untrack(() => initialView.callview) ?? 'graph');
 	/** The pileup's haplotype rows picked to compare the reads to (`haps=`). */
 	let pileupPicks = $state<string[]>(untrack(() => initialView.haps) ?? []);
+	/** With reads, which walks the pileup gives a row: the relevant ones, or all. */
+	let pileupWalkRows = $state<'relevant' | 'all'>(untrack(() => initialView.walkrows) ?? 'relevant');
 	const foldBp = $derived(showingAllNodes ? 0 : Math.max(50, sitesThreshold));
 	const readsTrack = $derived(
 		sample?.reads
@@ -1083,8 +1073,6 @@
 		}, 180);
 	});
 	function openPileup(at?: PileAnchor) {
-		msaOpen = false;
-		msaRegion = null;
 		pileupOpen = true;
 		pileupAnchor = at ?? pileupAnchorNow();
 		pileFocus = selectedCall
@@ -1092,10 +1080,22 @@
 			: selected && !(viewRange && viewFitsMsa)
 				? { segIds: [...fullIdsOf(selected)], nonce: ++pileNonce }
 				: null;
-		// Reads need more rows than the alignment view's haplotypes: about two thirds
-		// of the window, the graph keeping the rest.
-		msaHeight = Math.max(msaHeight, Math.min(Math.round(window.innerHeight * 0.64), window.innerHeight - 260));
+		// Reads need more rows than the walks alone: about two thirds of the window,
+		// the graph keeping the rest.
+		if (sample) msaHeight = Math.max(msaHeight, Math.min(Math.round(window.innerHeight * 0.64), window.innerHeight - 260));
 		if (!msaGfa && discoAvailable && !discoLoading) onRequestDiscoGraph?.();
+		trackEvent('widget_interact', { widget: 'graph_layout', action: 'open_pileup', source: sample ? 'reads' : 'walks' });
+	}
+	function closePileup() {
+		pileupOpen = false;
+		pileupRegion = null;
+		pileupReadsRegion = null;
+		pileupNodeWindow = null;
+		pileupAnchor = null;
+		pileVisible = null;
+		pileHoverSeg = null;
+		pileHoverExact = null;
+		pileHoverCall = null;
 	}
 	/** Select a call, bring it into view and show its reads. */
 	function focusCall(key: string, zoom: boolean) {
@@ -1179,6 +1179,12 @@
 	// on a new graph (its walk keys won't carry over).
 	let msaWalkKeys = $state<string[]>([]);
 	function toggleMsaWalk(key: string) {
+		// A named walk is pinned, as the walk list did: it gets the graph's legend
+		// and goes into the link (pin=).
+		if (namedWalks.some((w) => w.key === key)) {
+			togglePin(key);
+			return;
+		}
 		msaWalkKeys = msaWalkKeys.includes(key)
 			? msaWalkKeys.filter((k) => k !== key)
 			: [...msaWalkKeys, key];
@@ -1275,9 +1281,7 @@
 		untrack(() => {
 			selected = null;
 			// A new graph is a new locus or a different simplification the parent swapped
-			// in; close the MSA view rather than leave it on a window that moved.
-			msaOpen = false;
-			msaRegion = null;
+			// in; the pileup moves with it (see the askedRange effect).
 			inspectorDismissed = false;
 			selectedFeature = null;
 			selectedExit = null;
@@ -2281,14 +2285,9 @@
 						inspectorDismissed = false;
 					} else warn(`select=${v.select}: there's no node with that id in this graph.`);
 				}
-				// With a sample, the pileup opens unless the link says pileup=0 (or asks
-				// for the MSA instead).
-				if (sample && (v.pileup === true || (v.pileup !== false && !v.msa))) openPileup();
-				else if (v.msa) {
-					msaRegion = viewRange && viewFitsMsa ? { start: viewRange.start, end: viewRange.end } : null;
-					msaOpen = true;
-					if (!msaGfa && discoAvailable && !discoLoading) onRequestDiscoGraph?.();
-				}
+				// With a sample the pileup opens unless the link says pileup=0; without
+				// one, when it says pileup=1 (or msa=1, its name before).
+				if (v.pileup === true || v.msa || (sample && v.pileup !== false)) openPileup();
 				if (v.pin?.length && namedWalks.length === 0) {
 					if (discoAvailable && !discoLoading) onRequestDiscoGraph?.();
 					else if (!discoAvailable) {
@@ -2348,8 +2347,9 @@
 			genes: showGeneTrack ? null : '0',
 			bases: showNodeBases ? null : '0',
 			labels: lengthLabelMinBp === LENGTH_LABEL_DEFAULT ? null : formatLengthLabels(lengthLabelMinBp),
-			msa: msaOpen ? '1' : null,
-			pileup: pileupOpen || !sample ? null : '0',
+			msa: null,
+			pileup: sample ? (pileupOpen ? null : '0') : pileupOpen ? '1' : null,
+			walkrows: pileupWalkRows === 'all' ? 'all' : null,
 			squish: pileupSquish ? '1' : null,
 			readcolor: pileupReadColor === 'ref' ? null : pileupReadColor,
 			columns: pileupColumns === 'graph' ? null : pileupColumns,
@@ -2375,7 +2375,7 @@
 			genesLoading ||
 			!initialApplied ||
 			!pinsApplied ||
-			((msaOpen || pileupOpen) && discoLoading) ||
+			(pileupOpen && discoLoading) ||
 			(pileupOpen && (!pileupSettled || pileupPending)) ||
 			sample?.readsStatus === 'loading' ||
 			sample?.coverageStatus === 'loading' ||
@@ -2658,7 +2658,7 @@
 			Software: 'Graphoscope',
 			...(locusLabel ? { Title: locusLabel } : {})
 		};
-		const pile = pileupOpen || msaOpen ? pileupApi : null;
+		const pile = pileupOpen ? pileupApi : null;
 		if (!pile) {
 			canvasApi?.exportImage(`${base}.png`, meta);
 			return;
@@ -2713,7 +2713,7 @@
 		}
 		// With the pileup open: what a click on this node would do there.
 		if (pileupOpen && pileVisible && !fullIdsOf(segId).some((id) => pileVisible!.segs.has(id)))
-			parts.push('click to show it in the reads');
+			parts.push('click to show it in the pileup');
 		return parts.join(' · ') || segId;
 	}
 
@@ -2737,38 +2737,25 @@
 				computing={reportComputing}
 				layoutMs={ms}
 				{walkNoun}
+				onRawData={onShowRawData}
 			/>
 
-			<div class="side-tabs" role="tablist" aria-label="Sidebar">
-				<button
-					role="tab"
-					aria-selected={sideTab === 'inspect'}
-					class:active={sideTab === 'inspect'}
-					onclick={() => (sideTab = 'inspect')}>Inspect</button
-				>
-				{#if showHaploBox}
+			{#if sample || onAddSample}
+				<div class="side-tabs" role="tablist" aria-label="Sidebar">
 					<button
 						role="tab"
-						aria-selected={sideTab === 'walks'}
-						class:active={sideTab === 'walks'}
-						onclick={() => (sideTab = 'walks')}>Walks</button
+						aria-selected={sideTab === 'inspect'}
+						class:active={sideTab === 'inspect'}
+						onclick={() => (sideTab = 'inspect')}>Inspect</button
 					>
-				{/if}
-				{#if sample || onAddSample}
 					<button
 						role="tab"
 						aria-selected={sideTab === 'sample'}
 						class:active={sideTab === 'sample'}
-						onclick={() => (sideTab = 'sample')}>Reads</button
+						onclick={() => (sideTab = 'sample')}>Sample</button
 					>
-				{/if}
-				<button
-					role="tab"
-					aria-selected={sideTab === 'settings'}
-					class:active={sideTab === 'settings'}
-					onclick={() => (sideTab = 'settings')}>Settings</button
-				>
-			</div>
+				</div>
+			{/if}
 
 			<div class="ctl-wrap" class:dimmed={reportBusy}>
 			<!-- Live slowness tip: appears only after a layout that actually ran long,
@@ -2803,14 +2790,16 @@
 					calls={siteCalls}
 					bind:hiddenSets
 					walksLoaded={!!msaGfa}
-					bind:showDepth
+					{showDepth}
 					{pileupOpen}
 					{selectedCallKey}
-					onPileup={() => (pileupOpen ? (pileupOpen = false) : openPileup())}
+					onPileup={() => (pileupOpen ? closePileup() : openPileup())}
 					onCall={(key) => focusCall(key, true)}
 					{selectedVariantKey}
 					onVariant={(key) => focusVariant(key, true)}
 				/>
+				<!-- The selected call's card, under the list (the Inspect tab shows it too). -->
+				<div class="insp-dock">{@render callInspectors()}</div>
 			{:else}
 				<section class="group sample-empty">
 					<span class="group-title">No sample loaded</span>
@@ -2834,34 +2823,6 @@
 			<!-- Hover mode: what pointing at a node does, over and above the tooltip.
 			     Info (default) keeps hover cheap; Bubbles and Walks each build an index
 			     over the graph, so they read as opt-in and warn on a large locus. -->
-			<!-- The graph view's own key: how to move about (the colors are in the graph's ⚙ menu).
-			     Here, not under the graph, so the graph and the reads get that height. -->
-			<section class="group view-key">
-				<div class="vk-head">
-					<span class="group-title">Graph view</span>
-					<button
-						class="vk-reset"
-						class:armed={viewMoved}
-						onclick={() => canvasApi?.resetView()}
-						title="Reset the view to the whole locus">⟲ Reset view</button
-					>
-				</div>
-				<dl class="vk-keys">
-					<dt>scroll</dt>
-					<dd>pan</dd>
-					<dt>⌘/ctrl + scroll · pinch</dt>
-					<dd>zoom</dd>
-					{#if !referenceFree}
-						<dt>add ⌥/alt</dt>
-						<dd>zoom height only</dd>
-					{/if}
-				</dl>
-				{#if onShowRawData}
-					<button class="raw-link" onclick={() => onShowRawData?.()} title="The graph as GFA text and tables: segments, links and walks, with a download"
-						>Raw data (GFA) →</button
-					>
-				{/if}
-			</section>
 			<section class="group hover-group">
 				<span class="group-title">Node inspector</span>
 				<div class="seg" role="radiogroup" aria-label="Node inspector mode">
@@ -2940,190 +2901,6 @@
 			<!-- The inspector of what is selected, under its mode switch, in a box of its own. -->
 			<div class="insp-dock">{@render inspectors()}</div>
 
-			{:else if sideTab === 'walks'}
-			<!-- Haplotypes: the disco-walks spotlight and the per-walk list live in one
-			     box. On the hosted locus browser the walks live only in the unsimplified
-			     graph (loaded on demand), so before that's fetched this offers to load
-			     them — the same fetch disco-walks uses. -->
-			{#if showHaploBox}
-				<section class="group haplo">
-					<div class="haplo-head">
-						<span class="switch-label">{panelHeader}</span>
-						{#if namedWalks.length > 0}
-							{#if nodeFilter}
-								<span class="switch-sub"
-									>{throughNodeWalks.length} of {namedWalks.length} through node <code>{nodeFilter}</code
-									></span
-								>
-							{:else if straightenKey}
-								<span class="switch-sub">one {panelNoun === 'paths' ? 'path' : 'walk'} straightened below the reference</span>
-							{:else if pinnedKeys.length > 0}
-								<span class="switch-sub">{pinnedKeys.length} traced · click more to compare</span>
-							{:else}
-								<span class="switch-sub"
-									>{walkGroups.length.toLocaleString()} distinct of {namedWalks.length.toLocaleString()} {panelNoun} · click to trace, 📐 to straighten</span
-								>
-							{/if}
-						{/if}
-					</div>
-
-					{#if showDiscoButton}
-						<button
-							class="disco"
-							class:on={disco}
-							onclick={toggleDisco}
-							disabled={discoLoading || pendingDisco}
-							title="Spotlight every walk in turn, tracing each one through the graph (uses the full unsimplified graph)"
-						>
-							{#if discoLoading || pendingDisco}
-								🪩 loading walks…
-							{:else if disco}
-								🪩 stop · walk {(discoIndex % discoWalks.length) + 1}/{discoWalks.length}
-							{:else}
-								🪩 disco-walks
-							{/if}
-						</button>
-						{#if disco}
-							<span class="switch-sub"
-								>spotlighting each of {discoWalks.length.toLocaleString()} unique walks{straightenKey
-									? ' through the straightened layout'
-									: ''}</span
-							>
-						{/if}
-					{/if}
-
-					{#if namedWalks.length > 0}
-						{#if nodeFilter}
-							<button
-								class="haplo-nodefilter"
-								onclick={() => (nodeFilter = null)}
-								title="Show all walks again"
-							>
-								<span>filtered to node <code>{nodeFilter}</code></span>
-								<span class="hnf-x">clear ×</span>
-							</button>
-						{/if}
-						{#if throughNodeWalks.length > 8}
-							<input class="haplo-filter" placeholder="filter…" bind:value={haploFilter} />
-						{/if}
-						<ul class="haplo-list">
-							{#each walkGroups as g (g.rep.key)}
-								{@const w = g.rep}
-								{@const isPinned = pinnedKeys.includes(w.key)}
-								{@const isStraight = straightenKey === w.key}
-								<li class="haplo-row">
-									<button
-										class="haplo-item"
-										class:active={isPinned}
-										class:hovering={w.key === hoverKey && !isPinned}
-										onclick={() => togglePin(w.key)}
-										onmouseenter={() => (hoverKey = w.key)}
-										onmouseleave={() => hoverKey === w.key && (hoverKey = null)}
-										onfocus={() => (hoverKey = w.key)}
-										onblur={() => hoverKey === w.key && (hoverKey = null)}
-										title={g.members.length > 1
-											? `${g.members.length} ${panelNoun} take this path: ${g.members
-													.slice(0, 30)
-													.map((m) => `${m.sample}#${m.hapIndex}`)
-													.join(', ')}${g.members.length > 30 ? ', …' : ''}`
-											: `${w.sample} · hap ${w.hapIndex} · ${w.seqId}`}
-									>
-										{#if isPinned || isStraight || w.key === hoverKey}
-											<span class="hl-dot" style="background:{colorForKey(w.key)}"></span>
-										{/if}
-										<span class="hl-name"
-											>{#if g.members.length > 1 && g.members.every((m) => m.sample === 'unknown')}{g.members.length.toLocaleString()}
-												{panelNoun}{:else}{w.label}{#if g.members.length > 1}<span class="hl-more">
-														+{g.members.length - 1}</span
-													>{/if}{/if}</span
-										>
-										{#if g.members.length === 1 && w.sample !== 'unknown' && !traversalsArePaths}<span class="hl-hap">hap {w.hapIndex}</span>{/if}
-										<span class="hl-span" title={w.span > 0 ? `${w.span.toLocaleString()} bp` : undefined}
-											>{w.span > 0 ? shortBp(w.span) : ''}</span
-										>
-									</button>
-									<button
-										class="haplo-straighten"
-										class:active={isStraight}
-										onclick={() => toggleStraighten(w.key)}
-										title={isStraight
-											? 'Stop straightening this walk'
-											: 'Straighten this walk into a horizontal track below the reference'}
-										aria-pressed={isStraight}
-										aria-label="Straighten {w.label}">📐</button
-									>
-								</li>
-							{/each}
-							{#if filteredNamedWalks.length === 0}
-								<li class="haplo-empty">
-									{#if haploFilter.trim()}no walk matches “{haploFilter}”{:else}no walks through this
-										node{/if}
-								</li>
-							{/if}
-						</ul>
-						{#if straightenKey}
-							<button
-								class="haplo-clear straighten-clear"
-								onclick={() => (straightenKey = null)}
-								title="Stop straightening and relax the layout back to normal"
-								>📐 clear straightened {straightenLabel}</button
-							>
-						{/if}
-						{#if pinnedKeys.length > 0}
-							<button class="haplo-clear" onclick={() => (pinnedKeys = [])}
-								>clear {pinnedKeys.length > 1 ? `all ${pinnedKeys.length} traces` : 'trace'}</button
-							>
-						{/if}
-					{:else if walkLoadBlocked}
-						<!-- Memory-constrained device, repetitive locus (LPA and the like):
-						     parsing every walk would likely crash the tab, so don't offer it. -->
-						<span class="switch-sub note"
-							>{fullGraphWalks.toLocaleString()} haplotype walks — too much memory to load on this device
-							without risking a crash. Open on a desktop to inspect them.</span
-						>
-					{:else if canLoadHaplos}
-						{#if discoLoading || walkLoadRequested || haploDataLight}
-							<!-- Light loci auto-load (an effect fires as soon as `haploDataLight`),
-							     so this covers both the auto-load and an in-flight manual load. -->
-							<span class="switch-sub">loading haplotypes…</span>
-						{:else}
-							<button
-								class="haplo-load"
-								onclick={() => {
-									walkLoadRequested = true;
-									onRequestDiscoGraph?.();
-								}}
-								title="Fetch the full-walk graph so individual walks can be traced and straightened"
-								>Load haplotypes to inspect</button
-							>
-							<span class="switch-sub"
-								>{fullGraphWalks.toLocaleString()} haplotype walks — loaded on request</span
-							>
-						{/if}
-					{/if}
-				</section>
-			{/if}
-
-			{:else if sideTab === 'settings'}
-			<section class="group ctl-panel">
-				<span class="group-title">View</span>
-						<label class="switch" title="Render on a white background for figures and publication screenshots">
-							<input type="checkbox" bind:checked={lightMode} />
-							<span class="track"><span class="thumb"></span></span>
-							<span class="switch-text">
-								<span class="switch-label">Light mode</span>
-								<span class="switch-sub">white background for figures</span>
-							</span>
-						</label>
-						<button
-							class="action"
-							onclick={copyLink}
-							title="Copy a link that reopens exactly this view: query, layout, theme, zoom, selection, and marks"
-						>
-							{linkCopied ? '✓ Copied' : '🔗 Copy link to this view'}
-						</button>
-				<p class="settings-moved">Layout, Simplify and the graph's own view options are in the graph view's ⚙ menu.</p>
-			</section>
 			{/if}
 			</div>
 		</aside>
@@ -3134,10 +2911,11 @@
 			<div
 				class="graph-settings-pop"
 				bind:this={graphSettingsPop}
-				style="top:{graphSettingsPos.top}px; right:{graphSettingsPos.right}px; max-height:{graphSettingsPos.maxH}px"
+				style="top:{graphSettingsPos.top}px; right:{graphSettingsPos.right}px"
 			>
-				<div class="gsp-title">Graph view settings</div>
-				{@render graphSettings()}
+				<SettingsMenu title="Graph view settings" style="max-height:{graphSettingsPos.maxH}px">
+					{@render graphSettings()}
+				</SettingsMenu>
 			</div>
 		{/if}
 			{#if contextGlowMsg}
@@ -3152,318 +2930,290 @@
 				</div>
 			{/if}
 			{#snippet graphSettings()}
-			<!-- Pinned primary controls: Simplify and the Load MSA button, the two
-			     most-reached-for actions, share one box. Simplify offers On / Off on the
-			     hosted locus browser (they swap the parent's reduced and full graphs); a
-			     plain GFA is shown as loaded. -->
-			<section class="group primary">
-				<div class="simplify">
-					<span class="group-title">Simplify</span>
-					{#if hasSitesMode}
-					<div class="family-toggle" role="group" aria-label="Simplification">
-							<button
-								type="button"
-								class:active={simplifyMode === 'sites'}
-								aria-pressed={simplifyMode === 'sites'}
-								onclick={() => setSimplify('sites')}
-								title="At each variant site, fold every haplotype's allele into the nearest kept allele that differs from it by no variant over the threshold (the query's own simplification)"
-								>On</button
-							>
-						<button
-							type="button"
-							class:active={simplifyMode === 'off'}
-							aria-pressed={simplifyMode === 'off'}
-							disabled={hasSitesMode && allNodesTooMany && !showingAllNodes}
-							onclick={() => setSimplify('off')}
-							title={hasSitesMode && allNodesTooMany && !showingAllNodes
-								? `${allNodesCount.toLocaleString()} nodes — ${limits.lowMemory ? 'too much memory to show in full on this device' : 'too slow to render in full'}`
-								: 'Show every node in the graph'}>Off</button
-						>
-					</div>
+			<SettingsSection title="Simplify">
+				{#if hasSitesMode}
+					<SettingsChoice
+						label="Simplification"
+						value={simplifyMode === 'sites' ? 'sites' : 'off'}
+						onchange={(v) => setSimplify(v)}
+						options={[
+							{
+								value: 'sites',
+								label: 'On',
+								title: "At each variant site, fold every haplotype's allele into the nearest kept allele that differs from it by no variant over the threshold (the query's own simplification)"
+							},
+							{
+								value: 'off',
+								label: 'Off',
+								disabled: allNodesTooMany && !showingAllNodes,
+								title:
+									allNodesTooMany && !showingAllNodes
+										? `${allNodesCount.toLocaleString()} nodes — ${limits.lowMemory ? 'too much memory to show in full on this device' : 'too slow to render in full'}`
+										: 'Show every node in the graph'
+							}
+						]}
+					/>
+				{/if}
+				<span class="sm-sub">
+					{#if simplifyMode === 'sites'}
+						{#if discoLoading || sitesLoading}loading…{:else if inputGfa.reduced}{inputGfa.reduced.segmentsBefore.toLocaleString()}
+							→ {inputGfa.reduced.segmentsAfter.toLocaleString()} nodes{#if inputGfa.reduced.alleles != null}
+								· {inputGfa.reduced.allelesShown?.toLocaleString()} of {inputGfa.reduced.alleles.toLocaleString()} alleles shown{:else}
+								· small variant sites collapsed{/if}{:else}small variant sites collapsed{/if}
+					{:else if showingAllNodes}
+						all {allNodesCount.toLocaleString()} nodes shown
+					{:else}
+						every node, as loaded
 					{/if}
-					<span class="switch-sub">
-						{#if simplifyMode === 'sites'}
-							{#if discoLoading || sitesLoading}loading…{:else if inputGfa.reduced}{inputGfa.reduced.segmentsBefore.toLocaleString()}
-								→ {inputGfa.reduced.segmentsAfter.toLocaleString()} nodes{#if inputGfa.reduced.alleles != null}
-									· {inputGfa.reduced.allelesShown?.toLocaleString()} of {inputGfa.reduced.alleles.toLocaleString()} alleles shown{:else}
-									· small variant sites collapsed{/if}{:else}small variant sites collapsed{/if}
-						{:else if showingAllNodes}
-							all {allNodesCount.toLocaleString()} nodes shown
+				</span>
+				{#if simplifyMode === 'sites' && inputGfa.reduced?.window}
+					<span
+						class="sm-sub"
+						title="A haplotype that leaves the window inside a bubble would be cut there and left as a loose end. The query fetches each bubble it touches whole, unless that comes to too many nodes."
+					>
+						{#if openEnds === 0}
+							no strand leaves the window
+						{:else if inputGfa.reduced.window === 'snarls'}
+							{openEnds} strand{openEnds === 1 ? '' : 's'} leave the window through bubbles wider than it
+						{:else if inputGfa.reduced.windowBudgetNodes}
+							{openEnds} strand{openEnds === 1 ? '' : 's'} leave the window: its bubbles whole would be {inputGfa.reduced.windowBudgetNodes.toLocaleString()} nodes
 						{:else}
-							every node, as loaded
+							{openEnds} strand{openEnds === 1 ? '' : 's'} leave the window
 						{/if}
 					</span>
-					{#if simplifyMode === 'sites' && inputGfa.reduced?.window}
-						<span
-							class="switch-sub"
-							title="A haplotype that leaves the window inside a bubble would be cut there and left as a loose end. The query fetches each bubble it touches whole, unless that comes to too many nodes."
-						>
-							{#if openEnds === 0}
-								no strand leaves the window
-							{:else if inputGfa.reduced.window === 'snarls'}
-								{openEnds} strand{openEnds === 1 ? '' : 's'} leave the window through bubbles wider than it
-							{:else if inputGfa.reduced.windowBudgetNodes}
-								{openEnds} strand{openEnds === 1 ? '' : 's'} leave the window: its bubbles whole would be {inputGfa.reduced.windowBudgetNodes.toLocaleString()} nodes
-							{:else}
-								{openEnds} strand{openEnds === 1 ? '' : 's'} leave the window
-							{/if}
-						</span>
-					{/if}
-					{#if simplifyMode === 'sites' && onSitesThreshold}
-						<label class="sites-threshold">
-							variants under
-							<select
-								value={sitesThreshold}
-								disabled={sitesLoading}
-								onchange={(e) => onSitesThreshold?.(Number(e.currentTarget.value))}
-							>
-								{#each SITES_STEPS as t (t)}
-									<option value={t}>{t.toLocaleString()} bp</option>
-								{/each}
-							</select>
-						</label>
-					{/if}
-					{#if hasSitesMode && allNodesTooMany && !showingAllNodes}
-						<span class="switch-sub note"
-							>{allNodesCount.toLocaleString()} nodes — {limits.lowMemory
-								? 'too much memory to show in full on this device'
-								: 'too slow to render in full'}</span
-						>
-					{/if}
-					{#if simplifyOffCtl}
-						<label
-							class="switch"
-							title="Where the read pileup is, draw the graph node for node inside the simplified graph, so the two line up."
-						>
-							<input
-								type="checkbox"
-								checked={simplifyOffCtl.on}
-								onchange={(e) => simplifyOffCtl?.set(e.currentTarget.checked)}
-							/>
-							<span class="track"><span class="thumb"></span></span>
-							<span class="switch-text">
-								<span class="switch-label">Show detailed graph where the reads are</span>
-								{#if simplifyOffCtl.on}
-									<span class="switch-sub">{simplifyOffCtl.count.toLocaleString()} nodes in full</span>
-								{:else if simplifyOffCtl.note}
-									<span class="switch-sub note">{simplifyOffCtl.note}</span>
-								{/if}
-							</span>
-						</label>
-						{#if simplifyOffCtl.canForce}
-							<button
-								class="action"
-								onclick={simplifyOffCtl.force}
-								title="More than the {OPEN_AUTO_NODES} nodes drawn in full without asking"
-								>Show every node ({simplifyOffCtl.count.toLocaleString()})</button
-							>
-						{/if}
-					{/if}
-				</div>
-			</section>
-
-			<section class="group ctl-panel layout-panel">
-				<span class="group-title">Layout</span>
-						<div class="mode-picker">
-							<div class="family-toggle" role="group" aria-label="Layout family">
-								<button
-									type="button"
-									class:active={modeCfg.family === 'anchored'}
-									onclick={() => selectFamily('anchored')}
-									title="Lay the graph out along the reference — a coordinate axis with variant bubbles hanging off it."
-								>
-									Reference-based
-								</button>
-								<button
-									type="button"
-									class:active={modeCfg.family === 'free'}
-									onclick={() => selectFamily('free')}
-									title="Ignore the reference and let the graph settle into its own shape. No coordinates or gene track."
-								>
-									Reference-free
-								</button>
-							</div>
-							<LayoutModePicker
-								modes={LAYOUT_MODES.filter((m) => m.family === modeCfg.family)}
-								bind:mode={layoutMode}
-							/>
-							{#if modeCfg.assembly}
-								<div class="assembly-parts">
-									{#if simplifyMode !== 'sites' && hasSitesMode}
-										<p class="assembly-hint">
-											Reads best with small variants folded away.
-											<button type="button" class="link-btn" onclick={() => setSimplify('sites')}>Turn on Simplify</button>
-										</p>
-									{/if}
-									<span class="parts-title">Layout</span>
-									<label title="Lay out one node per unbranched chain, then split it back into its members">
-										<input type="checkbox" bind:checked={assemblyParts.collapseChains} /> Collapse chains
-									</label>
-									<label class="parts-select" title="How a node's bp length maps to its drawn length">
-										Length
-										<select bind:value={assemblyParts.lengthMap}>
-											{#each LENGTH_MAPS as m (m.id)}
-												<option value={m.id} title={m.blurb}>{m.label}</option>
-											{/each}
-										</select>
-									</label>
-									<label title="Lay each deletion out through a hidden node half as long as the reference it skips; draw it as a dashed arc">
-										<input type="checkbox" bind:checked={assemblyParts.routeDeletions} /> Route deletions
-									</label>
-									<label title="Start the reference along x by its coordinate, and turn the result so it runs left to right">
-										<input type="checkbox" bind:checked={assemblyParts.anchorReference} /> Anchor reference
-									</label>
-									<span class="parts-title">Drawing</span>
-									<label title="Flat-ended strands smoothed with a centripetal Catmull-Rom spline; edges as curves that leave and arrive along the nodes">
-										<input type="checkbox" bind:checked={assemblyStyle.shape} /> Smooth strands, tangent edges
-									</label>
-									<label title="Color the reference by position (a rainbow along it) and everything else dark gray">
-										<input type="checkbox" bind:checked={assemblyStyle.rainbow} /> Rainbow reference
-									</label>
-									<label title="Width follows how many haplotypes pass through the node">
-										<input type="checkbox" bind:checked={assemblyStyle.carriage} /> Width by carriage
-									</label>
-								</div>
-							{/if}
-							<!-- Backbone picker / note: only meaningful for a reference-anchored
-							     layout, so it lives here (and only when the parent supplies choices —
-							     the /gfa page). More than one option → a picker bound to the chosen
-							     reference; otherwise the note explaining a computed/rGFA backbone. -->
-							{#if modeCfg.family === 'anchored'}
-								{#if backboneOptions.length > 1}
-									<label class="backbone-pick">
-										<span class="backbone-label">Backbone</span>
-										<select bind:value={referenceSample} aria-label="Reference backbone">
-											{#each backboneOptions as s (s)}
-												<option value={s}>{s}</option>
-											{/each}
-										</select>
-									</label>
-								{:else if backboneNote}
-									<p class="backbone-note">{backboneNote}</p>
-								{/if}
-							{/if}
-						</div>
-						<!-- Bendy nodes: the single biggest speed lever, phrased as the pretty
-						     option so it reads as a choice, not a downgrade. On means the
-						     full-detail force layout (each segment relaxes into a curve) — pretty
-						     but ~5 ms/node, seconds on a large graph. Off is the rough layout
-						     (one straight node per segment), an order of magnitude faster. It
-						     turns off automatically past limits.roughLayoutNodes; this switch
-						     forces it either way for the current graph. A lanes layout has no
-						     relaxation to trade off, so it hides the switch. -->
-						{#if !modeCfg.lanes && !modeCfg.assembly}
-						<label
-							class="switch"
-							title="Draw each segment as a relaxed curve (full detail). Prettier but much slower on large graphs, so it turns off automatically on big ones — toggle to override for this graph."
-						>
-							<input
-								type="checkbox"
-								checked={effectiveBendy}
-								onchange={(e) => (bendyOverride = e.currentTarget.checked)}
-							/>
-							<span class="track"><span class="thumb"></span></span>
-							<span class="switch-text">
-								<span class="switch-label">Bendy nodes</span>
-								<span class="switch-sub">Pretty but slower</span>
-							</span>
-						</label>
-						{/if}
-			</section>
-			<section class="group ctl-panel view-key">
-				<span class="group-title">Color</span>
-					<label class="vk-color" title="What each node's fill encodes">
-						<span class="vk-k">By</span>
+				{/if}
+				{#if simplifyMode === 'sites' && onSitesThreshold}
+					<label class="sm-row">
+						<span>Fold variants under</span>
 						<select
-							class="color-select"
-							bind:value={colorMode}
-							onchange={() => trackEvent('widget_interact', { widget: 'graph_layout', action: 'color_mode' })}
+							value={sitesThreshold}
+							disabled={sitesLoading}
+							onchange={(e) => onSitesThreshold?.(Number(e.currentTarget.value))}
 						>
-							{#each COLOR_MODES as m (m.mode)}
-								<option value={m.mode}>{m.label}</option>
+							{#each SITES_STEPS as t (t)}
+								<option value={t}>{t.toLocaleString()} bp</option>
 							{/each}
 						</select>
 					</label>
-					<div class="vk-scale">
-						<span
-							class="sw vk-bar"
-							class:grad={colorModeInfo.kind === 'heatmap'}
-							class:bubbles={colorModeInfo.kind === 'discrete'}
-							style={colorModeInfo.kind === 'heatmap' ? `background:${legendGradientCss(colorMode, lightMode, legendTheme)}` : ''}
-						></span>
-						<span class="vk-cap">{colorModeInfo.caption}{colorModeInfo.kind === 'heatmap' ? ' →' : ''}</span>
-					</div>
-					<div class="vk-scale">
-						<span class="sw backbone vk-bar"></span>
-						<span class="vk-cap">reference backbone</span>
-					</div>
-			</section>
-			<section class="group ctl-panel">
-				<span class="group-title">View</span>
-						{#if !referenceFree}
-							<label class="switch" title="Draw the gene track (exons, strand, UTRs) below the reference axis.">
-								<input type="checkbox" bind:checked={showGeneTrack} />
-								<span class="track"><span class="thumb"></span></span>
-								<span class="switch-text">
-									<span class="switch-label">Gene track</span>
-									<span class="switch-sub">annotated transcripts under the graph</span>
-								</span>
-							</label>
-						{/if}
-						{#if windowedSubgraph}
-							<label
-								class="switch"
-								title="Mark strands cut off at the locus edge with a fading dashed cue, so a haplotype that leaves the fetched window (its continuation is outside this subgraph) doesn't read as a random dangle. Off for a clean figure."
-							>
-								<input type="checkbox" bind:checked={showExits} />
-								<span class="track"><span class="thumb"></span></span>
-								<span class="switch-text">
-									<span class="switch-label">Off-locus exits</span>
-									<span class="switch-sub">cue chopped-off haplotypes</span>
-								</span>
-							</label>
-						{/if}
-						<label
-							class="length-labels"
-							title="Label every node on screen at least this long with its length. Where labels would overlap the longer node wins; zoom in to make room. In the assembly view, deletion arcs get what they skip."
+				{/if}
+				{#if hasSitesMode && allNodesTooMany && !showingAllNodes}
+					<span class="sm-sub note"
+						>{allNodesCount.toLocaleString()} nodes — {limits.lowMemory
+							? 'too much memory to show in full on this device'
+							: 'too slow to render in full'}</span
+					>
+				{/if}
+				{#if simplifyOffCtl}
+					<SettingsSwitch
+						label="Show detailed graph where the reads are"
+						title="Where the read pileup is, draw the graph node for node inside the simplified graph, so the two line up."
+						checked={simplifyOffCtl.on}
+						onchange={(on) => simplifyOffCtl?.set(on)}
+						sub={simplifyOffCtl.on ? `${simplifyOffCtl.count.toLocaleString()} nodes in full` : (simplifyOffCtl.note ?? '')}
+						note={!simplifyOffCtl.on && !!simplifyOffCtl.note}
+					/>
+					{#if simplifyOffCtl.canForce}
+						<button
+							class="sm-btn"
+							onclick={simplifyOffCtl.force}
+							title="More than the {OPEN_AUTO_NODES} nodes drawn in full without asking"
+							>Show every node ({simplifyOffCtl.count.toLocaleString()})</button
 						>
-							<span class="length-labels-head">
-								<span class="switch-label">Length labels</span>
-								<span class="length-labels-value"
-									>{lengthLabelMinBp == null ? 'none' : `nodes ≥ ${fmtStep(lengthLabelMinBp)}`}</span
-								>
-							</span>
-							<input
-								type="range"
-								min="0"
-								max={LENGTH_LABEL_STEPS.length - 1}
-								step="1"
-								bind:value={lengthLabelStep}
-								aria-valuetext={lengthLabelMinBp == null ? 'none' : `nodes at least ${fmtStep(lengthLabelMinBp)}`}
-							/>
-							<span class="length-labels-ticks" aria-hidden="true">
-								{#each LENGTH_LABEL_STEPS as bp (bp)}<span>{fmtStep(bp)}</span>{/each}
-							</span>
+					{/if}
+				{/if}
+			</SettingsSection>
+
+			<SettingsSection title="Layout">
+				<div class="layout-panel">
+					<SettingsChoice
+						label="Layout family"
+						value={modeCfg.family}
+						onchange={(v) => selectFamily(v)}
+						options={[
+							{ value: 'anchored', label: 'Reference-based', sub: 'Along the reference, variant bubbles hanging off it.' },
+							{ value: 'free', label: 'Reference-free', sub: 'The graph settles into its own shape; no coordinates or genes.' }
+						]}
+					/>
+					<LayoutModePicker modes={LAYOUT_MODES.filter((m) => m.family === modeCfg.family)} bind:mode={layoutMode} />
+				</div>
+				{#if modeCfg.assembly}
+					{#if simplifyMode !== 'sites' && hasSitesMode}
+						<span class="sm-sub"
+							>Reads best with small variants folded away. <button type="button" class="link-btn" onclick={() => setSimplify('sites')}
+								>Turn on Simplify</button
+							></span
+						>
+					{/if}
+					<SettingsSwitch label="Collapse chains" sub="One node per unbranched chain, split back afterwards." bind:checked={assemblyParts.collapseChains} />
+					<label class="sm-row" title="How a node's bp length maps to its drawn length">
+						<span>Length</span>
+						<select bind:value={assemblyParts.lengthMap}>
+							{#each LENGTH_MAPS as m (m.id)}
+								<option value={m.id} title={m.blurb}>{m.label}</option>
+							{/each}
+						</select>
+					</label>
+					<SettingsSwitch label="Route deletions" sub="Through a hidden node; drawn as a dashed arc." bind:checked={assemblyParts.routeDeletions} />
+					<SettingsSwitch label="Anchor reference" sub="The reference along x by its coordinate." bind:checked={assemblyParts.anchorReference} />
+					<SettingsSwitch label="Smooth strands, tangent edges" sub="Spline strands; edges leave along the nodes." bind:checked={assemblyStyle.shape} />
+					<SettingsSwitch label="Rainbow reference" sub="The reference colored by position, the rest gray." bind:checked={assemblyStyle.rainbow} />
+					<SettingsSwitch label="Width by carriage" sub="As wide as the haplotypes through the node." bind:checked={assemblyStyle.carriage} />
+				{/if}
+				{#if modeCfg.family === 'anchored'}
+					{#if backboneOptions.length > 1}
+						<label class="sm-row">
+							<span>Backbone</span>
+							<select bind:value={referenceSample} aria-label="Reference backbone">
+								{#each backboneOptions as s (s)}
+									<option value={s}>{s}</option>
+								{/each}
+							</select>
 						</label>
-						<label class="switch" title="Spell out the bases of nodes under 5 bp as colored tiles. Drawn only with the read pileup or the MSA open, zoomed in to fewer than 20 nodes.">
-							<input type="checkbox" bind:checked={showNodeBases} />
-							<span class="track"><span class="thumb"></span></span>
-							<span class="switch-text">
-								<span class="switch-label">Bases on short nodes</span>
-								<span class="switch-sub">with the pileup or MSA open, zoomed in to under 20 nodes</span>
-							</span>
-						</label>
-			</section>
+					{:else if backboneNote}
+						<span class="sm-sub">{backboneNote}</span>
+					{/if}
+				{/if}
+				{#if !modeCfg.lanes && !modeCfg.assembly}
+					<SettingsSwitch
+						label="Bendy nodes"
+						sub="Pretty but slower; off by itself on a big graph."
+						title="Draw each segment as a relaxed curve (full detail). Prettier but much slower on large graphs, so it turns off automatically on big ones — toggle to override for this graph."
+						checked={effectiveBendy}
+						onchange={(on) => (bendyOverride = on)}
+					/>
+				{/if}
+			</SettingsSection>
+
+			<SettingsSection title="Color">
+				<label class="sm-row" title="What each node's fill encodes">
+					<span>Nodes by</span>
+					<select
+						bind:value={colorMode}
+						onchange={() => trackEvent('widget_interact', { widget: 'graph_layout', action: 'color_mode' })}
+					>
+						{#each COLOR_MODES as m (m.mode)}
+							<option value={m.mode}>{m.label}</option>
+						{/each}
+					</select>
+				</label>
+				<div class="vk-scale">
+					<span
+						class="sw vk-bar"
+						class:grad={colorModeInfo.kind === 'heatmap'}
+						class:bubbles={colorModeInfo.kind === 'discrete'}
+						style={colorModeInfo.kind === 'heatmap' ? `background:${legendGradientCss(colorMode, lightMode, legendTheme)}` : ''}
+					></span>
+					<span class="vk-cap">{colorModeInfo.caption}{colorModeInfo.kind === 'heatmap' ? ' →' : ''}</span>
+				</div>
+				<div class="vk-scale">
+					<span class="sw backbone vk-bar"></span>
+					<span class="vk-cap">reference backbone</span>
+				</div>
+			</SettingsSection>
+
+			{#if readTrack}
+				<SettingsSection title="Reads">
+					<SettingsSwitch
+						label="Read depth on the graph"
+						sub="Ribbons as thick as the depth; links as the reads across them."
+						bind:checked={showDepth}
+					/>
+				</SettingsSection>
+			{/if}
+
+			<SettingsSection title="View">
+				{#if !referenceFree}
+					<SettingsSwitch label="Gene track" sub="Annotated transcripts under the graph." bind:checked={showGeneTrack} />
+				{/if}
+				{#if windowedSubgraph}
+					<SettingsSwitch
+						label="Off-locus exits"
+						sub="Cue haplotypes cut off at the window edge."
+						title="Mark strands cut off at the locus edge with a fading dashed cue, so a haplotype that leaves the fetched window doesn't read as a random dangle. Off for a clean figure."
+						bind:checked={showExits}
+					/>
+				{/if}
+				<label
+					class="length-labels"
+					title="Label every node on screen at least this long with its length. Where labels would overlap the longer node wins; zoom in to make room. In the assembly view, deletion arcs get what they skip."
+				>
+					<span class="length-labels-head">
+						<span class="switch-label">Length labels</span>
+						<span class="length-labels-value">{lengthLabelMinBp == null ? 'none' : `nodes ≥ ${fmtStep(lengthLabelMinBp)}`}</span>
+					</span>
+					<input
+						type="range"
+						min="0"
+						max={LENGTH_LABEL_STEPS.length - 1}
+						step="1"
+						bind:value={lengthLabelStep}
+						aria-valuetext={lengthLabelMinBp == null ? 'none' : `nodes at least ${fmtStep(lengthLabelMinBp)}`}
+					/>
+					<span class="length-labels-ticks" aria-hidden="true">
+						{#each LENGTH_LABEL_STEPS as bp (bp)}<span>{fmtStep(bp)}</span>{/each}
+					</span>
+				</label>
+				<SettingsSwitch
+					label="Bases on short nodes"
+					sub="With the pileup open, under 20 nodes in view."
+					title="Spell out the bases of nodes under 5 bp as colored tiles. Drawn only with the pileup open, zoomed in to fewer than 20 nodes."
+					bind:checked={showNodeBases}
+				/>
+			</SettingsSection>
 			{/snippet}
-			<div class="stage" class:msa-open={msaOpen || pileupOpen}>
+			<div class="stage" class:msa-open={pileupOpen}>
 				<div class="graph-tools">
+					{#if showDiscoButton}
+						<button
+							class="gt-btn"
+							class:active={disco}
+							onclick={toggleDisco}
+							disabled={discoLoading || pendingDisco}
+							title={disco
+								? `Stop disco-walks (walk ${(discoIndex % Math.max(1, discoWalks.length)) + 1} of ${discoWalks.length.toLocaleString()})`
+								: 'Disco-walks: spotlight every walk in turn, tracing each one through the graph'}
+							aria-label="Disco-walks"
+							aria-pressed={disco}
+							>🪩{#if discoLoading || pendingDisco}<span class="gt-txt">loading…</span>{:else if disco}<span class="gt-txt"
+									>{(discoIndex % Math.max(1, discoWalks.length)) + 1}/{discoWalks.length}</span
+								>{/if}</button
+						>
+					{/if}
+					{#if !bare}
+						<button
+							class="gt-btn"
+							class:armed={viewMoved}
+							onclick={() => canvasApi?.resetView()}
+							title="Reset the view to the whole locus"
+							aria-label="Reset view">⟲</button
+						>
+						<button
+							class="gt-btn gt-help"
+							title={`Scroll: pan · ⌘/ctrl + scroll or pinch: zoom${referenceFree ? '' : ' · add ⌥/alt: zoom height only'} · click a node to inspect it`}
+							aria-label="How to move about the graph">?</button
+						>
+						<button
+							class="gt-btn"
+							onclick={copyLink}
+							title="Copy a link that reopens exactly this view: query, layout, theme, zoom, selection and marks"
+							aria-label="Copy link to this view">{linkCopied ? '✓' : '🔗'}</button
+						>
+						<button
+							class="gt-btn"
+							class:active={lightMode}
+							onclick={() => (lightMode = !lightMode)}
+							title={lightMode ? 'Dark background' : 'Light mode: a white background for figures'}
+							aria-label="Light mode"
+							aria-pressed={lightMode}>{lightMode ? '☾' : '☀'}</button
+						>
+					{/if}
 					<button class="gt-btn" onclick={() => exportImage()} title="Download the graph view, and the read pileup when it is open, as a high-resolution PNG (the link to this view is embedded in the file)" aria-label="Export PNG"><svg class="cam" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" /><circle cx="12" cy="13" r="3" /></svg></button>
 					<button
 						class="gt-btn"
 						class:active={graphSettingsOpen}
 						bind:this={graphGearBtn}
 						onclick={() => (graphSettingsOpen = !graphSettingsOpen)}
-						title="Graph view settings: simplify, layout, color, genes, exits, length labels, bases"
+						title="Graph view settings: simplify, layout, color, read depth, genes, exits, length labels, bases"
 						aria-label="Graph view settings"
 						aria-expanded={graphSettingsOpen}>⚙</button
 					>
@@ -3492,14 +3242,14 @@
 						{bubbleLongestBySeg}
 						{maxBubbleLongest}
 						nodeLabels={msaNames}
-						nodeBases={showNodeBases && (pileupOpen || msaOpen) ? nodeBases : null}
+						nodeBases={showNodeBases && pileupOpen ? nodeBases : null}
 						{flashSegment}
 						{flashNonce}
 						glowSegments={pileHoverOne ?? pileHoverShown ?? glowSegments}
 						{glowGreenSegments}
 						hoverCallKey={pileHoverCall}
 						onHoverCall={(k) => (graphHoverCall = k)}
-						callHint={(k) => (pileupOpen && pileVisible && !pileVisible.calls.has(k) ? ' · click to show it in the reads' : '')}
+						callHint={(k) => (pileupOpen && pileVisible && !pileVisible.calls.has(k) ? ' · click to show it in the pileup' : '')}
 						discoActive={traceActive}
 						onReady={(api) => (canvasApi = api)}
 						showResetButton={bare}
@@ -3632,17 +3382,23 @@
 
 				<!-- On-graph legend of the traced haplotypes. A hover preview (single)
 				     supersedes the pinned comparison set. -->
+				{#if straightenKey}
+					<div class="straight-badge">
+						📐 <b>{straightenLabel}</b> straightened
+						<button class="tb-close" onclick={() => (straightenKey = null)} aria-label="Stop straightening" title="Stop straightening">×</button>
+					</div>
+				{/if}
 				{#if hoverWalk}
 					<div class="trace-badge">
 						<span class="tb-dot" style="background:{colorForKey(hoverWalk.key)}"></span>
-						preview <b>{hoverWalk.sample} · hap {hoverWalk.hapIndex}</b>
+						preview <b>{hoverWalk.sample === 'unknown' ? hoverWalk.label : `${hoverWalk.sample} · hap ${hoverWalk.hapIndex}`}</b>
 					</div>
 				{:else if pinnedWalks.length > 0}
 					<div class="trace-legend">
 						{#each pinnedWalks as w (w.key)}
 							<div class="tl-row">
 								<span class="tb-dot" style="background:{colorForKey(w.key)}"></span>
-								<span class="tl-name">{w.sample} · hap {w.hapIndex}</span>
+								<span class="tl-name">{w.sample === 'unknown' ? w.label : `${w.sample} · hap ${w.hapIndex}`}</span>
 								<button class="tb-close" onclick={() => togglePin(w.key)} aria-label="Remove from comparison"
 									>×</button
 								>
@@ -3655,71 +3411,26 @@
 				{/if}
 			</div>
 
-			<!-- MSA view split: a resizable panel below the graph, driven by
-			     the selected node. A drag handle on top resizes it; the graph (flex:1)
-			     shrinks to make room. -->
-			{#if msaOpen}
+			{#if pileupOpen}
+				<!-- The pileup: a resizable split under the graph. With a sample, its reads
+				     and calls under the walks that matter; without one, every walk. -->
 				<div class="msa-split" style="height:{msaHeight}px">
 					<div
 						class="msa-resize"
 						onpointerdown={startMsaResize}
 						role="separator"
-						aria-label="Resize the MSA panel"
-						title="Drag to resize"
-					></div>
-					<div class="msa-split-inner">
-						<!-- The MSA is the read pileup without reads or calls: the same columns,
-						     node track, hover links and settings, every distinct walk a row. -->
-						<PileupPanel
-							walksOnly
-							onReady={(api) => (pileupApi = api)}
-							onExport={exportImage}
-							gfa={msaGfa}
-							{referenceSample}
-							placed={[]}
-							anchorSegId={msaSelected}
-							selectedSegIds={selected ? fullIdsOf(selected) : null}
-							groupOf={pileGroupOf}
-							hoverSegIds={hoveredNode ? fullIdsOf(hoveredNode) : null}
-							onHoverExact={(id) => (pileHoverExact = id)}
-							onHoverNode={(id) => (pileHoverSeg = id)}
-							region={msaRegion}
-							{lightMode}
-							loadingFullGraph={discoLoading && !msaGfa}
-							fullGraphBlocked={!msaGfa && !discoAvailable}
-							bind:columns={msaColumns}
-							rowHighlights={msaRowHighlights}
-							onWalkClick={toggleMsaWalk}
-							onMatchGraph={viewRange && viewFitsMsa ? () => (msaRegion = { start: viewRange!.start, end: viewRange!.end }) : undefined}
-							onClose={() => {
-								msaOpen = false;
-								msaRegion = null;
-								pileHoverSeg = null;
-								pileHoverExact = null;
-							}}
-							onNodeFlash={flashGraphNode}
-						/>
-					</div>
-				</div>
-			{/if}
-
-			{#if pileupOpen && sample}
-				<div class="msa-split" style="height:{msaHeight}px">
-					<div
-						class="msa-resize"
-						onpointerdown={startMsaResize}
-						role="separator"
-						aria-label="Resize the reads panel"
+						aria-label="Resize the pileup"
 						title="Drag to resize"
 					></div>
 					<div class="msa-split-inner">
 						<PileupPanel
+							walksOnly={!sample}
 							onReady={(api) => (pileupApi = api)}
 							onExport={exportImage}
 							gfa={msaGfa}
 							{referenceSample}
-							placed={readTrack?.placed ?? []}
-							calls={siteCalls}
+							placed={sample ? (readTrack?.placed ?? []) : []}
+							calls={sample ? siteCalls : []}
 							{callSets}
 							activeCallKey={selectedCallKey}
 							anchorSegId={pileupAnchor?.kind === 'node' ? pileupAnchor.seg : null}
@@ -3736,8 +3447,8 @@
 							onMatchGraph={pileupMatchGraph}
 							region={pileupRegion}
 							regionNote={pileupNote}
-							readsLoading={sample.readsStatus === 'loading' || (readsOnDemand && pileupPending)}
-							sampleLabel={sample.label}
+							readsLoading={sample?.readsStatus === 'loading' || (readsOnDemand && pileupPending)}
+							sampleLabel={sample?.label ?? 'sample'}
 							{lightMode}
 							loadingFullGraph={discoLoading && !msaGfa}
 							fullGraphBlocked={!msaGfa && !discoAvailable}
@@ -3746,19 +3457,13 @@
 							bind:columns={pileupColumns}
 							bind:callDraw
 							bind:picked={pileupPicks}
-							simplifyOff={simplifyOffCtl}
+							bind:walkRows={pileupWalkRows}
+							simplifyOff={sample ? simplifyOffCtl : null}
 							rowHighlights={msaRowHighlights}
 							onWalkClick={toggleMsaWalk}
-							onClose={() => {
-								pileupOpen = false;
-								pileupRegion = null;
-								pileupReadsRegion = null;
-								pileupNodeWindow = null;
-								pileupAnchor = null;
-								pileVisible = null;
-								pileHoverSeg = null;
-								pileHoverCall = null;
-							}}
+							onWalkStraighten={showHaplotypes ? toggleStraighten : undefined}
+							{straightenKey}
+							onClose={closePileup}
 							onNodeFlash={flashGraphNode}
 							onReadSelect={(r) => (tracedRead = r)}
 							onCallSelect={(key) => focusCall(key, false)}
@@ -3775,8 +3480,8 @@
 	</div>
 </div>
 
-<!-- The inspectors: in the side panel's Inspect tab (floating only when bare). -->
-{#snippet inspectors()}
+<!-- A selected call's or variant's card: in the Inspect tab, or under its row in the Sample tab's list. -->
+{#snippet callInspectors()}
 				{#if selectedCall && !inspectorDismissed}
 					<div class="inspector">
 						<div class="insp-head">
@@ -3825,6 +3530,11 @@
 						/>
 					</div>
 				{/if}
+{/snippet}
+
+<!-- The inspectors: in the side panel's Inspect tab (floating only when bare). -->
+{#snippet inspectors()}
+				{@render callInspectors()}
 				{#if (selectedCall || selectedVariant) && !inspectorDismissed}
 					<!-- the call card above -->
 				{:else if selected && !inspectorDismissed && hoverMode !== 'none'}
@@ -3987,40 +3697,16 @@
 							</div>
 						{/if}
 
-						{#if showHaplotypes && namedWalks.length > 0}
-							<div class="ni-haplo">
-								{#if selectedThroughCount > 0}
-									<button
-										class="ni-haplo-btn"
-										class:active={nodeFilter === selected}
-										onclick={() => {
-									nodeFilter = nodeFilter === selected ? null : selected;
-									if (nodeFilter) sideTab = 'walks';
-								}}
-									>
-										{#if nodeFilter === selected}
-											✓ showing {selectedThroughCount} haplotype{selectedThroughCount === 1 ? '' : 's'} through
-											this node
-										{:else}
-											Filter haplotypes to the {selectedThroughCount} through this node
-										{/if}
-									</button>
-								{:else}
-									<span class="ni-haplo-hint muted">no named haplotype passes through this node</span>
-								{/if}
-							</div>
-						{/if}
-
-						<!-- MSA view: the stretch of reference in view when the graph is zoomed in
+						<!-- The pileup: the stretch of reference in view when the graph is zoomed in
 						     to a few kb, otherwise a window around this node. Hidden once open. -->
-						{#if !msaOpen}
+						{#if !pileupOpen}
 							<button
 								type="button"
 								class="msa-view-btn"
-								onclick={openMsaFromInspector}
-								title="Open the MSA view below the graph: the sequence of every haplotype, laid out base by base along the graph's nodes"
+								onclick={() => openPileup()}
+								title="Open the pileup below the graph: every walk's sequence{sample ? ', and the reads,' : ''} base by base along the graph's nodes"
 							>
-								≡ {viewFitsMsa ? 'Show MSA for sequences in view' : 'Show MSA around this node'}
+								≡ {viewFitsMsa ? 'Show the pileup for what is in view' : 'Show the pileup around this node'}
 							</button>
 						{/if}
 
@@ -4194,48 +3880,6 @@
 		height: 100%;
 		padding: 0.6rem;
 	}
-	/* The graph view's key, at the top of the Inspect tab. */
-	.view-key {
-		gap: 0.4rem;
-	}
-	.vk-head {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-	}
-	.vk-reset {
-		all: unset;
-		cursor: pointer;
-		font-size: 0.7rem;
-		color: #6b7280;
-		padding: 1px 6px;
-		border: 1px solid #e5e7eb;
-		border-radius: 6px;
-	}
-	.vk-reset.armed {
-		color: #1d4ed8;
-		border-color: #bfdbfe;
-		background: #eff6ff;
-	}
-	.vk-reset:hover {
-		background: #f3f4f6;
-	}
-	.vk-color {
-		display: grid;
-		grid-template-columns: auto 1fr;
-		align-items: center;
-		gap: 0.5rem;
-	}
-	.vk-color .color-select {
-		width: 100%;
-		min-width: 0;
-		font-size: 0.74rem;
-		padding: 2px 4px;
-	}
-	.vk-k {
-		color: #6b7280;
-		font-size: 0.74rem;
-	}
 	.vk-scale {
 		display: grid;
 		grid-template-columns: 56px 1fr;
@@ -4250,32 +3894,6 @@
 		color: #4b5563;
 		font-size: 0.72rem;
 		line-height: 1.25;
-	}
-	.vk-keys {
-		display: grid;
-		grid-template-columns: 1fr auto;
-		gap: 0.15rem 0.6rem;
-		margin: 0.15rem 0 0;
-		padding-top: 0.4rem;
-		border-top: 1px solid #f0f0f0;
-		font-size: 0.7rem;
-	}
-	.vk-keys dt {
-		color: #6b7280;
-	}
-	.vk-keys dd {
-		margin: 0;
-		color: #111827;
-		text-align: right;
-	}
-	.raw-link {
-		all: unset;
-		cursor: pointer;
-		color: #6d28d9;
-		font-size: 0.74rem;
-	}
-	.raw-link:hover {
-		text-decoration: underline;
 	}
 	/* Once the view has moved there is somewhere to go back to. */
 
@@ -4409,10 +4027,6 @@
 		box-shadow: 0 1px 2px rgba(16, 24, 40, 0.1);
 	}
 
-	/* Pinned primary controls sit a touch brighter than the tabbed panel below. */
-	.primary {
-		gap: 0.5rem;
-	}
 
 	/* The sidebar's top-level tabs (Inspect / Settings). */
 	.side-tabs {
@@ -4442,9 +4056,6 @@
 		background: #fff;
 		color: #2563eb;
 		box-shadow: 0 1px 2px rgba(16, 24, 40, 0.1);
-	}
-	.ctl-panel {
-		gap: 0.6rem;
 	}
 	.sample-empty p {
 		margin: 0;
@@ -4487,55 +4098,6 @@
 		cursor: pointer;
 	}
 
-	/* Toggle switch. */
-	.switch {
-		display: flex;
-		align-items: flex-start;
-		gap: 0.55rem;
-		cursor: pointer;
-	}
-	.switch input {
-		position: absolute;
-		opacity: 0;
-		width: 0;
-		height: 0;
-	}
-	.track {
-		flex: 0 0 auto;
-		position: relative;
-		width: 32px;
-		height: 18px;
-		margin-top: 1px;
-		border-radius: 999px;
-		background: #d3d6dd;
-		transition: background 0.15s ease;
-	}
-	.thumb {
-		position: absolute;
-		top: 2px;
-		left: 2px;
-		width: 14px;
-		height: 14px;
-		border-radius: 50%;
-		background: #fff;
-		box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
-		transition: transform 0.15s ease;
-	}
-	.switch input:checked + .track {
-		background: #2563eb;
-	}
-	.switch input:checked + .track .thumb {
-		transform: translateX(14px);
-	}
-	.switch input:focus-visible + .track {
-		outline: 2px solid #2563eb;
-		outline-offset: 2px;
-	}
-	.switch-text {
-		display: flex;
-		flex-direction: column;
-		line-height: 1.25;
-	}
 	.switch-label {
 		color: #333;
 	}
@@ -4575,11 +4137,6 @@
 		color: #9aa0aa;
 		font-size: 0.65rem;
 	}
-	/* A disabled switch (a reference-anchored knob while a free mode is active). */
-	.switch:has(input:disabled) {
-		cursor: default;
-		opacity: 0.45;
-	}
 
 	/* Layout-mode picker — the primary layout control. */
 	/* Settings fits the column: Simplify and View keep their height, and Layout
@@ -4591,51 +4148,6 @@
 		min-height: 210px;
 		overflow-y: auto;
 	}
-	.mode-picker {
-		display: flex;
-		flex-direction: column;
-		gap: 0.5rem;
-		flex: 1 1 auto;
-		/* the family toggle plus one row of the mode list */
-		min-height: 124px;
-	}
-	/* Segmented control that splits the two layout families apart. */
-	.assembly-parts {
-		display: flex;
-		flex-direction: column;
-		gap: 0.3rem;
-		margin-top: 0.5rem;
-		padding: 0.5rem 0.6rem;
-		border: 1px solid #e3e6eb;
-		border-radius: 8px;
-		font-size: 0.76rem;
-		color: #374151;
-	}
-	.assembly-parts label {
-		display: flex;
-		align-items: center;
-		gap: 0.4rem;
-		cursor: pointer;
-	}
-	.assembly-parts .parts-title {
-		font-size: 0.66rem;
-		font-weight: 700;
-		text-transform: uppercase;
-		letter-spacing: 0.04em;
-		color: #9ca3af;
-		margin-top: 0.2rem;
-	}
-	.assembly-parts select {
-		font: inherit;
-		padding: 0.1rem 0.25rem;
-		border: 1px solid #cbd0d8;
-		border-radius: 6px;
-		background: #fff;
-	}
-	.assembly-hint {
-		margin: 0;
-		color: #6b7280;
-	}
 	.link-btn {
 		font: inherit;
 		padding: 0;
@@ -4644,92 +4156,6 @@
 		color: #2563eb;
 		cursor: pointer;
 		text-decoration: underline;
-	}
-	.simplify {
-		display: flex;
-		flex-direction: column;
-		gap: 0.3rem;
-	}
-	.sites-threshold {
-		display: flex;
-		align-items: center;
-		gap: 0.4rem;
-		font-size: 0.74rem;
-		color: #6b7280;
-	}
-	.sites-threshold select {
-		font: inherit;
-		padding: 0.15rem 0.3rem;
-		border: 1px solid #cbd0d8;
-		border-radius: 6px;
-		background: #fff;
-		color: #222;
-	}
-	.family-toggle button:disabled {
-		opacity: 0.45;
-		cursor: not-allowed;
-	}
-	.family-toggle {
-		display: flex;
-		gap: 2px;
-		padding: 2px;
-		background: #eef0f3;
-		border-radius: 8px;
-	}
-	.family-toggle button {
-		flex: 1;
-		font: inherit;
-		font-size: 0.72rem;
-		font-weight: 600;
-		padding: 0.35rem 0.3rem;
-		border: none;
-		border-radius: 6px;
-		background: transparent;
-		color: #6b7280;
-		cursor: pointer;
-	}
-	.family-toggle button.active {
-		background: #fff;
-		color: #1a1a1a;
-		box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
-	}
-	.family-toggle button:focus-visible {
-		outline: 2px solid #2563eb;
-		outline-offset: 1px;
-	}
-	/* Backbone picker inside the reference-based layout options (the /gfa page). */
-	.backbone-pick {
-		display: flex;
-		align-items: center;
-		gap: 0.4rem;
-		margin-top: 0.5rem;
-		font-size: 0.76rem;
-		color: #6b7280;
-	}
-	.backbone-label {
-		flex: 0 0 auto;
-	}
-	.backbone-pick select {
-		flex: 1 1 auto;
-		min-width: 0;
-		font: inherit;
-		font-size: 0.78rem;
-		padding: 0.3rem 0.4rem;
-		border: 1px solid #cbd0d8;
-		border-radius: 6px;
-		background: #fff;
-		color: #222;
-		cursor: pointer;
-	}
-	.backbone-note {
-		margin: 0.5rem 0 0;
-		font-size: 0.74rem;
-		line-height: 1.35;
-		color: #5b6472;
-		background: #f4f6fa;
-		border: 1px solid #e3e7ee;
-		border-radius: 6px;
-		padding: 0.35rem 0.5rem;
 	}
 
 	/* Node-inspector header actions (gear + close) and the gear settings popover. */
@@ -4793,103 +4219,6 @@
 		color: #8b909a;
 	}
 
-	/* Named-haplotype panel (the /gfa page). */
-	/* The haplotype list takes whatever height the column has left, and scrolls
-	   inside itself; past a minimum the whole sidebar scrolls instead. */
-	.haplo {
-		gap: 0.4rem;
-		flex: 1 1 auto;
-		min-height: 220px;
-	}
-	.haplo-head {
-		display: flex;
-		flex-direction: column;
-		line-height: 1.25;
-	}
-	.haplo-filter {
-		font: inherit;
-		font-size: 0.78rem;
-		padding: 0.25rem 0.4rem;
-		border: 1px solid #d3d6dd;
-		border-radius: 6px;
-		background: #fff;
-		color: #333;
-	}
-	.haplo-filter:focus {
-		outline: 2px solid #2563eb;
-		outline-offset: -1px;
-		border-color: #2563eb;
-	}
-	.haplo-list {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-		flex: 1 1 0;
-		min-height: 80px;
-		overflow-y: auto;
-	}
-	.haplo-row {
-		display: flex;
-		align-items: stretch;
-		gap: 2px;
-	}
-	.haplo-item {
-		display: flex;
-		align-items: baseline;
-		gap: 0.4rem;
-		flex: 1 1 auto;
-		min-width: 0;
-		font: inherit;
-		font-size: 0.78rem;
-		text-align: left;
-		cursor: pointer;
-		background: #fff;
-		border: 1px solid #eee;
-		border-radius: 6px;
-		padding: 0.25rem 0.45rem;
-		color: #333;
-	}
-	.haplo-item:hover {
-		border-color: #c7b8ec;
-		background: #faf7ff;
-	}
-	.haplo-item.active {
-		border-color: #7c3aed;
-		background: #f3ecff;
-		box-shadow: inset 0 0 0 1px rgba(124, 58, 237, 0.35);
-	}
-	.haplo-item.hovering {
-		border-color: #c7b8ec;
-		background: #faf7ff;
-	}
-	.haplo-straighten {
-		flex: 0 0 auto;
-		font-size: 0.8rem;
-		line-height: 1;
-		cursor: pointer;
-		border: 1px solid #eee;
-		background: #fff;
-		border-radius: 6px;
-		padding: 0 0.35rem;
-		filter: grayscale(1);
-		opacity: 0.55;
-	}
-	.haplo-straighten:hover {
-		border-color: #c7b8ec;
-		background: #faf7ff;
-		filter: none;
-		opacity: 1;
-	}
-	.haplo-straighten.active {
-		border-color: #7c3aed;
-		background: #f3ecff;
-		box-shadow: inset 0 0 0 1px rgba(124, 58, 237, 0.35);
-		filter: none;
-		opacity: 1;
-	}
 	/* Live slow-layout tip: an actionable amber card above the controls. */
 	.slow-tip {
 		display: flex;
@@ -4940,151 +4269,6 @@
 		color: #7a4f07;
 	}
 
-	.haplo-load {
-		font: inherit;
-		font-size: 0.78rem;
-		font-weight: 600;
-		cursor: pointer;
-		border: 1px solid #d1c4f0;
-		background: #f6f2ff;
-		color: #5b21b6;
-		padding: 0.35rem 0.5rem;
-		border-radius: 7px;
-		text-align: left;
-	}
-	.haplo-load:hover {
-		background: #efe7ff;
-		border-color: #c7b8ec;
-	}
-	.hl-dot {
-		flex: 0 0 auto;
-		width: 8px;
-		height: 8px;
-		border-radius: 50%;
-		align-self: center;
-	}
-	.hl-name {
-		font-weight: 600;
-		color: #1f2430;
-		/* The name matters most: the span gives way first (its large shrink
-		   weight), then the hap, and only then does the name truncate. Long path
-		   names (e.g. rGFA/odgi "gi|568815592:32578768-32589835") still truncate
-		   rather than shove the columns out of the box; the full name stays in the
-		   row's title tooltip. */
-		flex: 0 1 auto;
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.hl-hap {
-		flex: 0 20 auto;
-		min-width: 0;
-		overflow: hidden;
-		white-space: nowrap;
-		color: #9aa0aa;
-		font-size: 0.7rem;
-	}
-	.hl-span {
-		flex: 0 100 auto;
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		margin-left: auto;
-		color: #9aa0aa;
-		font-size: 0.7rem;
-		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-		white-space: nowrap;
-	}
-	.haplo-empty {
-		list-style: none;
-		font-size: 0.74rem;
-		color: #9aa0aa;
-		padding: 0.3rem 0.2rem;
-	}
-	.haplo-clear {
-		font: inherit;
-		font-size: 0.76rem;
-		cursor: pointer;
-		border: 1px solid #d3d6dd;
-		background: #fff;
-		color: #5b21b6;
-		padding: 0.25rem 0.5rem;
-		border-radius: 6px;
-	}
-	.haplo-clear:hover {
-		background: #f6f2ff;
-		border-color: #c7b8ec;
-	}
-	/* Straighten clear — tinted to match the active 📐 toggle so it's clearly its
-	   companion (the list can be long, so this is how you undo without hunting). */
-	.straighten-clear {
-		border-color: #c7b8ec;
-		background: #f3ecff;
-		font-weight: 600;
-	}
-	.straighten-clear:hover {
-		background: #e9dcff;
-		border-color: #7c3aed;
-	}
-	/* Active node-filter chip at the top of the haplotype panel. */
-	.haplo-nodefilter {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 0.4rem;
-		width: 100%;
-		font: inherit;
-		font-size: 0.72rem;
-		cursor: pointer;
-		border: 1px solid #bfdbfe;
-		background: #eff6ff;
-		color: #1d4ed8;
-		padding: 0.25rem 0.45rem;
-		border-radius: 6px;
-		text-align: left;
-	}
-	.haplo-nodefilter:hover {
-		background: #dbeafe;
-	}
-	.haplo-nodefilter code {
-		background: rgba(37, 99, 235, 0.12);
-		padding: 0 3px;
-		border-radius: 3px;
-	}
-	.hnf-x {
-		flex: 0 0 auto;
-		font-weight: 600;
-		white-space: nowrap;
-	}
-	/* Node-inspector "filter haplotypes through this node" control. */
-	.ni-haplo {
-		display: flex;
-		flex-direction: column;
-		gap: 0.25rem;
-	}
-	.ni-haplo-btn {
-		font: inherit;
-		font-size: 0.72rem;
-		font-weight: 600;
-		cursor: pointer;
-		border: 1px solid #d1c4f0;
-		background: #f6f2ff;
-		color: #5b21b6;
-		padding: 0.28rem 0.4rem;
-		border-radius: 6px;
-		text-align: left;
-		line-height: 1.3;
-	}
-	.ni-haplo-btn:hover {
-		background: #efe7ff;
-		border-color: #c7b8ec;
-	}
-	.ni-haplo-btn.active {
-		border-color: #7c3aed;
-		background: linear-gradient(90deg, #7c3aed, #db2777);
-		color: #fff;
-	}
 	.ni-haplo-hint {
 		font-size: 0.66rem;
 		line-height: 1.3;
@@ -5116,9 +4300,9 @@
 	/* Floating "tracing X" badge over the graph while a haplotype is pinned. */
 	.trace-badge {
 		position: absolute;
-		top: 10px;
-		/* Clear of the canvas's reset button, which owns the very corner. */
-		right: 44px;
+		/* under the graph's buttons, not over them */
+		top: 38px;
+		right: 6px;
 		z-index: 6;
 		display: flex;
 		align-items: center;
@@ -5199,52 +4383,6 @@
 		color: #fff;
 	}
 
-	.disco {
-		font: inherit;
-		font-size: 0.82rem;
-		cursor: pointer;
-		border: 1px solid #d1c4f0;
-		background: #f6f2ff;
-		color: #5b21b6;
-		padding: 0.32rem 0.5rem;
-		border-radius: 8px;
-		white-space: nowrap;
-		text-align: center;
-	}
-	.disco:hover:not(:disabled) {
-		background: #efe7ff;
-	}
-	.disco.on {
-		border-color: #7c3aed;
-		background: linear-gradient(90deg, #7c3aed, #db2777);
-		color: #fff;
-		box-shadow: 0 0 0 1px rgba(124, 58, 237, 0.3);
-	}
-	.disco:disabled {
-		opacity: 0.7;
-		cursor: default;
-	}
-	.action {
-		font: inherit;
-		font-size: 0.8rem;
-		cursor: pointer;
-		border: 1px solid #d3d6dd;
-		background: #fff;
-		color: #333;
-		padding: 0.3rem 0.5rem;
-		border-radius: 8px;
-		text-align: center;
-	}
-	.action:hover {
-		border-color: #9aa0aa;
-		background: #f6f7f9;
-	}
-	/* The graph view's own buttons, top right over the graph: export and its ⚙ menu. */
-	.hl-more {
-		margin-left: 0.3em;
-		color: #9aa0aa;
-		font-weight: 400;
-	}
 	.graph-tools {
 		position: absolute;
 		top: 6px;
@@ -5271,6 +4409,35 @@
 	:global(svg.cam) {
 		display: block;
 	}
+	.gt-btn:disabled {
+		opacity: 0.6;
+		cursor: default;
+	}
+	.gt-txt {
+		margin-left: 0.3em;
+		font-variant-numeric: tabular-nums;
+	}
+	.gt-help {
+		cursor: help;
+	}
+	.gt-btn.armed {
+		border-color: rgba(250, 204, 21, 0.7);
+	}
+	.straight-badge {
+		position: absolute;
+		left: 8px;
+		bottom: 8px;
+		z-index: 5;
+		display: flex;
+		align-items: center;
+		gap: 0.35rem;
+		font-size: 0.74rem;
+		background: rgba(18, 21, 28, 0.85);
+		color: #e6ebf5;
+		border: 1px solid rgba(140, 155, 180, 0.35);
+		border-radius: 6px;
+		padding: 0.2rem 0.4rem 0.2rem 0.5rem;
+	}
 	.gt-btn:hover,
 	.gt-btn.active {
 		background: rgba(56, 189, 248, 0.25);
@@ -5279,39 +4446,12 @@
 	.graph-settings-pop {
 		position: fixed;
 		z-index: 40;
-		width: 300px;
-		overflow-y: auto;
-		overscroll-behavior: contain;
-		background: #fff;
-		color: #1f2937;
-		border: 1px solid #e5e7eb;
-		border-radius: 9px;
-		padding: 0.5rem 0.75rem 0.6rem;
-		box-shadow: 0 8px 26px rgba(0, 0, 0, 0.25);
-		font-size: 0.8rem;
+		display: flex;
+	}
+	.layout-panel {
 		display: flex;
 		flex-direction: column;
-	}
-	.graph-settings-pop .layout-panel {
-		min-height: 0;
-		overflow: visible;
-	}
-	/* The menu scrolls as a whole; its sections keep their own height. */
-	.graph-settings-pop .group {
-		flex: 0 0 auto;
-	}
-	.gsp-title {
-		font-size: 0.72rem;
-		font-weight: 700;
-		letter-spacing: 0.04em;
-		text-transform: uppercase;
-		color: #9aa0aa;
-	}
-	.settings-moved {
-		margin: 0;
-		font-size: 0.72rem;
-		color: #6b7280;
-		line-height: 1.4;
+		gap: 0.45rem;
 	}
 	.stage {
 		flex: 1 1 auto;
@@ -5498,21 +4638,6 @@
 			hsl(275, 68%, 55%) 50% 75%,
 			hsl(52.5, 68%, 55%) 75% 100%
 		);
-	}
-	/* Color-by picker, folded into the on-graph legend at the foot of the canvas. */
-	.color-select {
-		font: inherit;
-		font-size: 0.78em;
-		color: #333;
-		background: #fff;
-		border: 1px solid #d7dae0;
-		border-radius: 6px;
-		padding: 1px 4px;
-		cursor: pointer;
-	}
-	.color-select:focus-visible {
-		outline: 2px solid #2563eb;
-		outline-offset: 1px;
 	}
 	.muted {
 		color: #888;

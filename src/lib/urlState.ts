@@ -105,7 +105,7 @@ export const PARAMS: ParamDoc[] = [
 		name: 'bases',
 		pages: ['locus', 'gfa', 'gfaidx'],
 		values: '1 | 0',
-		description: 'Spell out the bases of nodes under 5 bp, as colored tiles, when the read pileup or MSA is open and fewer than 20 nodes are in view. Default 1.'
+		description: 'Spell out the bases of nodes under 5 bp, as colored tiles, when the pileup is open and fewer than 20 nodes are in view. Default 1.'
 	},
 	{
 		name: 'exits',
@@ -127,7 +127,7 @@ export const PARAMS: ParamDoc[] = [
 		values: 'walk name, repeatable',
 		description: 'Trace a walk: a sample name, sample#haplotype, a full key, or "Walk 3".'
 	},
-	{ name: 'msa', pages: ['locus', 'gfa', 'gfaidx'], values: '1', description: 'Open the MSA under the graph: every distinct walk base by base, as the read pileup draws them, without reads.' },
+	{ name: 'msa', pages: ['locus', 'gfa', 'gfaidx'], values: '1', description: 'The old name of `pileup=1`: open the pileup under the graph.' },
 	{
 		name: 'db',
 		pages: ['locus'],
@@ -165,7 +165,20 @@ export const PARAMS: ParamDoc[] = [
 	},
 	{ name: 'sample', pages: ['locus'], values: 'name', description: 'What to call the sample whose reads and calls are loaded.' },
 	{ name: 'depth', pages: ['locus'], values: '1 | 0', description: 'Draw read depth on the graph when coverage or reads are loaded. Default 1.' },
-	{ name: 'pileup', pages: ['locus'], values: '1 | 0', description: 'The read pileup under the graph: open by default when a sample is loaded; `0` closes it.' },
+	{
+		name: 'pileup',
+		pages: ['locus', 'gfa', 'gfaidx'],
+		values: '1 | 0',
+		description:
+			"The pileup under the graph: the walks base by base, and a sample's reads and calls when one is loaded. Open by default with a sample (`0` closes it); `1` opens it without one."
+	},
+	{
+		name: 'walkrows',
+		pages: ['locus'],
+		values: 'relevant | all',
+		description:
+			'With reads in the pileup, which walks get a row: `relevant` (default), the most common and those the reads fit best; `all`, every distinct walk, in a band scrolled on its own.'
+	},
 	{
 		name: 'squish',
 		pages: ['locus'],
@@ -327,8 +340,10 @@ export interface GraphViewParams {
 	msa?: boolean;
 	/** Draw the sample's read depth on the graph. */
 	depth?: boolean;
-	/** Open the read pileup under the graph. */
+	/** Open the pileup under the graph. */
 	pileup?: boolean;
+	/** With reads, which walks the pileup gives a row. */
+	walkrows?: 'relevant' | 'all';
 	/** Pileup rows shrunk until every read is in view. */
 	squish?: boolean;
 	/** How the pileup colors reads. */
@@ -415,6 +430,11 @@ export function parseParams(p: URLSearchParams, page: ParamPage): ParsedParams {
 		const c = v.toLowerCase();
 		if (c === 'strand' || c === 'ref') graph.readcolor = c;
 		else bad('readcolor', v, 'ref or strand');
+	}
+	if (known.has('walkrows') && (v = one('walkrows'))) {
+		const c = v.toLowerCase();
+		if (c === 'relevant' || c === 'all') graph.walkrows = c;
+		else bad('walkrows', v, 'relevant or all');
 	}
 	if (known.has('callview') && (v = one('callview'))) {
 		const c = v.toLowerCase();

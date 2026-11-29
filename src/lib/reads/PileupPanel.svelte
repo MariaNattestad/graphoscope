@@ -17,6 +17,10 @@
 	import { callSetColor } from './sample';
 	import { blockEdges, placeAllele, placeRecordAllele, type AllelePlacement, type TrackBlock } from './genotypeTrack';
 	import { revcomp } from './model';
+	import SettingsMenu from '../settings/SettingsMenu.svelte';
+	import SettingsSection from '../settings/SettingsSection.svelte';
+	import SettingsChoice from '../settings/SettingsChoice.svelte';
+	import SettingsSwitch from '../settings/SettingsSwitch.svelte';
 
 	let {
 		gfa,
@@ -60,11 +64,21 @@
 		simplifyOff = null,
 		walksOnly = false,
 		rowHighlights = null,
-		onWalkClick
+		onWalkClick,
+		onWalkStraighten,
+		straightenKey = null,
+		walkRows = $bindable('relevant')
 	}: {
-		/** The MSA view: the pangenome's walks alone, every distinct one a row, with no
+		/** No sample: the pangenome's walks alone, every distinct one a row, with no
 		 * reads and no calls. */
 		walksOnly?: boolean;
+		/** With reads, which walks get a row: those the reads fit and the most common
+		 * (`relevant`), or every distinct one (`all`, scrolled on their own). */
+		walkRows?: 'relevant' | 'all';
+		/** Straighten a walk (by key) into a track below the reference in the graph view. */
+		onWalkStraighten?: (walkKey: string) => void;
+		/** The walk straightened in the graph view, if any. */
+		straightenKey?: string | null;
 		/** Walk key → the color it is traced in on the graph: its row's label echoes it. */
 		rowHighlights?: ReadonlyMap<string, string> | null;
 		/** A walk row was clicked: trace that walk in the graph. */
@@ -273,6 +287,8 @@
 	const basePile = $derived(fullGrid && fullOk ? buildPileup(fullGrid.blocks, fullReversed, shownReads, 4000) : null);
 	/** Which haplotype groups get a row: the paths the reads fit best, and the
 	 * most common ones (relevantRows). Keys of rows. */
+	/** Every distinct walk gets a row: always without reads, by choice with them. */
+	const allWalks = $derived(walksOnly || walkRows === 'all');
 	const hapPick = $derived.by(() => {
 		if (walksOnly || !fullGrid || !fullOk) return null;
 		const all = fullGrid.rows.filter((r) => !r.isReference);
@@ -287,7 +303,7 @@
 	 * then (after a break) the ones shown because the reads fit them. */
 	const hapRows = $derived.by(() => {
 		if (!grid || !ok) return [];
-		if (walksOnly) {
+		if (allWalks) {
 			// Every distinct walk, most common first.
 			const haps = grid.rows.filter((r) => !r.isReference).sort((a, b) => b.multiplicity - a.multiplicity);
 			return refRow ? [refRow, ...haps] : haps;
@@ -299,7 +315,7 @@
 	});
 	/** The first row after the break between the most common paths and the ones
 	 * the reads picked, or -1. */
-	const hapBreak = $derived(!walksOnly && hapPick?.best.length ? (refRow ? 1 : 0) + hapPick.common.length : -1);
+	const hapBreak = $derived(!allWalks && hapPick?.best.length ? (refRow ? 1 : 0) + hapPick.common.length : -1);
 	const refName = $derived(referenceSample || 'reference');
 	// The row the reads are compared to: the reference, until another is picked
 	// (right-click a row). A window without the picked row falls back to it.
@@ -949,13 +965,20 @@
 	/** Bottom of the calls' markers. */
 	const MARK_Y = $derived(RULER_H - NODE_H - GRAPH_H - 2);
 	const REF_H = 16;
+	let width = $state(800);
+	let height = $state(300);
 	// The MSA's walk rows are tall enough for letters; the pileup's are thin strips.
 	const HAP_H = $derived(walksOnly ? 14 : 8);
 	const COV_H = $derived(walksOnly ? 0 : 46);
 	const HAP_BREAK = 8;
 	const hapY = (r: number) => r * HAP_H + (hapBreak >= 0 && r >= hapBreak ? HAP_BREAK : 0);
-	const hapBand = $derived(hapRows.length ? hapY(hapRows.length) + 8 : 0);
-	/** Top of the walk rows; in the MSA they scroll under the reference row. */
+	const hapBandFull = $derived(hapRows.length ? hapY(hapRows.length) + 8 : 0);
+	/** Every walk over the reads: a band of at most a third of the panel, scrolled on its own. */
+	const hapBand = $derived(
+		!walksOnly && walkRows === 'all' ? Math.min(hapBandFull, Math.max(64, Math.round(height * 0.34))) : hapBandFull
+	);
+	const maxHapScroll = $derived(walksOnly ? 0 : Math.max(0, hapBandFull - hapBand));
+	/** Top of the walk rows; without reads they scroll under the reference row. */
 	const HAP_TOP = $derived(RULER_H + REF_H + 4);
 	// A caller's row: two halves of this height, one per copy of the genome.
 	const GENO_H = 8;
@@ -997,13 +1020,15 @@
 
 	let canvasEl: HTMLCanvasElement | undefined = $state();
 	let wrapEl: HTMLDivElement | undefined = $state();
-	let width = $state(800);
-	let height = $state(300);
 	let pxPerBp = $state(4);
 	let panX = $state(0);
 	let scrollY = $state(0);
-	/** How far the MSA's walk rows are scrolled; the pileup's stay put. */
-	const hapScroll = $derived(walksOnly ? scrollY : 0);
+	/** With reads and every walk shown, how far the walk band is scrolled. */
+	let hapScrollY = $state(0);
+	/** How far the walk rows are scrolled: with the panel without reads, in their band with them. */
+	const hapScroll = $derived(walksOnly ? scrollY : Math.min(hapScrollY, maxHapScroll));
+	/** How far down the walk rows are drawn. */
+	const hapClipH = $derived(walksOnly ? height - HAP_TOP + 2 : hapBand - 4);
 	let userAdjusted = false;
 	let selectedRead = $state<PileRead | null>(null);
 	let hover = $state<{ x: number; y: number; lines: string[] } | null>(null);
@@ -1262,6 +1287,8 @@
 		pxPerBp;
 		panX;
 		scrollY;
+		hapScroll;
+		hapBand;
 		width;
 		height;
 		selectedRead;
@@ -1619,7 +1646,7 @@
 		const yHap = HAP_TOP - hapScroll;
 		ctx.save();
 		ctx.beginPath();
-		ctx.rect(GUTTER, HAP_TOP - 2, matrixW, height - HAP_TOP + 2);
+		ctx.rect(GUTTER, HAP_TOP - 2, matrixW, hapClipH);
 		ctx.clip();
 		if (walksOnly && letters) {
 			ctx.font = `${Math.min(10, Math.floor(k))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
@@ -2189,7 +2216,7 @@
 		ctx.font = '8.5px ui-sans-serif, system-ui, sans-serif';
 		ctx.save();
 		ctx.beginPath();
-		ctx.rect(0, HAP_TOP - 2, GUTTER, height - HAP_TOP + 2);
+		ctx.rect(0, HAP_TOP - 2, GUTTER, hapClipH);
 		ctx.clip();
 		hapRows.forEach((row, r) => {
 			const pick = splitRows.indexOf(row);
@@ -2315,15 +2342,15 @@
 		return null;
 	}
 	function hapRowAt(py: number) {
-		if (py < HAP_TOP - 2) return null;
+		if (py < HAP_TOP - 2 || py > HAP_TOP - 2 + hapClipH) return null;
 		const yy = py - HAP_TOP + hapScroll;
 		for (let r = 0; r < hapRows.length; r++) if (yy >= hapY(r) && yy < hapY(r) + HAP_H) return hapRows[r];
 		return null;
 	}
 	function onContextMenu(e: MouseEvent) {
 		const rect = canvasEl!.getBoundingClientRect();
-		const row = walksOnly ? null : hapRowAt(e.clientY - rect.top);
-		if (!row) return;
+		const row = hapRowAt(e.clientY - rect.top);
+		if (!row || (walksOnly && row.isReference)) return;
 		e.preventDefault();
 		hover = null;
 		menu = { x: e.clientX - rect.left, y: e.clientY - rect.top, row };
@@ -2429,7 +2456,11 @@
 		if (e.ctrlKey || e.metaKey) zoomBy(2 ** (-e.deltaY * 0.01), e.clientX - rect.left - GUTTER);
 		else {
 			panX -= e.deltaX;
-			scrollY += e.deltaY;
+			// Over the walk band, when it has more rows than it shows: scroll it alone.
+			const py = e.clientY - rect.top;
+			if (maxHapScroll > 0 && py >= HAP_TOP - 2 && py < HAP_TOP - 2 + hapClipH)
+				hapScrollY = Math.min(maxHapScroll, Math.max(0, hapScroll + e.deltaY));
+			else scrollY += e.deltaY;
 			clamp();
 		}
 	}
@@ -2589,14 +2620,14 @@
 <section class="pile" class:light={lightMode} class:fullscreen>
 	<header>
 		<div class="title">
-			<span class="badge">{walksOnly ? 'MSA' : 'Reads'}</span>
+			<span class="badge">Pileup</span>
 			{#if !walksOnly}<span class="who">{sampleLabel}</span>{/if}
 			{#if walksOnly && ok && grid}
 				<span class="dim">
 					{#if grid.contig && grid.window}{grid.contig}:{(Math.round(grid.window.start) + 1).toLocaleString()}–{Math.round(
 							grid.window.end
 						).toLocaleString()} ·{/if}
-					{hapTotal.toLocaleString()} pangenome <a
+					{hapTotal.toLocaleString()} <a
 						class="walks-link"
 						href="{base}/documentation/reads-and-variants#walks"
 						target="_blank"
@@ -2616,7 +2647,7 @@
 					{#if readsLoading && pile.reads.length === 0}reads loading…{:else}{pile.reads.length.toLocaleString()} reads{/if}{#if offRefReads}, <b>{offRefReads.toLocaleString()}</b> on alleles off the
 						reference{/if}{#if pile.hidden}
 						· {pile.hidden.toLocaleString()} more not shown{/if}
-					{#if hapTotal}· above them, {hapTotal.toLocaleString()} pangenome <a
+					{#if hapTotal}· {hapTotal.toLocaleString()} <a
 						class="walks-link"
 						href="{base}/documentation/reads-and-variants#walks"
 						target="_blank"
@@ -2633,7 +2664,7 @@
 				<span class="dim">{grid.note}</span>
 			{:else if walksOnly}
 				<span class="dim"
-					>The MSA shows the walks base by base on up to {limits.maxMsaColumns.toLocaleString()} bp: zoom the graph in
+					>The pileup shows the walks base by base on up to {limits.maxMsaColumns.toLocaleString()} bp: zoom the graph in
 					that far, or select a node.</span
 				>
 			{:else}
@@ -2658,7 +2689,7 @@
 					>Reference-centric</button
 				>
 				{#if onMatchGraph && !fullscreen}
-					<button onclick={onMatchGraph} title="Move the MSA to the stretch the graph view shows. It stays put when the graph is panned or zoomed.">⌖ Graph view</button>
+					<button onclick={onMatchGraph} title="Move the pileup to the stretch the graph view shows. It stays put when the graph is panned or zoomed.">⌖ Graph view</button>
 				{/if}
 			{:else if ok}
 				{#if readColor === 'ref'}
@@ -2699,7 +2730,7 @@
 					<button onclick={() => (picked = [])} title="Compare the reads to the reference again, in one group">Clear haplotype picks</button>
 				{/if}
 				{#if onMatchGraph && !fullscreen}
-					<button onclick={onMatchGraph} title="Move the reads to the stretch the graph view shows. The reads stay put when the graph is panned or zoomed.">⌖ Graph view</button>
+					<button onclick={onMatchGraph} title="Move the pileup to the stretch the graph view shows. It stays put when the graph is panned or zoomed.">⌖ Graph view</button>
 				{/if}
 			{/if}
 			{#if onExport}
@@ -2721,165 +2752,122 @@
 				<button
 					class="gear"
 					class:active={settingsOpen}
-					title={walksOnly ? 'MSA settings' : 'Pileup settings'}
-					aria-label={walksOnly ? 'MSA settings' : 'Pileup settings'}
+					title="Pileup settings"
+					aria-label="Pileup settings"
 					aria-expanded={settingsOpen}
 					onclick={() => (settingsOpen = !settingsOpen)}>⚙</button
 				>
-				{#if settingsOpen && walksOnly}
-					<div class="settings-pop" style="max-height:{Math.max(220, height - 8)}px">
-						<div class="settings-title">MSA settings</div>
-						<div class="set-cols">
-							<div class="set-sec">
-								<div class="set-group">Columns</div>
-								<label class="set-row">
-									<input type="radio" name="msa-cols" checked={columns === 'graph'} onchange={() => (columns = 'graph')} />
-									<span>Graph nodes<span class="set-sub">Every node has columns of its own, so each allele of a site sits beside the others.</span></span>
-								</label>
-								<label class="set-row">
-									<input type="radio" name="msa-cols" checked={columns === 'reference'} onchange={() => (columns = 'reference')} />
-									<span
-										>Reference-centric<span class="set-sub"
-											>Alleles of up to {FOLD_MAX_BP} bp are marks on the reference columns. Longer alleles keep their columns.</span
-										></span
-									>
-								</label>
-							</div>
-							<div class="set-sec">
-								<div class="set-group">Bases on the walk rows</div>
-								<label class="set-row">
-									<input type="radio" name="msa-bases" checked={readBases === 'alt'} onchange={() => (readBases = 'alt')} />
-									<span>Off the reference<span class="set-sub">Every base on a node off the reference; the reference's nodes gray.</span></span>
-								</label>
-								<label class="set-row">
-									<input type="radio" name="msa-bases" checked={readBases === 'all'} onchange={() => (readBases = 'all')} />
-									<span>All<span class="set-sub">Every base, the reference's too.</span></span>
-								</label>
-								<label class="set-row">
-									<input type="radio" name="msa-bases" checked={readBases === 'novel'} onchange={() => (readBases = 'novel')} />
-									<span>None<span class="set-sub">Gray on the reference, gold off it.</span></span>
-								</label>
-							</div>
-						</div>
-					</div>
-				{:else if settingsOpen}
-					<div class="settings-pop" style="max-height:{Math.max(220, height - 8)}px">
-						<div class="settings-title">Pileup settings</div>
-						<div class="set-cols">
-							<div class="set-sec">
-								<div class="set-group">Read rows</div>
-								<label class="set-row">
-									<input type="radio" name="pile-rows" checked={!squish} onchange={() => (squish = false)} />
-									<span>Stacked<span class="set-sub">Rows of a readable height. Scroll down for the rest.</span></span>
-								</label>
-								<label class="set-row">
-									<input type="radio" name="pile-rows" checked={squish} onchange={() => ((squish = true), (scrollY = 0))} />
-									<span>Squished<span class="set-sub">Rows shrink until every read is in view.</span></span>
-								</label>
-							</div>
-							<div class="set-sec">
-								<div class="set-group">Columns</div>
-								<label class="set-row">
-									<input type="radio" name="pile-cols" checked={columns === 'graph'} onchange={() => (columns = 'graph')} />
-									<span>Graph nodes<span class="set-sub">Every node has columns of its own, so each allele of a site sits beside the others.</span></span>
-								</label>
-								<label class="set-row">
-									<input type="radio" name="pile-cols" checked={columns === 'reference'} onchange={() => (columns = 'reference')} />
-									<span
-										>Reference-centric<span class="set-sub"
-											>As in a linear genome browser: alleles of up to {FOLD_MAX_BP} bp are marks on the reference
-											columns (a colored base, a deletion line, an insertion tick). Longer alleles keep their columns.</span
-										></span
-									>
-								</label>
-							</div>
-							{#if simplifyOff}
-								<div class="set-sec">
-									<div class="set-group">Graph</div>
-									<label class="set-row">
-										<input type="checkbox" checked={simplifyOff.on} onchange={(e) => simplifyOff?.set(e.currentTarget.checked)} />
-										<span>Show detailed graph where the reads are{#if simplifyOff.on}<span class="set-sub">{simplifyOff.count.toLocaleString()} nodes in full</span>{/if}</span>
-									</label>
-									{#if simplifyOff.canForce}
-										<button class="set-force" onclick={simplifyOff.force}>Show every node ({simplifyOff.count.toLocaleString()})</button>
-									{/if}
-								</div>
+				{#if settingsOpen}
+					<div class="settings-pop">
+						<SettingsMenu title="Pileup settings" style="max-height:{Math.max(220, height - 8)}px">
+							{#if !walksOnly}
+								<SettingsSection title="Read rows">
+									<SettingsChoice
+										label="Read rows"
+										bind:value={squish}
+										onchange={(v) => v && (scrollY = 0)}
+										options={[
+											{ value: false, label: 'Stacked', sub: 'Rows of a readable height; scroll for the rest.' },
+											{ value: true, label: 'Squished', sub: 'Rows shrink until every read is in view.' }
+										]}
+									/>
+								</SettingsSection>
+								<SettingsSection title="Walk rows">
+									<SettingsChoice
+										label="Walk rows"
+										bind:value={walkRows}
+										onchange={() => (hapScrollY = 0)}
+										options={[
+											{ value: 'relevant', label: 'Relevant', sub: 'The most common walks and the ones the reads fit best.' },
+											{ value: 'all', label: 'All', sub: 'Every distinct walk, most common first; scroll over them.' }
+										]}
+									/>
+								</SettingsSection>
 							{/if}
-							<div class="set-sec">
-								<div class="set-group">Calls</div>
-								<label class="set-row">
-									<input type="radio" name="pile-calls" checked={callDraw === 'graph'} onchange={() => (callDraw = 'graph')} />
-									<span>Fitted to the graph<span class="set-sub">Every base as written; may move onto the graph's node for the same change, never left of where the record is anchored.</span></span>
-								</label>
-								<label class="set-row">
-									<input type="radio" name="pile-calls" checked={callDraw === 'record'} onchange={() => (callDraw = 'record')} />
-									<span>At the record's place<span class="set-sub">Every base as written, on its own site.</span></span>
-								</label>
-								<label class="set-row">
-									<input type="checkbox" bind:checked={expandIns} disabled={columns === 'reference'} />
-									<span>Inserted bases in columns<span class="set-sub">Bases the graph does not have, in shaded columns of their own (graph nodes only).</span></span>
-								</label>
-							</div>
-							<div class="set-sec">
-								<div class="set-group">Read color</div>
-								<label class="set-row">
-									<input type="radio" name="pile-color" checked={readColor === 'ref'} onchange={() => (readColor = 'ref')} />
-									<span
-										>Compared to a haplotype<span class="set-sub"
-											>Gray where a read matches {compareLabel}, gold on an allele it does not have, base colors where a base differs. Shift-click a
-											haplotype row to group the reads by it.</span
-										></span
-									>
-								</label>
-								<label class="set-row">
-									<input type="radio" name="pile-color" checked={readColor === 'strand'} onchange={() => (readColor = 'strand')} />
-									<span
-										>Strand<span class="set-sub"
-											>Blue forward, pink reverse, gold on a pangenome allele. A base is colored where it differs from
-											the graph.</span
-										></span
-									>
-								</label>
-							</div>
-							<div class="set-sec">
-								<div class="set-group">Reads</div>
-								<div class="set-sub" style="margin:0.1rem 0 0.15rem">Bases shown, on reads and haplotype rows</div>
-								<label class="set-row">
-									<input type="radio" name="pile-bases" checked={readBases === 'novel'} onchange={() => (readBases = 'novel')} />
-									<span>Only differences<span class="set-sub">Where a read differs from the graph.</span></span>
-								</label>
-								<label class="set-row">
-									<input type="radio" name="pile-bases" checked={readBases === 'alt'} onchange={() => (readBases = 'alt')} />
-									<span>All alts<span class="set-sub">Also every base on a node off the reference.</span></span>
-								</label>
-								<label class="set-row">
-									<input type="radio" name="pile-bases" checked={readBases === 'all'} onchange={() => (readBases = 'all')} />
-									<span>All<span class="set-sub">Every base, the reference's too.</span></span>
-								</label>
-								<label class="set-row set-inline">
-									<span>Hide reads below MAPQ</span>
-									<select bind:value={minMapq}>
-										{#each [0, 1, 5, 10, 20, 30, 60] as q (q)}<option value={q}>{q}</option>{/each}
-									</select>
-								</label>
-								<label class="set-row">
-									<input type="checkbox" bind:checked={shadeMapq} />
-									<span>Faint below MAPQ 10<span class="set-sub">Reads that may belong elsewhere in the genome.</span></span>
-								</label>
-								<label class="set-row">
-									<input type="checkbox" bind:checked={shadeQual} />
-									<span>Faint bases below quality 20<span class="set-sub">A differing base the sequencer was unsure of.</span></span>
-								</label>
-								<label class="set-row">
-									<input type="checkbox" bind:checked={showClips} />
-									<span>Soft-clip marks<span class="set-sub">Orange ticks where a read's ends were not aligned.</span></span>
-								</label>
-							</div>
-						</div>
+							<SettingsSection title="Columns">
+								<SettingsChoice
+									label="Columns"
+									bind:value={columns}
+									options={[
+										{ value: 'graph', label: 'Graph nodes', sub: 'Every node has columns, so the alleles of a site sit side by side.' },
+										{ value: 'reference', label: 'Reference-centric', sub: `Alleles up to ${FOLD_MAX_BP} bp are marks on the reference columns.` }
+									]}
+								/>
+							</SettingsSection>
+							<SettingsSection title={walksOnly ? 'Bases on the walk rows' : 'Bases on reads and walks'}>
+								<SettingsChoice
+									label="Bases shown"
+									bind:value={readBases}
+									options={walksOnly
+										? [
+												{ value: 'alt', label: 'Off the reference', sub: "Every base on a node off the reference; the reference's gray." },
+												{ value: 'all', label: 'All', sub: "Every base, the reference's too." },
+												{ value: 'novel', label: 'None', sub: 'Gray on the reference, gold off it.' }
+											]
+										: [
+												{ value: 'novel', label: 'Differences', sub: 'Where a read differs from the graph.' },
+												{ value: 'alt', label: 'Alts', sub: 'Also every base on a node off the reference.' },
+												{ value: 'all', label: 'All', sub: "Every base, the reference's too." }
+											]}
+								/>
+							</SettingsSection>
+							{#if !walksOnly}
+								<SettingsSection title="Read color">
+									<SettingsChoice
+										label="Read color"
+										bind:value={readColor}
+										options={[
+											{ value: 'ref', label: 'By haplotype', sub: `Gray where a read matches ${compareLabel}; shift-click a walk row to group by it.` },
+											{ value: 'strand', label: 'By strand', sub: 'Blue forward, pink reverse, gold on a pangenome allele.' }
+										]}
+									/>
+								</SettingsSection>
+								<SettingsSection title="Calls">
+									<SettingsChoice
+										label="Calls"
+										bind:value={callDraw}
+										options={[
+											{ value: 'graph', label: 'Fitted to the graph', sub: "Moved onto the graph's node for the same change, when there is one." },
+											{ value: 'record', label: 'As recorded', sub: "Every base as written, at the record's own place." }
+										]}
+									/>
+									<SettingsSwitch
+										label="Inserted bases in columns"
+										sub={columns === 'reference' ? 'Needs graph-node columns.' : 'Bases the graph does not have, in shaded columns.'}
+										bind:checked={expandIns}
+										disabled={columns === 'reference'}
+									/>
+								</SettingsSection>
+								<SettingsSection title="Reads">
+									<label class="sm-row">
+										<span>Hide reads below MAPQ</span>
+										<select bind:value={minMapq}>
+											{#each [0, 1, 5, 10, 20, 30, 60] as q (q)}<option value={q}>{q}</option>{/each}
+										</select>
+									</label>
+									<SettingsSwitch label="Faint below MAPQ 10" sub="Reads that may belong elsewhere in the genome." bind:checked={shadeMapq} />
+									<SettingsSwitch label="Faint bases below quality 20" sub="A differing base the sequencer was unsure of." bind:checked={shadeQual} />
+									<SettingsSwitch label="Soft-clip marks" sub="Orange ticks where a read's ends were not aligned." bind:checked={showClips} />
+								</SettingsSection>
+								{#if simplifyOff}
+									<SettingsSection title="Graph">
+										<SettingsSwitch
+											label="Show detailed graph where the reads are"
+											sub={simplifyOff.on ? `${simplifyOff.count.toLocaleString()} nodes in full` : ''}
+											checked={simplifyOff.on}
+											onchange={(on) => simplifyOff?.set(on)}
+										/>
+										{#if simplifyOff.canForce}
+											<button class="sm-btn" onclick={simplifyOff.force}>Show every node ({simplifyOff.count.toLocaleString()})</button>
+										{/if}
+									</SettingsSection>
+								{/if}
+							{/if}
+						</SettingsMenu>
 					</div>
 				{/if}
 			</div>
-			{#if onClose}<button class="close" title={walksOnly ? 'Close the MSA view' : 'Close the reads panel'} onclick={onClose}>✕</button>{/if}
+			{#if onClose}<button class="close" title="Close the pileup" onclick={onClose}>✕</button>{/if}
 		</div>
 	</header>
 	<div class="canvas-wrap" bind:this={wrapEl}>
@@ -2904,9 +2892,29 @@
 				bind:this={menuEl}
 				style="left:{Math.min(width - 250, menu.x)}px; top:{menu.y + 4}px"
 			>
-				<button role="menuitem" onclick={() => menu && compareTo(menu.row)}>
-					Compare reads to this {menu.row.isReference ? 'reference' : 'haplotype'}
-				</button>
+				{#if !walksOnly}
+					<button role="menuitem" onclick={() => menu && compareTo(menu.row)}>
+						Compare reads to this {menu.row.isReference ? 'reference' : 'haplotype'}
+					</button>
+				{/if}
+				{#if !menu.row.isReference}
+					<button
+						role="menuitem"
+						onclick={() => {
+							if (menu) onWalkClick?.(menu.row.key);
+							menu = null;
+						}}>{rowHighlights?.has(menu.row.key) ? 'Stop tracing this walk' : 'Trace this walk in the graph'}</button
+					>
+					{#if onWalkStraighten}
+						<button
+							role="menuitem"
+							onclick={() => {
+								if (menu) onWalkStraighten?.(menu.row.key);
+								menu = null;
+							}}>📐 {straightenKey === menu.row.key ? 'Stop straightening this walk' : 'Straighten this walk in the graph'}</button
+						>
+					{/if}
+				{/if}
 			</div>
 		{/if}
 		{#if readsLoading && ok}
@@ -3102,74 +3110,7 @@
 		top: calc(100% + 6px);
 		right: 0;
 		z-index: 20;
-		width: min(560px, 92vw);
-		overflow-y: auto;
-		overscroll-behavior: contain;
-		background: #12151c;
-		color: #e6ebf5;
-		border: 1px solid rgba(140, 155, 180, 0.28);
-		border-radius: 9px;
-		padding: 0.7rem 0.8rem;
-		box-shadow: 0 8px 26px rgba(0, 0, 0, 0.4);
-	}
-	.light .settings-pop {
-		background: #ffffff;
-		color: #1e293b;
-		border-color: rgba(100, 116, 139, 0.3);
-	}
-	.settings-title {
-		font-size: 0.72rem;
-		font-weight: 700;
-		letter-spacing: 0.04em;
-		text-transform: uppercase;
-		opacity: 0.6;
-		margin-bottom: 0.4rem;
-	}
-	.set-cols {
-		columns: 2 240px;
-		column-gap: 1.1rem;
-	}
-	.set-sec {
-		break-inside: avoid;
-		padding-bottom: 0.2rem;
-	}
-	.set-inline {
-		align-items: center;
-		justify-content: space-between;
-	}
-	.set-inline select {
-		font: inherit;
-		font-size: 0.78rem;
-	}
-	.set-group {
-		font-size: 0.74rem;
-		font-weight: 700;
-		margin: 0.55rem 0 0.1rem;
-	}
-	.set-row {
 		display: flex;
-		gap: 0.5rem;
-		align-items: flex-start;
-		font-size: 0.82rem;
-		padding: 0.25rem 0;
-		cursor: pointer;
-	}
-	.set-row input {
-		margin-top: 2px;
-	}
-	.set-sub {
-		display: block;
-		font-size: 0.72rem;
-		opacity: 0.6;
-		margin-top: 2px;
-	}
-	.set-force {
-		font: inherit;
-		font-size: 0.76rem;
-		margin: 0.1rem 0 0.2rem 1.4rem;
-		padding: 0.15rem 0.5rem;
-		cursor: pointer;
-		border-radius: 5px;
 	}
 	.loading {
 		position: absolute;

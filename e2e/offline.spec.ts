@@ -233,6 +233,8 @@ test.describe('reads over the graph', () => {
 	test('depth=0 hides the ribbons and stays in the link', async ({ page }) => {
 		await page.goto(`${link}&depth=0`);
 		await waitForDone(page);
+		// The depth switch is in the graph view's ⚙ menu.
+		await page.getByRole('button', { name: 'Graph view settings' }).click();
 		await expect(page.getByLabel('Read depth on the graph')).not.toBeChecked();
 		expect(new URL(page.url()).searchParams.get('depth')).toBe('0');
 	});
@@ -245,7 +247,7 @@ test('a graph caller\'s VCF is drawn on the graph', async ({ page }) => {
 		'/?ref=grch38&db=/examples/micb-kir3dl1.gbz.db&coverage=/examples/micb-kir3dl1_HG003.cov.db&calls=/examples/micb-kir3dl1_HG003.vcf.bgz&sample=HG003&locus=chr6:31500000-31506000'
 	);
 	await waitForDone(page);
-	await page.getByRole('tab', { name: 'Reads' }).click();
+	await page.getByRole('tab', { name: 'Sample' }).click();
 	// Three records; the third's only ALT is `*`, which the VCF reader leaves out.
 	await expect(page.locator('.calls-head', { hasText: /2\s+calls\s+here,\s+placed\s+on\s+the\s+graph/ })).toBeVisible();
 	expect(await page.evaluate(() => window.graphoscope?.sample?.vcf?.variants)).toBe(2);
@@ -288,7 +290,7 @@ test.describe('your own graph, reads and calls', () => {
 		expect(sample?.graphMismatch).toBeNull();
 		await expect(page.getByText(/\d+× typical depth in this window/)).toBeVisible();
 		// The pileup reads the reads file in place.
-		await page.getByRole('button', { name: /Open the read pileup/ }).first().click();
+		await page.getByRole('button', { name: /Open the pileup/ }).first().click();
 		await expect(page.locator('.pile header')).toContainText(/\d+ reads/, { timeout: 60_000 });
 		// The menu says the files are the user's own, and offers to clear them.
 		await openMenu(page);
@@ -353,7 +355,9 @@ test.describe('a dataset from static files', () => {
 		await page.goto(link);
 		await waitForDone(page);
 		await expect(page.getByText(/\d+× typical depth in this window/)).toBeVisible();
+		await page.getByRole('button', { name: 'Graph view settings' }).click();
 		await expect(page.getByLabel('Read depth on the graph')).toBeChecked();
+		await page.keyboard.press('Escape');
 		const cost = await fetchCost(page);
 		expect(cost.reads).toBeUndefined();
 		// The budget: a window's tracks are a few blocks, not the file.
@@ -446,9 +450,7 @@ test.describe('a gfaidx index', () => {
 		expect(state.complexity.namedWalks).toBeGreaterThan(30);
 		// Simplified for drawing, from the full region gfaidx returned.
 		expect(state.complexity.nodes).toBeLessThan(state.complexity.nodesBeforeSimplification);
-		// The haplotype panel (the Walks tab) lists real samples, and the link's pin traced one's two haplotypes.
-		await page.getByRole('tablist', { name: 'Sidebar' }).getByRole('tab', { name: 'Walks' }).click();
-		await expect(page.getByText('GRCh38', { exact: true }).first()).toBeVisible();
+		// The walks have real sample names, and the link's pin traced one's two haplotypes (listed over the graph).
 		await expect(page.getByText(/HG00621 · hap 1/)).toBeVisible();
 		await expect(page.getByText(/HG00621 · hap 2/)).toBeVisible();
 		// The address bar names the index, path and region that are on screen.

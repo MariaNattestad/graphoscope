@@ -99,8 +99,8 @@
 				</figure>
 				<p>
 					Hover a node to trace every walk through it, each in its own color. This MLPH node is
-					carried by one haplotype, whose walk runs the outer ring. Turn on "disco-walks" to flash many
-					haplotype walks in rapid succession.
+					carried by one haplotype, whose walk runs the outer ring. The 🪩 button over the graph
+					("disco-walks") flashes many haplotype walks in rapid succession.
 				</p>
 			</div>
 
@@ -122,8 +122,8 @@
 					<img src="{base}/about/msa.png" alt="Base-level multiple sequence alignment lined up with the graph" />
 				</figure>
 				<p>
-					The MSA view shows individual bases, lined up with the graph above, for detailed comparison
-					of haplotypes.
+					The pileup shows individual bases, lined up with the graph above, for detailed comparison
+					of haplotypes: every distinct walk is a row, and a sample's reads and calls go under them.
 				</p>
 			</div>
 

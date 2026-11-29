@@ -37,8 +37,8 @@ the published arrangements.
 ![Hovering one MLPH node traces the single haplotype that carries it](docs/images/trace-walk.png)
 
 Hover a node to trace every walk through it, each in its own color. This MLPH
-node is carried by one haplotype, whose walk runs the outer ring. Turn on
-"disco-walks" to flash many haplotype walks in rapid succession.
+node is carried by one haplotype, whose walk runs the outer ring. The 🪩 button over
+the graph ("disco-walks") flashes many haplotype walks in rapid succession.
 
 ### Inspect bubbles
 
@@ -52,8 +52,9 @@ span, giving an overview of how much variation each locus has.
 
 ![Base-level multiple sequence alignment lined up with the graph](docs/images/msa.png)
 
-The MSA view shows individual bases, lined up with the graph above, for detailed
-comparison of haplotypes.
+The pileup shows individual bases, lined up with the graph above, for detailed
+comparison of haplotypes: every distinct walk is a row, and with a sample loaded its reads
+and calls go under them.
 
 ### Lay a sample's reads and variant calls over the graph (beta)
 
@@ -334,32 +335,23 @@ The parsed `Gfa` (from `src/lib/gfa.ts`) drives several views:
     and indexes it once. (A *walk* is one W-line; a haplotype can be fragmented
     across several, so the counts are of walks, not haplotypes.)
 
-  The side panel's **Walks** tab holds the disco-walks spotlight and the list of distinct haplotypes: walks that
-  take the same path through the graph (either way along) are one row with their count (×N), most common first, as
-  in the pileup; a row traces its first walk, and its tooltip names the others. The walks
-  live only in the full (unsimplified) graph, so the box loads it — automatically when
-  that graph is light enough that the fetch + parse costs nothing noticeable, and behind
-  an explicit "Load haplotypes" button past a size threshold (the full graph is walks
-  ~97% of the payload, tens of MB at a repetitive locus). The size is known up front from
-  the reduced graph's stats — node count and W-line count — and the thresholds are lower
-  on small/touch screens; they're provisional, pending an app-wide tuning pass. On the
-  hosted locus browser the walks carry no sample names (a gbz-base subgraph extract does not
-  identify which haplotype each walk is), so they are named `unknown` and show as
-  "Walk 1, 2, …" ("Walk", not "Haplotype", since several of these fragments can belong
-  to the same haplotype); on
-  the `/gfa` viewer their real sample names are kept. It's the paused counterpart to
-  disco-walks: hover a row to preview its path, click to pin one or several in their
-  own colors for side-by-side comparison, or from the node inspector restrict the list
-  to the walks through a clicked node. Each row also has a **straighten** (📐) toggle —
-  a layout mode that pins that one walk's off-reference segments to a single horizontal
-  track a clear gap *below* the reference, laid out left-to-right in walk order so its
-  alt alleles read as a second genome-browser track anchored near the reference nodes
-  they branch from. The bubbles hanging directly off that walk get permission to settle
-  down beside the track (a bounded BFS through non-backbone neighbors, exempt from the
-  usual "stay above the line" push), while every unrelated bubble keeps force-relaxing
-  above the reference (`straightenPath` in `forceLayout.ts`). Straightening and
-  disco-walks compose: straighten by one walk, then start disco to watch every other
-  walk blink through that fixed arrangement.
+  The walks live in the **pileup** (below): every distinct path through the window is a
+  row named by how many walks take it, most common first. Click a row to trace it in the
+  graph (the trace is pinned, listed over the graph and kept in the link as `pin=`);
+  right-click it to **straighten** it (📐), a layout mode that pins that one walk's
+  off-reference segments to a single horizontal track a clear gap *below* the reference,
+  laid out left-to-right in walk order so its alt alleles read as a second genome-browser
+  track anchored near the reference nodes they branch from. The bubbles hanging directly
+  off that walk get permission to settle down beside the track (a bounded BFS through
+  non-backbone neighbors, exempt from the usual "stay above the line" push), while every
+  unrelated bubble keeps force-relaxing above the reference (`straightenPath` in
+  `forceLayout.ts`). The 🪩 button over the graph is **disco-walks**: it spotlights every
+  walk in turn. Straightening and disco-walks compose: straighten by one walk, then start
+  disco to watch every other walk blink through that fixed arrangement. The walks live
+  only in the full (unsimplified) graph, loaded when the pileup or disco asks for it. On
+  the hosted locus browser they carry no sample names (a gbz-base subgraph extract does
+  not identify which haplotype each walk is), so they are named `unknown` and traced as
+  "Walk 1, 2, …"; on the `/gfa` viewer their real sample names are kept.
 
   Clicking a node (or a skip arc) **freezes** its highlight, so you can move off and
   pan/zoom around exploring what's connected. When a highlighted bubble or walk
@@ -372,17 +364,23 @@ The parsed `Gfa` (from `src/lib/gfa.ts`) drives several views:
   simplification (below), with its threshold picked under the control; *Off* is the
   full graph. Each shows how many nodes it went from and to underneath the control.
   A whole uploaded GFA is shown as loaded.
-- **MSA view** — opened from the node inspector. It lays out the sequence of
-  every haplotype base by base along the graph's own nodes (no alignment is
-  computed: the graph already says which bases correspond), across the stretch of
-  reference in view when the reference-based graph is zoomed in to 6 kb or less
-  (3 kb on a phone), otherwise across a window around the selected node. It reads
-  the full graph in the background, while the graph above keeps its view and
-  simplification; clicks and hovers map onto the simplified nodes that hold
-  them. It is the read pileup's panel (`PileupPanel.svelte` with `walksOnly`)
-  without reads or calls: the same node track, hover links and reference-centric
-  columns, with every distinct walk as a row (most common first, named by how
-  many walks take it). Click a row to trace that walk in the graph.
+- **Pileup** — one panel under the graph, opened from the node inspector ("Show the
+  pileup"), the Sample tab, or `pileup=1`. It lays out the sequence of every walk base
+  by base along the graph's own nodes (no alignment is computed: the graph already says
+  which bases correspond), across the stretch of reference in view when the
+  reference-based graph is zoomed in to 6 kb or less (3 kb on a phone), otherwise
+  across a window around the selected node. It reads the full graph in the background,
+  while the graph above keeps its view and simplification; clicks and hovers map onto
+  the simplified nodes that hold them. With no sample it shows every distinct walk as a
+  row (most common first, named by how many walks take it); with a sample, the reads and
+  calls go under the walks that matter (the most common and those the reads fit), or
+  under every walk with **Walk rows: All** in its ⚙ menu.
+- **The side panel** has two tabs: **Inspect** (the node inspector) and **Sample** (the
+  sample's reads, call sets and calls; a clicked call opens under the list). The view's
+  own buttons sit over the graph: 🪩 disco-walks, ⟲ reset view, ? keys, 🔗 copy link,
+  ☀ light mode, 📷 export and ⚙. The graph's ⚙ menu and the pileup's are the same
+  component (`src/lib/settings/`): sections of segmented choices and switches, a line
+  under each.
 - **Assembly graph** layout (`src/lib/graph/assemblyLayout.ts`, under
   Reference-free) — a force layout that reads like an assembly-graph view: the
   reference as a backbone running left to right, each variant a visible bubble or
@@ -393,7 +391,7 @@ The parsed `Gfa` (from `src/lib/gfa.ts`) drives several views:
   it left to right; and, for drawing, Catmull-Rom smoothed flat-ended strands with
   tangent edges, a rainbow reference, width by haplotype carriage, and length
   labels. Best with Simplify on.
-- **Raw data** (`src/lib/RawDataView.svelte`) — walks / segments / links / raw GFA. Opened from "Raw data (GFA) →" at the foot of the side panel (the locus browser has no tabs); "← Back to the graph" returns.
+- **Raw data** (`src/lib/RawDataView.svelte`) — walks / segments / links / raw GFA. Opened from the GFA button on the locus card at the top of the side panel; "← Back to the graph" returns.
 
 ### Simplification playground
 
@@ -438,7 +436,7 @@ synthetic fixtures are also what the Rust unit tests assert on
   (left alone when two fit, as an SNP's two alleles do). The segments table
   (`*.gref-segs.tsv.gz`, a few MB per HPRC graph, fetched once) says which `_alt` contigs
   hang off a window.
-- **Pileup** (`pileup.ts`, `PileupPanel.svelte`). The MSA's node columns, with reads
+- **Pileup** (`pileup.ts`, `PileupPanel.svelte`). The walks' node columns, with reads
   as rows packed like a genome browser's. A read on an allele that is not on the reference
   lies on that allele's columns, and a base is marked only where it differs from the
   allele. `findDifferences` lists the places where reads agree on a difference from the
@@ -467,7 +465,7 @@ A query is a shareable link: `ref` (`grch38` or `chm13`), `locus` (a gene symbol
 `contig:start-end` on that reference) and optional `context` (bp past the locus that
 haplotypes are followed, default `1000`; see [How it works](#how-it-works)). The view is in
 the link too (layout, theme, zoom, selection, marks, the pileup's settings and more): the
-address bar is rewritten as you change the view, the **Copy link** button copies it, and
+address bar is rewritten as you change the view, the 🔗 button over the graph copies it, and
 exported PNGs embed it as a `Source` text chunk. Unknown parameters and values that don't
 parse are listed in a banner rather than dropped silently.
 
@@ -691,7 +689,7 @@ locus-level counts (with `DS`/`DL`/`DW` for `S`, `L` and `W` lines that failed t
 and `PI` for ignored `P` lines, when there are any; a file with no `RS:Z:` reference
 gets a warning on stderr), and only the reference `W` line. The full, unsimplified
 subgraph with every walk (`--raw`) is fetched separately on demand — for the
-haplotype list, walk tracing, the MSA panel, the "show all nodes" view and the
+walk tracing, the pileup, the "show all nodes" view and the
 GFA download — when the device can hold it.
 
 ```sh
