@@ -7,7 +7,7 @@ import type { VcfAnchor } from './vcf';
 import type { ParsedGaf } from './gaf';
 import type { GraphCall } from './calls';
 import type { Coverage } from './tracks';
-import type { VcfVariant } from './vcf';
+import type { VcfFieldDocs, VcfVariant } from './vcf';
 
 export interface SampleData {
 	/** What to call the sample in the UI. */
@@ -42,6 +42,9 @@ export interface SampleData {
 		gref?: { segs: GrefSeg[]; anchors: VcfAnchor[]; skipped: number } | null;
 		/** A graph caller's VCF (it declares vg's AT): every record goes on the graph. */
 		onGraph?: boolean;
+		/** What the VCF's header says its INFO and FORMAT keys mean (one VCF; with
+		 * several, each set has its own). */
+		fields?: VcfFieldDocs;
 		/** Several callers' VCFs laid side by side: `variants` holds every one's,
 		 * each tagged with its `set`. Every record is then placed on the graph, by
 		 * its graph coordinates or else its reference position, so each caller
@@ -61,6 +64,7 @@ export interface CallSetInfo {
 	onGraph: boolean;
 	note?: string;
 	error?: boolean;
+	fields?: VcfFieldDocs;
 }
 
 /** Reads are fetched for windows up to this wide, and with base qualities up to

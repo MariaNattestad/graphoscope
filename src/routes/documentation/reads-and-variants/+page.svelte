@@ -285,14 +285,14 @@
 		<tbody>
 			<tr>
 				<td><b>GRCh38-based</b> (built in)<br /><code>hprc-v2.1-mc-grch38.gbz</code></td>
-				<td>Align to this file (<a href="https://human-pangenomics.s3.amazonaws.com/pangenomes/freeze/release2/minigraph-cactus/v2.1/hprc-v2.1-mc-grch38/hprc-v2.1-mc-grch38.gbz">in the HPRC bucket</a>).
+				<td>Align to this file (<a href="https://42basepairs.com/browse/s3/human-pangenomics/pangenomes/freeze/release2/minigraph-cactus/v2.1/hprc-v2.1-mc-grch38/hprc-v2.1-mc-grch38.gbz">in the HPRC bucket, on 42basepairs</a>).
 					The release also publishes a <code>.d46</code> build with ready-made giraffe indexes: reads aligned to
 					that one fit only if its node IDs are this graph's. Graphoscope will tell you; if not, make its
 					database too (<code>gbz2db</code>) and give it as the Graph.</td>
 			</tr>
 			<tr>
 				<td><b>CHM13-based</b> (built in)<br /><code>hprc-v2.1-mc-chm13.gbz</code></td>
-				<td>Likewise, from <code>hprc-v2.1-mc-chm13/</code>. Choose <i>CHM13-based</i> in the query menu.</td>
+				<td>Likewise, from <a href="https://42basepairs.com/browse/s3/human-pangenomics/pangenomes/freeze/release2/minigraph-cactus/v2.1/hprc-v2.1-mc-chm13"><code>hprc-v2.1-mc-chm13/</code></a>. Choose <i>CHM13-based</i> in the query menu.</td>
 			</tr>
 			<tr>
 				<td><b>Any other GBZ</b>: a benchmark build, a haplotype-sampled graph, your own</td>

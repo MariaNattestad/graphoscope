@@ -628,9 +628,9 @@
 				<!-- The node/link/bp counts that used to sit in a bar here now live in the
 				     info box inside GraphLayoutView (shared with the locus browser), and the
 				     backbone picker moved into that view’s reference-based layout options. -->
-				{#if assembly && gfa && pageParams.chrome}
-					<AssemblyReport {assembly} {gfa} />
-				{/if}
+				{#snippet graphReport()}
+					{#if assembly && gfa}<AssemblyReport {assembly} {gfa} embedded />{/if}
+				{/snippet}
 				<div class="tabbody">
 					{#if view === 'data'}
 						<div class="dataview">
@@ -659,6 +659,7 @@
 						onShowRawData={() => (view = 'data')}
 						{grefWalks}
 						locusLabel={fileName}
+						reportExtra={assembly ? graphReport : undefined}
 						showHaplotypes={hasReference}
 						{initialLayoutMode}
 						{walkNoun}

@@ -8,7 +8,7 @@
 import { TabixIndexedFile } from '@gmod/tabix';
 import { BlobFile, RemoteFile } from 'generic-filehandle2';
 import { unzip } from '@gmod/bgzf-filehandle';
-import { parseVcfAnchor, parseVcfLine, pickVcfSample, vcfContig, vcfSamples, type VcfAnchor, type VcfVariant } from './vcf';
+import { parseVcfAnchor, parseVcfLine, pickVcfSample, vcfContig, vcfFieldDocs, vcfSamples, type VcfAnchor, type VcfFieldDocs, type VcfVariant } from './vcf';
 import { isAltContig, parseGrefSegs, type GrefSeg } from '../gref';
 
 export type VcfInput = { kind: 'url'; url: string } | { kind: 'file'; file: File; index?: File | null };
@@ -30,6 +30,8 @@ export interface VcfWindow {
 	/** The header declares vg's AT field: a graph caller's VCF, whose records are
 	 * all placed on the graph (by ID and AT, or else by CHROM:POS on the reference). */
 	graphVcf: boolean;
+	/** What the header says each INFO and FORMAT key means. */
+	fields: VcfFieldDocs;
 }
 
 /** vg's VCFs declare AT (each allele's node walk). */
@@ -41,6 +43,7 @@ const MAX_WHOLE_BYTES = 200 * 2 ** 20;
 interface Source {
 	samples: string[];
 	graphVcf: boolean;
+	fields: VcfFieldDocs;
 	names: string[];
 	indexed: boolean;
 	lines(contig: string, start: number, end: number): Promise<string[]>;
@@ -78,6 +81,7 @@ async function openIndexed(v: VcfInput): Promise<Source | null> {
 			return {
 				samples: vcfSamples(header.split('\n')),
 				graphVcf: isGraphVcfHeader(header.split('\n')),
+				fields: vcfFieldDocs(header.split('\n')),
 				names,
 				indexed: true,
 				async lines(contig, start, end) {
@@ -139,6 +143,7 @@ async function readWhole(v: VcfInput): Promise<Source> {
 	return {
 		samples: vcfSamples(header),
 		graphVcf: isGraphVcfHeader(header),
+		fields: vcfFieldDocs(header),
 		names: [...byContig.keys()],
 		indexed: false,
 		async lines(contig, start, end) {
@@ -213,7 +218,8 @@ export async function readVcfWindow(
 		contigs: src.names,
 		indexed: src.indexed,
 		hasAltContigs: src.names.some(isAltContig),
-		graphVcf: src.graphVcf
+		graphVcf: src.graphVcf,
+		fields: src.fields
 	};
 }
 

@@ -71,6 +71,9 @@ export interface VcfVariant {
 	/** Which of several call sets laid side by side the record is from (0 for the
 	 * first, and when there is one). */
 	set?: number;
+	/** The record as the file has it: its eight fixed columns, and FORMAT with the
+	 * one sample column read (null without one). */
+	raw: { fixed: string[]; format: string | null; sample: string | null };
 	/** INFO/NOVEL: a called allele that no haplotype of the pangenome has. */
 	novel: boolean;
 	/** INFO/PH: per ALT, how many pangenome haplotypes spell it (null: not counted). */
@@ -173,6 +176,29 @@ export function parseVcfAnchor(line: string): VcfAnchor | null {
 		ref: f[3].toUpperCase(),
 		at: at ? parseNodeWalk(comma < 0 ? at : at.slice(0, comma)) : null
 	};
+}
+
+/** What a VCF's header says its INFO and FORMAT keys mean: each key's
+ * `Description`, with its `Number` and `Type` in front. */
+export interface VcfFieldDocs {
+	info: Record<string, string>;
+	format: Record<string, string>;
+}
+
+export function vcfFieldDocs(headerLines: readonly string[]): VcfFieldDocs {
+	const docs: VcfFieldDocs = { info: {}, format: {} };
+	for (const l of headerLines) {
+		const m = /^##(INFO|FORMAT)=<(.*)>\s*$/.exec(l);
+		if (!m) continue;
+		const id = /(?:^|,)ID=([^,]+)/.exec(m[2])?.[1];
+		if (!id) continue;
+		const desc = /Description="((?:[^"\\]|\\.)*)"/.exec(m[2])?.[1]?.replace(/\\(.)/g, '$1') ?? '';
+		const number = /(?:^|,)Number=([^,]+)/.exec(m[2])?.[1];
+		const type = /(?:^|,)Type=([^,]+)/.exec(m[2])?.[1];
+		const shape = [type, number && number !== '1' && number !== '0' ? `Number=${number}` : ''].filter(Boolean).join(', ');
+		(m[1] === 'INFO' ? docs.info : docs.format)[id] = [desc, shape ? `(${shape})` : ''].filter(Boolean).join(' ');
+	}
+	return docs;
 }
 
 /** Sample names from the `#CHROM` line, among the header lines. */
@@ -328,6 +354,11 @@ export function parseVcfLine(line: string, sample: number): VcfVariant | null {
 		graph: vcfGraphInfo(f[2], info),
 		at: parseGraphTag(infoField(info, 'GRAPH')),
 		altContig: altContigInfo(info),
+		raw: {
+			fixed: f.slice(0, 8),
+			format: sample >= 0 && f.length > 9 + sample ? f[8] : null,
+			sample: sample >= 0 && f.length > 9 + sample ? f[9 + sample] : null
+		},
 		novel: infoField(info, 'NOVEL') != null,
 		panelHaps:
 			infoField(info, 'PH')

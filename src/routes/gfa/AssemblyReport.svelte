@@ -7,7 +7,9 @@
 	import type { Gfa } from '$lib/gfa';
 	import type { AssemblyStats } from '$lib/graph/assemblyStats';
 
-	let { assembly, gfa }: { assembly: AssemblyStats; gfa: Gfa } = $props();
+	// `embedded`: inside the counts popover on the global rail, always whole and one
+	// column wide, with no row of its own above the views.
+	let { assembly, gfa, embedded = false }: { assembly: AssemblyStats; gfa: Gfa; embedded?: boolean } = $props();
 
 	let open = $state(false);
 	let query = $state('');
@@ -54,7 +56,10 @@
 	const pct = (f: number) => `${Math.round(f * 100)}%`;
 </script>
 
-<div class="report" class:open>
+<div class="report" class:open class:embedded>
+	{#if embedded}
+		<span class="tag emb-tag">Graph report</span>
+	{:else}
 	<button class="summary" onclick={() => (open = !open)} aria-expanded={open}>
 		<span class="tag">Graph report</span>
 		<span class="chips">
@@ -73,8 +78,9 @@
 		</span>
 		<span class="caret" aria-hidden="true">{open ? '▴' : '▾'}</span>
 	</button>
+	{/if}
 
-	{#if open}
+	{#if open || embedded}
 		<div class="detail">
 			<div class="grid">
 				<div class="cell"><span class="k">segments</span><span class="v">{num(assembly.segments)}</span></div>
@@ -141,6 +147,24 @@
 		flex: 0 0 auto;
 		border-bottom: 1px solid #e3e7ee;
 		background: #fbfcfe;
+	}
+	.report.embedded {
+		border-bottom: 0;
+		border-top: 1px solid #e3e7ee;
+		background: none;
+		margin-top: 0.5rem;
+		padding-top: 0.45rem;
+		font-size: 0.78rem;
+	}
+	.emb-tag {
+		display: block;
+		margin-bottom: 0.3rem;
+	}
+	.report.embedded .detail {
+		padding: 0;
+	}
+	.report.embedded .grid {
+		grid-template-columns: minmax(0, 1fr);
 	}
 	.summary {
 		display: flex;
@@ -209,6 +233,11 @@
 	   collides with the next column. */
 	.cell.wide {
 		grid-column: 1 / -1;
+	}
+	.report.embedded .cell.wide {
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 0.1rem;
 	}
 	.k {
 		color: #6b7280;

@@ -46,6 +46,10 @@
 						</ul>
 					</li>
 					<li>
+						<a href="{base}/documentation/simplify">How Simplify works</a>: what is folded away, what is always kept,
+						and where the folded detail still shows.
+					</li>
+					<li>
 						<a href="{base}/documentation/gfaidx">gfaidx indexes</a> (experimental): build, host and open a gfaidx
 						index on <a href="{base}/gfaidx">/gfaidx</a>.
 					</li>
@@ -73,6 +77,7 @@
 				<p>
 					Real loci are dense. Reference-guided simplification pops small variants and merges
 					unbranching runs, so the large-scale structure shows. At C4A and C4B, 4,007 nodes become 25.
+					<a href="{base}/documentation/simplify">How Simplify works →</a>
 				</p>
 				<div class="pair">
 					<figure>
@@ -203,8 +208,12 @@
 			<h3>How it works</h3>
 			<div class="section">
 				<p>
-					The graphs are the Human Pangenome Reference Consortium's (HPRC) Release 2 pangenomes, which
-					are several gigabytes each. Rather than download one, Graphoscope uses
+					The graphs are the Human Pangenome Reference Consortium's (HPRC) Release 2 pangenomes
+					(v2.1 Minigraph-Cactus:
+					<a href="https://42basepairs.com/browse/s3/human-pangenomics/pangenomes/freeze/release2/minigraph-cactus/v2.1/hprc-v2.1-mc-grch38">GRCh38-based</a>
+					and
+					<a href="https://42basepairs.com/browse/s3/human-pangenomics/pangenomes/freeze/release2/minigraph-cactus/v2.1/hprc-v2.1-mc-chm13">CHM13-based</a>,
+					each read from its <code>.gbz.db</code> file), which are several gigabytes each. Rather than download one, Graphoscope uses
 					<a href="https://github.com/jltsiren/gbz-base">GBZ-base</a>, which stores the graph in a
 					database that can be searched by position. A small WebAssembly program runs in your browser
 					and fetches only the few megabytes covering the region you asked for, straight from the

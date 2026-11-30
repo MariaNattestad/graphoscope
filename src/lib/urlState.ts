@@ -162,7 +162,7 @@ export const PARAMS: ParamDoc[] = [
 		pages: ['locus'],
 		values: 'https URL',
 		description:
-			'Variant calls, as a VCF (.vcf.gz with its .tbi beside it). A graph caller\'s VCF (it declares vg\'s AT) is drawn on the graph, by ID and AT or by position, inside insertions too; any other VCF along the reference. A table of calls by node and offset (.calls.tsv, or .calls.db) is also read.'
+			'Variant calls, as a VCF (.vcf.gz with its .tbi beside it). Repeat the parameter for several callers\' VCFs of one sample: each is a call set of its own. A graph caller\'s VCF (it declares vg\'s AT) is drawn on the graph, by ID and AT or by position, inside insertions too; any other VCF along the reference. A table of calls by node and offset (.calls.tsv, or .calls.db) is also read.'
 	},
 	{ name: 'sample', pages: ['locus'], values: 'name', description: 'What to call the sample whose reads and calls are loaded.' },
 	{ name: 'depth', pages: ['locus'], values: '1 | 0', description: 'Draw read depth on the graph when coverage or reads are loaded. Default 1.' },
@@ -177,7 +177,7 @@ export const PARAMS: ParamDoc[] = [
 		pages: ['locus', 'gfa', 'gfaidx'],
 		values: '1 | 0',
 		description:
-			"The pileup under the graph: the walks base by base, and a sample's reads and calls when one is loaded. Open by default with a sample (`0` closes it); `1` opens it without one."
+			"The pileup under the graph: the walks base by base, and a sample's reads and calls when one is loaded. Open by default (`0` closes it), except where the walks are too many to load unasked and no sample is loaded; `1` opens it there too."
 	},
 	{
 		name: 'walkrows',
@@ -235,6 +235,19 @@ export const PARAMS: ParamDoc[] = [
 			'Open the second row of the bar between the two views: everything about the selected call, node, gene or deletion. Default: one line only.'
 	},
 	{
+		name: 'legendside',
+		pages: ['locus', 'gfa', 'gfaidx'],
+		values: 'right | left',
+		description: "Which top corner of the graph view its legends are drawn in. Default right. Link only: for when something else sits over the right corner (the tutorial's card)."
+	},
+	{
+		name: 'hover',
+		pages: ['locus', 'gfa', 'gfaidx'],
+		values: 'node | bubble',
+		description:
+			'What hovering a node in the graph lights up, and what a click selects: the `node` (default) or its whole `bubble` (the pileup then marks every node of it).'
+	},
+	{
 		name: 'callfilter',
 		pages: ['locus'],
 		values: 'all | indel | sv | differ',
@@ -258,6 +271,12 @@ export const PARAMS: ParamDoc[] = [
 		pages: ['locus', 'gfa', 'gfaidx'],
 		values: '1 | 0',
 		description: 'The legend drawn in the bottom right corner of the pileup (gray is the reference, gold the alt nodes; with walks selected, what each group of reads is). It is part of the PNG. Default 1.'
+	},
+	{
+		name: 'autoexpand',
+		pages: ['locus', 'gfa', 'gfaidx'],
+		values: '1 | 0',
+		description: "Simplify's auto mode: with Simplify on, the stretch in view is drawn node for node once fewer than 20 simplified nodes are on screen. Default 0."
 	},
 	{
 		name: 'spotlight',
@@ -446,6 +465,10 @@ export interface GraphViewParams {
 	details?: boolean;
 	/** Which calls the bar steps through. */
 	callfilter?: 'all' | 'indel' | 'sv' | 'differ';
+	/** The corner of the graph view its legends are drawn in. */
+	legendside?: 'right' | 'left';
+	/** What hovering a node lights up. */
+	hover?: 'node' | 'bubble';
 	/** Annotations: arrows with a few words, on nodes, deletion arcs and calls. */
 	notes?: Note[];
 	/** The legends drawn inside the graph view and the pileup. */
@@ -454,6 +477,8 @@ export interface GraphViewParams {
 	pileuplegend?: boolean;
 	/** The pileup's faint column through the selection. */
 	spotlight?: boolean;
+	/** Simplify's auto mode. */
+	autoexpand?: boolean;
 	/** Zoom buttons on the pileup's rail. */
 	zoombuttons?: boolean;
 	marks: Mark[];
@@ -519,7 +544,7 @@ export function parseParams(p: URLSearchParams, page: ParamPage): ParsedParams {
 		if (c) graph.color = c;
 		else bad('color', v, doc('color'));
 	}
-	for (const name of ['genes', 'bases', 'exits', 'msa', 'depth', 'pileup', 'squish', 'graph', 'details', 'zoombuttons', 'depthnumbers', 'spotlight', 'legend', 'depthlegend', 'pileuplegend', 'chrome'] as const) {
+	for (const name of ['genes', 'bases', 'exits', 'msa', 'depth', 'pileup', 'squish', 'graph', 'details', 'zoombuttons', 'depthnumbers', 'spotlight', 'autoexpand', 'legend', 'depthlegend', 'pileuplegend', 'chrome'] as const) {
 		if (!known.has(name) || (v = one(name)) == null) continue;
 		const b = parseBool(v);
 		if (b == null) bad(name, v, '1 or 0');
@@ -540,6 +565,16 @@ export function parseParams(p: URLSearchParams, page: ParamPage): ParsedParams {
 		const c = v.toLowerCase();
 		if (c === 'record' || c === 'graph') graph.callview = c;
 		else bad('callview', v, 'record or graph');
+	}
+	if (known.has('legendside') && (v = one('legendside'))) {
+		const side = v.toLowerCase();
+		if (side === 'right' || side === 'left') graph.legendside = side;
+		else bad('legendside', v, 'right or left');
+	}
+	if (known.has('hover') && (v = one('hover'))) {
+		const h = v.toLowerCase();
+		if (h === 'node' || h === 'bubble') graph.hover = h;
+		else bad('hover', v, 'node or bubble');
 	}
 	if (known.has('callfilter') && (v = one('callfilter'))) {
 		const c = v.toLowerCase();

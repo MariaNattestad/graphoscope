@@ -67,6 +67,7 @@ test.describe('documentation pages', () => {
 		['/documentation', /Graphoscope documentation/],
 		['/documentation/reads-and-variants', /Reads and variants/],
 		['/documentation/hg003', /HG003 on the whole pangenome/],
+		['/documentation/simplify', /How Simplify works/],
 		['/documentation/gfaidx', /Open a gfaidx index/]
 	];
 	for (const [path, heading] of pages) {
@@ -213,10 +214,13 @@ test.describe('links for agents', () => {
 		);
 		expect(drawn).toBeLessThan(fullNodes);
 		expect(new URL(page.url()).searchParams.get('simplify')).toBe('50');
-		await expect(page.getByRole('button', { name: 'Walks', exact: true })).toBeVisible();
+		// The Walks list groups walks by path and names the ones the file names.
+		await page.getByRole('button', { name: 'Walks', exact: true }).click();
+		await expect(page.getByRole('dialog', { name: 'Walks' }).locator('.wp-names').first()).toContainText(/#\d/);
+		await page.keyboard.press('Escape');
 		// Off again: the file as loaded, and the parameter leaves the link.
 		await page.getByRole('button', { name: 'Graph view settings' }).click();
-		await page.getByRole('radiogroup', { name: 'Simplification' }).getByRole('radio').nth(1).click();
+		await page.getByRole('radiogroup', { name: 'Simplification' }).getByRole('radio', { name: /^Off/ }).click();
 		await expect.poll(() => new URL(page.url()).searchParams.get('simplify')).toBeNull();
 		await page.keyboard.press('Escape');
 		await page.getByRole('button', { name: 'GFA', exact: true }).click();
@@ -237,6 +241,7 @@ test.describe('links for agents', () => {
 		await expect(page.getByRole('dialog', { name: 'Walks' })).toContainText('No walks or paths in this GFA');
 		await page.keyboard.press('Escape');
 		await page.getByRole('button', { name: 'Graph view settings' }).click();
+		await expect(page.getByRole('button', { name: 'Simplify (not for this GFA)' })).toBeVisible();
 		const simplify = page.getByRole('radiogroup', { name: 'Simplification' });
 		await expect(simplify.getByRole('radio').first()).toBeDisabled();
 		await expect(page.getByText('this file has no walks or paths')).toBeVisible();

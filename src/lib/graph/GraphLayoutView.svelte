@@ -6,7 +6,7 @@
 	// mode). The layout runs in a Web Worker so a
 	// dense subgraph never freezes the tab. Graph simplification happens upstream,
 	// so this component just lays out and draws whatever graph it's given.
-	import { onDestroy, untrack } from 'svelte';
+	import { onDestroy, untrack, type Snippet } from 'svelte';
 	import { pngWithText } from '../pngText';
 	import { setAgentCalls } from '../agentStatus';
 	import { gfaStats, type Gfa } from '../gfa';
@@ -31,6 +31,8 @@
 	import { base } from '$app/paths';
 	import CallCard from '../reads/CallCard.svelte';
 	import VcfVariantCard from '../reads/VcfVariantCard.svelte';
+	import VcfRecords from '../reads/VcfRecords.svelte';
+	import type { VcfFieldDocs, VcfVariant } from '../reads/vcf';
 	import { buildNodePlaces, buildReadTrack, complement, LOW_MAPQ, revcomp, type PlacedRead } from '../reads/model';
 	import { callPosition, placeCalls, vcfExactCall, vcfGraphCall, vcfPositionCall, type GraphCall, type RefBase } from '../reads/calls';
 	import {
@@ -110,6 +112,7 @@
 		walkNoun = 'haplotype walks',
 		backboneOptions = [],
 		backboneNote = null,
+		reportExtra,
 		hasTraversals = true,
 		simplifyNote = null,
 		windowedSubgraph = false,
@@ -136,6 +139,8 @@
 		/** A one-line note shown in place of the picker when the backbone isn't a
 		 * chosen reference — e.g. "computed longest path" or an rGFA reference. */
 		backboneNote?: string | null;
+		/** More for the query report's popover on the global rail (the /gfa page's graph report). */
+		reportExtra?: Snippet;
 		/** Whether the graph has real haplotype walks / paths to trace. False for a
 		 * reference-less GFA whose only "walk" is the computed backbone: walk-tracing
 		 * and walk-coverage coloring are meaningless there, so the walk hover mode
@@ -263,8 +268,10 @@
 	/** Unsimplified nodes to draw as themselves, and whether to at all. */
 	let openSegs = $state.raw<string[]>([]);
 	let openOff = $state(false);
+	/** Simplify's auto mode: with few enough nodes in view, that stretch is drawn in full. */
+	let simplifyAuto = $state(untrack(() => initialView.autoexpand ?? false));
 	const opened = $derived(
-		!openOff && openSegs.length > 0 && inputGfa.reduced && discoWalksGfa
+		openSegs.length > 0 && inputGfa.reduced && discoWalksGfa
 			? expandGfa(inputGfa, discoWalksGfa, new Set(openSegs), referenceSample)
 			: null
 	);
@@ -275,8 +282,16 @@
 	// could whole: the ones the exit cues mark.
 	const openEnds = $derived(inputGfa.reduced?.window ? looseEnds(inputGfa, referenceSample).length : 0);
 
+	/** Simplify as the three choices the menus offer. */
+	const simplifyChoice = $derived(simplifyMode !== 'sites' ? 'off' : simplifyAuto ? 'auto' : 'on');
+	function chooseSimplify(v: 'on' | 'auto' | 'off') {
+		simplifyMenuOpen = false;
+		if (v !== 'off') simplifyAuto = v === 'auto';
+		setSimplify(v === 'off' ? 'off' : 'sites');
+	}
 	function setSimplify(mode: 'sites' | 'off') {
 		if (mode === simplifyMode) return;
+		simplifyMenuOpen = false;
 		trackEvent('widget_interact', { widget: 'graph_layout', action: `simplify_${mode}` });
 		onToggleSimplify?.();
 	}
@@ -405,7 +420,7 @@
 	// on a large locus they carry a slow-down warning (see hoverModeHeavy). This is
 	// Graphoscope's general rule: show context by default unless it slows the app, and
 	// then keep it one switch away with a warning.
-	let hoverMode = $state<'info' | 'bubble' | 'walk'>('info');
+	let hoverMode = $state<'info' | 'bubble' | 'walk'>(untrack(() => (initialView.hover === 'bubble' ? 'bubble' : 'info')));
 	// The strand currently under the pointer (reported by the canvas), which drives
 	// the two hover modes. Independent of `selected` (a click), so highlighting
 	// follows the pointer without pinning an inspector open.
@@ -433,6 +448,17 @@
 	let hoverMenuOpen = $state(false);
 	let hoverMenuEl = $state<HTMLElement>();
 	let hoverBtn = $state<HTMLElement>();
+	/** The graph rail's Simplify menu: on, auto, off. */
+	let simplifyMenuOpen = $state(false);
+	let simplifyMenuEl = $state<HTMLElement>();
+	let simplifyBtn = $state<HTMLElement>();
+	const simplifyMenuPos = $derived.by(() => {
+		if (!simplifyMenuOpen || !simplifyBtn) return null;
+		const r = simplifyBtn.getBoundingClientRect();
+		return { top: Math.max(8, Math.min(r.top - 4, window.innerHeight - 250)), left: r.right + 8 };
+	});
+	/** The nodes the graph view has on screen (null: more than 200). */
+	let graphVisibleSegs = $state.raw<string[] | null>(null);
 	// Fixed to the window, beside its button: the graph's box clips what is inside it.
 	const hoverMenuPos = $derived.by(() => {
 		if (!hoverMenuOpen || !hoverBtn) return null;
@@ -451,24 +477,41 @@
 	/** The key drawn in a corner of each view (so a PNG has it), each with its own switch. */
 	let graphLegend = $state(untrack(() => initialView.legend ?? true));
 	let depthLegend = $state(untrack(() => initialView.depthlegend ?? true));
+	/** The graph view's width: under 520 px its legends would cover the drawing, so they are left out. */
+	let stageW = $state(1000);
+	let stageH = $state(600);
 	let pileupLegend = $state(untrack(() => initialView.pileuplegend ?? true));
 	/** The faint column the pileup draws through what is selected. */
 	let pileupSpotlight = $state(untrack(() => initialView.spotlight ?? true));
 	/** What the pileup shows, for the bar. */
 	let pileStatus = $state<PileupStatus | null>(null);
+	// A pileup with nothing to draw is a short strip with its message, and the
+	// graph has the height. Only once it has stayed empty a moment: it is empty for
+	// an instant every time it opens.
+	let pileIdle = $state(false);
 	$effect(() => {
-		if (!railPop && !hoverMenuOpen && !callMenuOpen) return;
+		if (!pileStatus?.idle) {
+			pileIdle = false;
+			return;
+		}
+		const t = setTimeout(() => (pileIdle = true), 800);
+		return () => clearTimeout(t);
+	});
+	$effect(() => {
+		if (!railPop && !hoverMenuOpen && !callMenuOpen && !simplifyMenuOpen) return;
 		const onDoc = (e: PointerEvent) => {
 			const t = e.target as Node;
 			if (railPop && !railEl?.contains(t)) railPop = null;
 			if (hoverMenuOpen && !hoverMenuEl?.contains(t) && !hoverBtn?.contains(t)) hoverMenuOpen = false;
 			if (callMenuOpen && !callMenuEl?.contains(t)) callMenuOpen = false;
+			if (simplifyMenuOpen && !simplifyMenuEl?.contains(t) && !simplifyBtn?.contains(t)) simplifyMenuOpen = false;
 		};
 		const onKey = (e: KeyboardEvent) => {
 			if (e.key !== 'Escape') return;
 			railPop = null;
 			hoverMenuOpen = false;
 			callMenuOpen = false;
+			simplifyMenuOpen = false;
 		};
 		window.addEventListener('pointerdown', onDoc);
 		window.addEventListener('keydown', onKey);
@@ -485,7 +528,8 @@
 		if (!graphSettingsOpen || !graphGearBtn) return null;
 		// Beside the button column, over the drawing's left edge.
 		const r = graphGearBtn.getBoundingClientRect();
-		const top = Math.max(8, Math.min(r.top, window.innerHeight - 260));
+		// As high as it needs to be to show whole: the menu is up to about 700 px tall.
+		const top = Math.max(8, Math.min(r.top, window.innerHeight - 720));
 		return { top, left: r.right + 8, maxH: Math.max(240, window.innerHeight - top - 12) };
 	});
 	$effect(() => {
@@ -994,7 +1038,8 @@
 		{ value: 'differ', label: 'Callers differ', title: 'Sites that not every call set shown has' }
 	];
 	const siteMatches = (site: CallSite, f: CallFilter) =>
-		f === 'indel' ? site.size > 1 : f === 'sv' ? site.size >= 50 : f === 'differ' ? callSets.length > 1 && site.sets.size < callSets.length : true;
+		// With one call set nothing can differ: that filter is then no filter.
+		f === 'indel' ? site.size > 1 : f === 'sv' ? site.size >= 50 : f === 'differ' && callSets.length > 1 ? site.sets.size < callSets.length : true;
 	const shownSites = $derived(callSites.filter((x) => siteMatches(x, callFilter)));
 	/** Records the filter leaves out, by the keys the two views draw them under. */
 	const dimCallKeys = $derived.by(() => {
@@ -1016,6 +1061,27 @@
 		return callSites.find((x) => x.records.some((r) => r.key === key || r.key === `vcf:${key}`)) ?? null;
 	});
 	const siteIndex = $derived(selectedSite ? shownSites.indexOf(selectedSite) : -1);
+	/** The selected site's records as their VCFs have them, one per call set, for
+	 * the details row. Empty for calls that are not from a VCF. */
+	const siteVcfRecords = $derived.by(() => {
+		const all = sample?.vcf?.variants;
+		if (!selectedSite || !all) return [];
+		const several = (sample?.vcf?.sets?.length ?? 0) > 1;
+		const out: { caller: string | null; color: string | null; sample: string | null; docs: VcfFieldDocs | null; v: VcfVariant }[] = [];
+		for (const r of selectedSite.records) {
+			const key = r.key.startsWith('vcf:') ? r.key.slice(4) : r.key;
+			const v = all.find((x) => x.key === key);
+			if (!v?.raw) continue;
+			out.push({
+				caller: several ? (sample?.vcf?.sets?.[r.set]?.name ?? null) : null,
+				color: several ? callSetColor(r.set) : null,
+				sample: sample?.vcf?.sample ?? null,
+				docs: (several ? sample?.vcf?.sets?.[r.set]?.fields : sample?.vcf?.fields) ?? null,
+				v
+			});
+		}
+		return out.sort((a, b) => (a.v.set ?? 0) - (b.v.set ?? 0));
+	});
 	/** Select the next (or previous) site the filter keeps. */
 	function stepCall(dir: 1 | -1) {
 		const n = shownSites.length;
@@ -1085,6 +1151,25 @@
 		if (!pileHoverSeg) return null;
 		const shown = gfa.segments.has(pileHoverSeg) ? pileHoverSeg : fullToShown.get(pileHoverSeg);
 		return shown ? new Set([shown]) : null;
+	});
+	/** Nodes named by the VCF record under the pointer in the details row (its ID
+	 * or an AT walk), by their ids in the full graph: lit in both views. */
+	let recordHoverSegs = $state<string[] | null>(null);
+	const recordHoverShown = $derived.by(() => {
+		if (!recordHoverSegs) return null;
+		const out = new Set<string>();
+		for (const id of recordHoverSegs) {
+			const shown = gfa.segments.has(id) ? id : fullToShown.get(id);
+			if (shown) out.add(shown);
+		}
+		return out.size ? out : null;
+	});
+	// The record card goes away with the selection: nothing is left lit.
+	$effect(() => {
+		void selectedCallKey;
+		void selectedVariantKey;
+		void inspectorDismissed;
+		untrack(() => (recordHoverSegs = null));
 	});
 	/** The node under the pointer on the pileup's node track, by its own id. */
 	let pileHoverExact = $state<string | null>(null);
@@ -1264,7 +1349,7 @@
 				: null;
 		// Reads need more rows than the walks alone: about two thirds of the window,
 		// the graph keeping the rest.
-		if (sample) msaHeight = Math.max(msaHeight, Math.min(Math.round(window.innerHeight * 0.64), window.innerHeight - 260));
+		if (sample) msaHeight = Math.max(msaHeight, Math.min(Math.round(window.innerHeight * 0.64), window.innerHeight - 350));
 		if (!msaGfa && discoAvailable && !discoLoading) onRequestDiscoGraph?.();
 		trackEvent('widget_interact', { widget: 'graph_layout', action: 'open_pileup', source: sample ? 'reads' : 'walks' });
 	}
@@ -1413,8 +1498,13 @@
 	const walksPos = $derived.by(() => {
 		if (!walksOpen || !walksBtn) return null;
 		const r = walksBtn.getBoundingClientRect();
-		const top = Math.max(8, Math.min(r.top - 4, window.innerHeight - 320));
-		return { top, left: r.right + 8, maxH: Math.max(240, window.innerHeight - top - 12) };
+		// Inside the graph view, top to bottom: the list scrolls rather than run over
+		// the bar and the pileup below.
+		void stageH;
+		const stage = walksBtn.closest('.stage')?.getBoundingClientRect();
+		const floor = stage ? stage.bottom - 6 : window.innerHeight - 12;
+		const top = Math.max(8, stage ? stage.top + 4 : Math.min(r.top - 4, window.innerHeight - 320));
+		return { top, left: r.right + 8, maxH: Math.max(150, floor - top) };
 	});
 	$effect(() => {
 		if (!walksOpen) return;
@@ -1446,8 +1536,13 @@
 		/** The first walk on this path: the one traced, and the one a selection names. */
 		key: string;
 		members: string[];
+		/** The walks on it that the file names (`HG00438#1`, or a path's name): none
+		 * for the anonymous `unknown` walks of a hosted graph or a GFA that has no names. */
+		names: string[];
 		steps: { id: string; orient: '+' | '-' }[];
 	}
+	/** How many names a row of the Walks list spells out before "+N more". */
+	const WALK_NAMES_SHOWN = 3;
 	const pathGroups = $derived.by((): { groups: WalkGroup[]; total: number } => {
 		const src = walksOpen ? walksGfa : null;
 		if (!src) return { groups: [], total: 0 };
@@ -1465,9 +1560,11 @@
 			}
 			const sig = fwd < rev ? fwd : rev;
 			const key = `${w.sample}#${w.hapIndex}#${w.seqId}`;
-			const g = by.get(sig);
+			const name = w.sample === 'unknown' || !w.sample ? null : w.kind === 'P' ? w.sample : `${w.sample}#${w.hapIndex}`;
+			let g = by.get(sig);
 			if (g) g.members.push(key);
-			else by.set(sig, { key, members: [key], steps: w.steps });
+			else by.set(sig, (g = { key, members: [key], names: [], steps: w.steps }));
+			if (name && !g.names.includes(name)) g.names.push(name);
 		}
 		return { groups: [...by.values()].sort((a, b) => b.members.length - a.members.length), total };
 	});
@@ -1514,7 +1611,7 @@
 		const startH = msaHeight;
 		const onMove = (ev: PointerEvent) => {
 			// Drag up grows the panel; clamp so neither the graph nor the panel vanish.
-			msaHeight = Math.max(160, Math.min(Math.max(720, window.innerHeight - 220), startH + (startY - ev.clientY)));
+			msaHeight = Math.max(160, Math.min(window.innerHeight - 330, startH + (startY - ev.clientY)));
 		};
 		const onUp = () => {
 			window.removeEventListener('pointermove', onMove);
@@ -2434,6 +2531,19 @@
 	// (same graph, just new knobs) — so a toggle updates in place instead of blanking
 	// the view behind the "computing" overlay.
 	let recomputeKeepsCanvas = $state(false);
+	/** What was asked for, to tell a new query from another layout of the same one:
+	 * the locus, or for a graph with none (a loaded file) the graph itself. */
+	let inputSerial = 0;
+	let lastInput: Gfa | null = null;
+	const locusKey = $derived.by(() => {
+		if (locusLabel || askedRange) return `${locusLabel}|${askedRange?.start ?? ''}-${askedRange?.end ?? ''}`;
+		if (inputGfa !== lastInput) {
+			lastInput = inputGfa;
+			inputSerial++;
+		}
+		return `#${inputSerial}`;
+	});
+	let laidOutLocus = $state<string | null>(null);
 
 	// A provisional, backbone-only layout built straight from the reference
 	// coordinates — no force simulation, so it's ready the instant the query returns.
@@ -2577,7 +2687,9 @@
 				}
 				// With a sample the pileup opens unless the link says pileup=0; without
 				// one, when it says pileup=1 (or msa=1, its name before).
-				if (v.pileup === true || v.msa || (sample && v.pileup !== false)) openPileup();
+				// Open unless the link closes it. Without a sample it shows the walks, so
+				// it waits for a locus whose walks load by themselves (not a heavy one).
+				if (v.pileup === true || v.msa || (v.pileup !== false && (sample || (hasTraversals && !walkLoadBlocked && walkLoadTier === 'auto')))) openPileup();
 				if (v.pin?.length && namedWalks.length === 0) {
 					if (discoAvailable && !discoLoading) onRequestDiscoGraph?.();
 					else if (!discoAvailable) {
@@ -2638,7 +2750,7 @@
 			bases: showNodeBases ? null : '0',
 			labels: lengthLabelMinBp === LENGTH_LABEL_DEFAULT ? null : formatLengthLabels(lengthLabelMinBp),
 			msa: null,
-			pileup: sample ? (pileupOpen ? null : '0') : pileupOpen ? '1' : null,
+			pileup: pileupOpen ? null : '0',
 			walkrows: pileupWalkRows === 'all' ? 'all' : null,
 			squish: pileupSquish ? '1' : null,
 			readcolor: pileupReadColor === 'ref' ? null : pileupReadColor,
@@ -2648,8 +2760,10 @@
 			graph: graphOpen ? null : '0',
 			details: detailsOpen ? '1' : null,
 			callfilter: callFilter === 'all' ? null : callFilter,
+			hover: hoverMode === 'bubble' ? 'bubble' : null,
 			zoombuttons: pileupZoomButtons ? '1' : null,
 			spotlight: pileupSpotlight ? null : '0',
+			autoexpand: simplifyAuto ? '1' : null,
 			note: notes.length ? notes.map(formatNote) : null,
 			legend: graphLegend ? null : '0',
 			depthlegend: depthLegend ? null : '0',
@@ -2744,6 +2858,7 @@
 				layout = ev.data.layout;
 				ms = ev.data.ms;
 				layoutGfa = mainReqGfa;
+				laidOutLocus = locusKey;
 				computing = false;
 				recomputeKeepsCanvas = false;
 			};
@@ -2800,13 +2915,49 @@
 		}
 		return m;
 	});
+	/** Where each unsimplified node lies on the reference, from the full graph's reference walk. */
+	const fullRefPos = $derived.by(() => {
+		const m = new Map<string, [number, number]>();
+		const full = discoWalksGfa;
+		if (!full) return m;
+		const walk = full.walks.find((w) => w.sample === referenceSample);
+		if (!walk) return m;
+		let at = walk.start;
+		for (const st of walk.steps) {
+			const len = full.segments.get(st.id)?.length ?? 0;
+			if (!m.has(st.id)) m.set(st.id, [at, at + len]);
+			at += len;
+		}
+		return m;
+	});
+	// Simplify's auto mode. Fewer than AUTO_OPEN_UNDER simplified nodes in view:
+	// the stretch in view is drawn in full, the same way the pileup's stretch is.
+	// It shuts again only above AUTO_SHUT_OVER, so a layout that shifts by a node
+	// or two does not flip it back and forth.
+	const AUTO_OPEN_UNDER = 20;
+	const AUTO_SHUT_OVER = 30;
+	// Few simplified nodes in view is not enough by itself: a whole locus can be six
+	// simplified nodes holding hundreds. The stretch in view must also hold no more
+	// nodes than this in full, or drawing them would be a tangle, not a closer look.
+	const AUTO_MAX_NODES = 200;
+	/** What auto mode has open: the simplified nodes it covers and the reference it reaches. */
+	let autoHeld: { holders: Set<string>; start: number; end: number; placed: boolean; want: string[] } | null = null;
+	/** The pileup's stretch is among what is drawn in full. */
+	let pileOpened = $state(false);
 	/** Why nothing is opened, when the pileup is open and it would help. */
 	let openNote = $state('');
 	$effect(() => {
-		const vis = pileupOpen && inputGfa.reduced ? pileVisible : null;
+		const vis = pileupOpen && inputGfa.reduced && !openOff ? pileVisible : null;
 		const holder = givenHolder;
 		const given = inputGfa;
 		const limit = openForce ? OPEN_MAX_NODES : OPEN_AUTO_NODES;
+		const autoIds = simplifyAuto && inputGfa.reduced ? graphVisibleSegs : null;
+		const range = viewRange;
+		const refPos = fullRefPos;
+		const haveFull = !!discoWalksGfa;
+		// While a layout is on its way the canvas shows a stand-in of the whole
+		// locus: what it has on screen then says nothing about where the view is.
+		if (!layoutIsCurrent || computing) return;
 		const t = setTimeout(
 			() =>
 				untrack(() => {
@@ -2838,7 +2989,65 @@
 							else note = 'Too many nodes where the reads are to draw them unsimplified: zoom in there';
 						}
 					}
-					if (next.join(',') !== openSegs.join(',')) openSegs = next;
+					pileOpened = next.length > 0;
+					// Auto mode: the simplified nodes in view, counted on the graph as given
+					// (a node already drawn in full counts as the one it came from).
+					let auto: string[] = [];
+					if (autoIds) {
+						const holders = new Set<string>();
+						for (const id of autoIds) {
+							const h = given.segments.has(id)
+								? id
+								: (holder.get(id) ?? (/\.[ab]$/.test(id) && given.segments.has(id.slice(0, -2)) ? id.slice(0, -2) : null));
+							if (h) holders.add(h);
+						}
+						const few = holders.size > 0 && holders.size < (autoHeld ? AUTO_SHUT_OVER : AUTO_OPEN_UNDER);
+						if (!few) autoHeld = null;
+						else if (!haveFull) {
+							// The full graph is fetched the first time it is needed.
+							if (discoAvailable && !discoLoading) onRequestDiscoGraph?.();
+						} else {
+							const held = autoHeld;
+							// Once a stretch is open, only the view leaving it changes anything:
+							// which nodes happen to be on screen shifts with every layout, and
+							// following that would lay the graph out over and over.
+							const inside = held && (range ? range.start >= held.start && range.end <= held.end : [...holders].every((h) => held.holders.has(h)));
+							if (inside) auto = held.want;
+							else {
+								// As much either side as the node budget allows (two views, one,
+								// half, none), so zooming out a step or panning lays nothing out
+								// again. An open stretch may grow a little past the budget before
+								// it folds.
+								const budget = held ? AUTO_MAX_NODES * 1.5 : AUTO_MAX_NODES;
+								let picked: { want: string[]; lo: number; hi: number } | null = null;
+								for (const pads of range ? [2, 1, 0.5, 0] : [0]) {
+									const pad = range ? (range.end - range.start) * pads : 0;
+									const lo = range ? range.start - pad : -Infinity;
+									const hi = range ? range.end + pad : Infinity;
+									const want: string[] = [];
+									for (const h of holders)
+										for (const m of given.segments.get(h)?.members ?? [h]) {
+											const at = refPos.get(m);
+											if (!at || (at[1] >= lo && at[0] <= hi)) want.push(m);
+										}
+									if (want.length <= budget) {
+										picked = { want, lo, hi };
+										break;
+									}
+								}
+								if (picked) {
+									auto = picked.want;
+									autoHeld = { holders, start: picked.lo, end: picked.hi, placed: true, want: picked.want };
+								} else autoHeld = null;
+							}
+						}
+					} else autoHeld = null;
+					if (auto.length) next = [...new Set([...next, ...auto])].sort();
+					if (next.join(',') !== openSegs.join(',')) {
+						// Where the view is now: the canvas forgets it as soon as the graph changes.
+						rangeAtOpen = { range: viewMoved && viewRange ? { ...viewRange } : null, at: performance.now() };
+						openSegs = next;
+					}
 					openNote = ask ? '' : note;
 					openAsk = ask;
 				}),
@@ -2849,7 +3058,7 @@
 	/** Simplify off where the reads are: the switch in Settings and the pileup's gear. */
 	const simplifyOffCtl = $derived.by(() => {
 		if (!pileupOpen || !inputGfa.reduced) return null;
-		const on = !!opened && opened.raw.size > 0;
+		const on = !openOff && pileOpened && !!opened && opened.raw.size > 0;
 		return {
 			on,
 			count: on ? opened!.raw.size : openAsk,
@@ -2868,23 +3077,31 @@
 	// Opening or closing a stretch lays the graph out again. The view stays on the
 	// stretch of reference it was on, where it had been moved.
 	let keepRange: { contig: string; start: number; end: number } | null = null;
+	let rangeAtOpen: { range: { contig: string; start: number; end: number } | null; at: number } | null = null;
 	let lastOpenKey = '';
 	$effect(() => {
 		const key = opened ? `${opened.raw.size}:${openSegs.length}:${openSegs[0] ?? ''}:${openSegs[openSegs.length - 1] ?? ''}` : '';
 		untrack(() => {
 			if (key === lastOpenKey) return;
 			lastOpenKey = key;
-			keepRange = viewMoved && viewRange ? { ...viewRange } : null;
+			const noted = rangeAtOpen && performance.now() - rangeAtOpen.at < 2000 ? rangeAtOpen : null;
+			rangeAtOpen = null;
+			keepRange = noted ? noted.range : viewMoved && viewRange ? { ...viewRange } : null;
 		});
 	});
 	$effect(() => {
-		if (!keepRange || !layoutIsCurrent || computing || !canvasApi) return;
+		// Read first: `keepRange` is a plain variable, and an effect that returned on
+		// it alone would depend on nothing and never run again. The canvas hands over
+		// a new api object often, so it is not a dependency: that would keep
+		// cancelling the timer.
+		const ready = layoutIsCurrent && !computing;
+		if (!keepRange || !ready) return;
 		const r = keepRange;
-		const api = canvasApi;
+		// After the canvas has fitted itself to the new layout.
 		const t = setTimeout(() => {
 			keepRange = null;
-			api.zoomToRange(r);
-		}, 0);
+			untrack(() => canvasApi)?.zoomToRange(r);
+		}, 60);
 		return () => clearTimeout(t);
 	});
 
@@ -2892,7 +3109,10 @@
 	// excludes quick in-place recomputes (knob toggles) — those get the canvas
 	// busy-badge, not a full report takeover. `reportBusy` also dims the controls.
 	const reportStats = $derived(gfaStats(gfa, referenceSample));
-	const reportComputing = $derived(computing && !recomputeKeepsCanvas);
+	// A layout of a locus that already has one (Simplify switched, a stretch opened
+	// by Auto or the pileup, a new threshold) is not a new query: the small badge
+	// on the graph says it is working, and the report card stays away.
+	const reportComputing = $derived(computing && !recomputeKeepsCanvas && laidOutLocus !== locusKey);
 	const reportBusy = $derived(querying || reportComputing);
 
 	const selectedLen = $derived(selected ? (gfa.segments.get(selected)?.length ?? null) : null);
@@ -3300,7 +3520,7 @@
 				);
 			if (hoverMode === 'walk' && !walkModeNeedsLoad)
 				parts.push(`${selectedWalkCount.toLocaleString()} walk${selectedWalkCount === 1 ? '' : 's'} through it`);
-			return { kind: 'node', mono: selected, parts, depth: nodeDepthViz(selected), details: true };
+			return { kind: hoverMode === 'bubble' && selectedBubble ? 'bubble' : 'node', mono: selected, parts, depth: nodeDepthViz(selected), details: true };
 		}
 		if (selectedFeature) {
 			const f = selectedFeature;
@@ -3433,8 +3653,9 @@
 			>
 			<!-- The query report, on request (while a query runs it is a card over the views). -->
 			{#if railPop === 'report' && !reportBusy}
-				<div class="gr-pop">
+				<div class="gr-pop" class:roomy={!!reportExtra}>
 					{@render queryReport()}
+					{#if reportExtra}{@render reportExtra()}{/if}
 				</div>
 			{:else if railPop === 'sample'}
 				<div class="gr-pop">
@@ -3471,6 +3692,32 @@
 				</div>
 			</div>
 		{/if}
+							{#if simplifyMenuOpen && simplifyMenuPos}
+								<div class="gt-menu" role="menu" bind:this={simplifyMenuEl} style="top:{simplifyMenuPos.top}px; left:{simplifyMenuPos.left}px">
+									<b>Simplify</b>
+									{#if !hasSitesMode}<small class="gt-note">{simplifyNote}</small>{/if}
+									<button role="menuitemradio" aria-checked={simplifyChoice === 'on'} class:active={simplifyChoice === 'on'} disabled={!hasSitesMode} onclick={() => chooseSimplify('on')}>
+										<span>On</span><small>Variants under {sitesThreshold.toLocaleString()} bp (SNPs, small indels) are folded into the nearest larger allele. Larger structure stays, and every haplotype is still a path through the graph.</small>
+									</button>
+									<button role="menuitemradio" aria-checked={simplifyChoice === 'auto'} class:active={simplifyChoice === 'auto'} disabled={!hasSitesMode} onclick={() => chooseSimplify('auto')}>
+										<span>Auto</span><small>On, until the view is zoomed in to fewer than 20 nodes: then every node in view is drawn.</small>
+									</button>
+									<button
+										role="menuitemradio"
+										aria-checked={simplifyChoice === 'off'}
+										class:active={simplifyChoice === 'off'}
+										disabled={hasSitesMode && allNodesTooMany && !showingAllNodes}
+										onclick={() => (hasSitesMode ? chooseSimplify('off') : (simplifyMenuOpen = false))}
+									>
+										<span>Off</span><small
+											>{allNodesTooMany && !showingAllNodes
+												? `Too many nodes here (${allNodesCount.toLocaleString()}) to draw them all.`
+												: 'Every node, everywhere.'}</small
+										>
+									</button>
+									<a class="gt-doc" href="{base}/documentation/simplify" target="_blank" rel="noopener">How Simplify works →</a>
+								</div>
+							{/if}
 							{#if hoverMenuOpen && hoverMenuPos}
 								<div class="gt-menu" role="menu" bind:this={hoverMenuEl} style="top:{hoverMenuPos.top}px; left:{hoverMenuPos.left}px">
 									<b>Hovering a node lights up</b>
@@ -3480,8 +3727,8 @@
 									<button role="menuitemradio" aria-checked={hoverMode === 'bubble'} class:active={hoverMode === 'bubble'} onclick={() => setHoverMode('bubble')}>
 										<span>Its bubble</span><small
 											>Every node of the bubble it belongs to.{#if bubbleModel && hoverMode === 'bubble'}
-												{bubbleModel.bubbles.length.toLocaleString()} bubble{bubbleModel.bubbles.length === 1 ? '' : 's'} here.{/if}{#if hoverModeHeavy}
-												{adapted.keptSegments.toLocaleString()} nodes: cataloguing bubbles may take a moment.{/if}</small
+												{' '}{bubbleModel.bubbles.length.toLocaleString()} bubble{bubbleModel.bubbles.length === 1 ? '' : 's'} here.{/if}{#if hoverModeHeavy}
+												{' '}{adapted.keptSegments.toLocaleString()} nodes: cataloguing bubbles may take a moment.{/if}</small
 										>
 									</button>
 								</div>
@@ -3527,7 +3774,7 @@
 							{hoveredNode ? 'hovered' : 'selected'} node
 						</p>
 					{/if}
-					<p class="wp-sub">Click a path to select it: it is traced in the graph{sample ? ', and the pileup groups the reads by the selected walks' : ''}. Up to four.</p>
+					<p class="wp-sub">{#if pathGroups.groups.some((g) => g.names.length)}Walks that take the same path share a row, each named as in the file.{' '}{/if}Click a path to select it: it is traced in the graph{sample ? ', and the pileup groups the reads by the selected walks' : ''}. Up to four.</p>
 					<ul class="wp-list" onpointerleave={() => (previewWalkKey = null)}>
 						{#each pathGroups.groups.slice(0, WALK_LIST_MAX) as g, gi (gi)}
 							{@const pick = groupPick(g)}
@@ -3540,9 +3787,19 @@
 									onclick={() => toggleWalkGroup(g)}
 									onpointerenter={() => (previewWalkKey = g.key)}
 								>
-									<i class="wp-sw" style="background:{pick ? pickColors.get(pick) : 'transparent'}"></i>
-									<span class="wp-n">{g.members.length.toLocaleString()} walk{g.members.length === 1 ? '' : 's'}</span>
+									<i class="wp-sw" style="background:{pick ? pickColors.get(pick) : 'transparent'}; border-color:{pick ? pickColors.get(pick) : 'transparent'}"></i>
+									{#if g.members.length === 1 && g.names.length === 1}
+										<span class="wp-n wp-name1" title="{g.names[0]}: the only walk on this path">{g.names[0]}</span>
+									{:else}
+										<span class="wp-n">{g.members.length.toLocaleString()} walk{g.members.length === 1 ? '' : 's'}</span>
+									{/if}
 									<span class="wp-bar"><i style="width:{(g.members.length / Math.max(1, pathGroups.total)) * 100}%"></i></span>
+									{#if g.names.length && g.members.length > 1}
+										<span class="wp-names" title={g.names.join(', ')}
+											>{g.names.slice(0, WALK_NAMES_SHOWN).join(', ')}{#if g.names.length > WALK_NAMES_SHOWN}
+												<i>+{(g.names.length - WALK_NAMES_SHOWN).toLocaleString()} more</i>{/if}</span
+										>
+									{/if}
 								</button>
 							</li>
 						{/each}
@@ -3559,7 +3816,7 @@
 				bind:this={graphSettingsPop}
 				style="top:{graphSettingsPos.top}px; left:{graphSettingsPos.left}px"
 			>
-				<SettingsMenu title="Graph view settings" wide style="max-height:{graphSettingsPos.maxH}px">
+				<SettingsMenu title="Graph view settings" wide={3} style="max-height:{graphSettingsPos.maxH}px">
 					{@render graphSettings()}
 				</SettingsMenu>
 			</div>
@@ -3581,17 +3838,25 @@
 				{#if hasSitesMode}
 					<SettingsChoice
 						label="Simplification"
-						value={simplifyMode === 'sites' ? 'sites' : 'off'}
-						onchange={(v) => setSimplify(v)}
+						value={simplifyChoice}
+						onchange={(v) => chooseSimplify(v)}
 						options={[
 							{
-								value: 'sites',
+								value: 'on',
 								label: 'On',
+								sub: `Variants under ${sitesThreshold.toLocaleString()} bp (SNPs, small indels) are folded into the nearest larger allele. Larger structure stays, and every haplotype is still a path through the graph.`,
 								title: "At each variant site, fold every haplotype's allele into the nearest kept allele that differs from it by no variant over the threshold (the query's own simplification)"
+							},
+							{
+								value: 'auto',
+								label: 'Auto',
+								sub: 'On, until the view is zoomed in to fewer than 20 nodes: then every node in view is drawn.',
+								title: 'Zoom in until fewer than 20 simplified nodes are on screen and that stretch is drawn node for node, still joined to the rest; zoom out and it folds again'
 							},
 							{
 								value: 'off',
 								label: 'Off',
+								sub: 'Every node, everywhere.',
 								disabled: allNodesTooMany && !showingAllNodes,
 								title:
 									allNodesTooMany && !showingAllNodes
@@ -3605,12 +3870,14 @@
 						label="Simplification"
 						value="off"
 						options={[
-							{ value: 'sites', label: 'On', disabled: true, title: simplifyNote },
-							{ value: 'off', label: 'Off', title: 'Every node, as loaded' }
+							{ value: 'on', label: 'On', disabled: true, title: simplifyNote },
+							{ value: 'auto', label: 'Auto', disabled: true, title: simplifyNote },
+							{ value: 'off', label: 'Off', sub: 'Every node, as loaded.' }
 						]}
 					/>
 					<span class="sm-sub note">{simplifyNote}</span>
 				{/if}
+				<a class="sm-sub sm-doc" href="{base}/documentation/simplify" target="_blank" rel="noopener">How Simplify works →</a>
 				<span class="sm-sub">
 					{#if simplifyMode === 'sites'}
 						{#if discoLoading || sitesLoading}loading…{:else if inputGfa.reduced}{inputGfa.reduced.segmentsBefore.toLocaleString()}
@@ -3680,69 +3947,6 @@
 				{/if}
 			</SettingsSection>
 
-			<SettingsSection title="Layout">
-				<div class="layout-panel">
-					<SettingsChoice
-						label="Layout family"
-						value={modeCfg.family}
-						onchange={(v) => selectFamily(v)}
-						options={[
-							{ value: 'anchored', label: 'Reference-based', sub: 'Along the reference, variant bubbles hanging off it.' },
-							{ value: 'free', label: 'Reference-free', sub: 'The graph settles into its own shape; no coordinates or genes.' }
-						]}
-					/>
-					<LayoutModePicker modes={LAYOUT_MODES.filter((m) => m.family === modeCfg.family)} bind:mode={layoutMode} />
-				</div>
-				{#if modeCfg.assembly}
-					{#if simplifyMode !== 'sites' && hasSitesMode}
-						<span class="sm-sub"
-							>Reads best with small variants folded away. <button type="button" class="link-btn" onclick={() => setSimplify('sites')}
-								>Turn on Simplify</button
-							></span
-						>
-					{/if}
-					<SettingsSwitch label="Collapse chains" sub="One node per unbranched chain, split back afterwards." bind:checked={assemblyParts.collapseChains} />
-					<label class="sm-row" title="How a node's bp length maps to its drawn length">
-						<span>Length</span>
-						<select bind:value={assemblyParts.lengthMap}>
-							{#each LENGTH_MAPS as m (m.id)}
-								<option value={m.id} title={m.blurb}>{m.label}</option>
-							{/each}
-						</select>
-					</label>
-					<SettingsSwitch label="Route deletions" sub="Through a hidden node; drawn as a dashed arc." bind:checked={assemblyParts.routeDeletions} />
-					<SettingsSwitch label="Anchor reference" sub="The reference along x by its coordinate." bind:checked={assemblyParts.anchorReference} />
-					<SettingsSwitch label="Smooth strands, tangent edges" sub="Spline strands; edges leave along the nodes." bind:checked={assemblyStyle.shape} />
-					<SettingsSwitch label="Rainbow reference" sub="The reference colored by position, the rest gray." bind:checked={assemblyStyle.rainbow} />
-					<SettingsSwitch label="Width by carriage" sub="As wide as the haplotypes through the node." bind:checked={assemblyStyle.carriage} />
-				{/if}
-				{#if modeCfg.family === 'anchored'}
-					{#if backboneOptions.length > 1}
-						<label class="sm-row">
-							<span>Backbone</span>
-							<select bind:value={referenceSample} aria-label="Reference backbone">
-								{#each backboneOptions as s (s)}
-									<option value={s}>{s}</option>
-								{/each}
-							</select>
-						</label>
-					{:else if backboneNote}
-						<span class="sm-sub">{backboneNote}</span>
-					{/if}
-				{/if}
-				{#if !modeCfg.lanes && !modeCfg.assembly}
-					<SettingsSwitch
-						label="Bendy nodes"
-						sub="Pretty but slower; off by itself on a big graph."
-						title="Draw each segment as a relaxed curve (full detail). Prettier but much slower on large graphs, so it turns off automatically on big ones — toggle to override for this graph."
-						checked={effectiveBendy}
-						onchange={(on) => (bendyOverride = on)}
-					/>
-				{/if}
-			</SettingsSection>
-
-			</div>
-			<div class="sm-col">
 			<SettingsSection title="Color">
 				<label class="sm-row" title="What each node's fill encodes">
 					<span>Nodes by</span>
@@ -3788,6 +3992,70 @@
 				</SettingsSection>
 			{/if}
 
+			</div>
+			<div class="sm-col">
+			<SettingsSection title="Layout">
+				<div class="layout-panel">
+					<SettingsChoice
+						label="Layout family"
+						value={modeCfg.family}
+						onchange={(v) => selectFamily(v)}
+						options={[
+							{ value: 'anchored', label: 'Reference-based', sub: 'Along the reference, variant bubbles hanging off it.' },
+							{ value: 'free', label: 'Reference-free', sub: 'The graph settles into its own shape; no coordinates or genes.' }
+						]}
+					/>
+					<SettingsSwitch
+						label="Bendy nodes"
+						sub={modeCfg.lanes || modeCfg.assembly ? 'Not used by this layout.' : 'Pretty but slower; off by itself on a big graph.'}
+						title="Draw each segment as a relaxed curve (full detail). Prettier but much slower on large graphs, so it turns off automatically on big ones — toggle to override for this graph."
+						checked={effectiveBendy && !modeCfg.lanes && !modeCfg.assembly}
+						disabled={modeCfg.lanes || modeCfg.assembly}
+						onchange={(on) => (bendyOverride = on)}
+					/>
+					<LayoutModePicker modes={LAYOUT_MODES.filter((m) => m.family === modeCfg.family)} bind:mode={layoutMode} />
+				</div>
+				{#if modeCfg.assembly}
+					{#if simplifyMode !== 'sites' && hasSitesMode}
+						<span class="sm-sub"
+							>Reads best with small variants folded away. <button type="button" class="link-btn" onclick={() => setSimplify('sites')}
+								>Turn on Simplify</button
+							></span
+						>
+					{/if}
+					<SettingsSwitch label="Collapse chains" sub="One node per unbranched chain, split back afterwards." bind:checked={assemblyParts.collapseChains} />
+					<label class="sm-row" title="How a node's bp length maps to its drawn length">
+						<span>Length</span>
+						<select bind:value={assemblyParts.lengthMap}>
+							{#each LENGTH_MAPS as m (m.id)}
+								<option value={m.id} title={m.blurb}>{m.label}</option>
+							{/each}
+						</select>
+					</label>
+					<SettingsSwitch label="Route deletions" sub="Through a hidden node; drawn as a dashed arc." bind:checked={assemblyParts.routeDeletions} />
+					<SettingsSwitch label="Anchor reference" sub="The reference along x by its coordinate." bind:checked={assemblyParts.anchorReference} />
+					<SettingsSwitch label="Smooth strands, tangent edges" sub="Spline strands; edges leave along the nodes." bind:checked={assemblyStyle.shape} />
+					<SettingsSwitch label="Rainbow reference" sub="The reference colored by position, the rest gray." bind:checked={assemblyStyle.rainbow} />
+					<SettingsSwitch label="Width by carriage" sub="As wide as the haplotypes through the node." bind:checked={assemblyStyle.carriage} />
+				{/if}
+				{#if modeCfg.family === 'anchored'}
+					{#if backboneOptions.length > 1}
+						<label class="sm-row">
+							<span>Backbone</span>
+							<select bind:value={referenceSample} aria-label="Reference backbone">
+								{#each backboneOptions as s (s)}
+									<option value={s}>{s}</option>
+								{/each}
+							</select>
+						</label>
+					{:else if backboneNote}
+						<span class="sm-sub">{backboneNote}</span>
+					{/if}
+				{/if}
+			</SettingsSection>
+
+			</div>
+			<div class="sm-col">
 			<SettingsSection title="View">
 				<SettingsSwitch
 					label="Gene track"
@@ -3859,7 +4127,7 @@
 			</SettingsSection>
 			</div>
 			{/snippet}
-			<div class="stage" class:msa-open={pileupOpen} class:off={!graphOpen}>
+			<div class="stage" class:msa-open={pileupOpen} class:off={!graphOpen} bind:clientWidth={stageW} bind:clientHeight={stageH}>
 				<div class="graph-tools" class:light={lightMode}>
 					{#if !bare}
 						<button
@@ -3891,6 +4159,26 @@
 							><Icon name="disco" />{#if discoLoading || pendingDisco}<span class="gt-txt">loading…</span>{:else if disco}<span class="gt-txt"
 									>{(discoIndex % Math.max(1, discoWalks.length)) + 1}/{discoWalks.length}</span
 								>{/if}</button
+						>
+					{/if}
+					{#if !bare && (hasSitesMode || simplifyNote)}
+						<button
+							bind:this={simplifyBtn}
+							class="gt-btn"
+							class:unavailable={!hasSitesMode}
+							class:active={simplifyMode === 'sites' || simplifyMenuOpen}
+							onclick={() => (simplifyMenuOpen = !simplifyMenuOpen)}
+							aria-haspopup="menu"
+							aria-expanded={simplifyMenuOpen}
+							aria-label={hasSitesMode ? 'Simplify' : 'Simplify (not for this GFA)'}
+							title={!hasSitesMode
+								? `Simplify. ${simplifyNote}`
+								: simplifyChoice === 'on'
+								? 'Simplify is on: small variants are folded away'
+								: simplifyChoice === 'auto'
+									? 'Simplify is on auto: every node is drawn once fewer than 20 are in view'
+									: 'Simplify is off: every node is shown'}
+							><Icon name={simplifyChoice === 'on' ? 'simplified' : simplifyChoice === 'auto' ? 'simplifyAuto' : 'detailed'} /></button
 						>
 					{/if}
 					{#if !bare}
@@ -3967,8 +4255,9 @@
 						nodeBases={showNodeBases ? nodeBases : null}
 						{flashSegment}
 						{flashNonce}
-						glowSegments={pileHoverOne ?? pileHoverShown ?? glowSegments}
+						glowSegments={recordHoverShown ?? pileHoverOne ?? pileHoverShown ?? glowSegments}
 						{glowGreenSegments}
+						selectedSegments={selectedBubble ? selectedBubble.segIds : selected ? new Set([selected]) : null}
 						hoverCallKey={pileHoverCall}
 						onHoverCall={(k) => (graphHoverCall = k)}
 						callHint={(k) => (pileupOpen && pileVisible && !pileVisible.calls.has(k) ? ' · click to show it in the pileup' : '')}
@@ -3977,13 +4266,14 @@
 						showResetButton={bare}
 						onViewMoved={(m) => (viewMoved = m)}
 						onViewRange={(r) => (viewRange = r)}
+						onVisibleSegs={(ids) => (graphVisibleSegs = ids)}
 						marks={initialView.marks}
 						sampleDepth={showDepth && readTrack ? readTrack.depth : null}
 						sampleLinks={showDepth && readTrack ? readTrack.linkReads : null}
 						sampleBaseline={readTrack?.baseline ?? 0}
 						sampleLinkCounts={showDepthNumbers}
 						notes={graphNotes}
-						legend={!bare
+						legend={!bare && stageW >= 520
 							? {
 									color: !graphLegend ? null : {
 										caption: colorModeInfo.caption,
@@ -3993,6 +4283,8 @@
 												: null
 									},
 									backbone: !referenceFree,
+									side: initialView.legendside ?? 'right',
+									backboneLabel: backboneNote ? (backboneNote.includes('longest path') ? 'longest path (no reference)' : 'backbone (rGFA)') : 'reference',
 									depth: depthLegend && showDepth && readTrack && readTrack.baseline > 0 ? { typical: readTrack.baseline, lowMapq: LOW_MAPQ } : null
 								}
 							: null}
@@ -4112,7 +4404,7 @@
 			{#if pileupOpen}
 				<!-- The pileup: a resizable split under the graph. With a sample, its reads
 				     and calls under the walks that matter; without one, every walk. -->
-				<div class="msa-split" class:whole={!graphOpen} style="height:{msaHeight}px">
+				<div class="msa-split" class:whole={!graphOpen} style="height:{pileIdle && graphOpen ? Math.min(msaHeight, 130) : msaHeight}px">
 					<div
 						class="msa-resize"
 						onpointerdown={startMsaResize}
@@ -4137,10 +4429,10 @@
 							{callSets}
 							activeCallKey={selectedCallKey}
 							anchorSegId={pileupAnchor?.kind === 'node' ? pileupAnchor.seg : null}
-							selectedSegIds={selected ? fullIdsOf(selected) : null}
+							selectedSegIds={selectedBubble ? [...selectedBubble.segIds].flatMap((id) => fullIdsOf(id)) : selected ? fullIdsOf(selected) : null}
 							groupOf={pileGroupOf}
 							focus={pileFocus}
-							hoverSegIds={hoveredNode ? fullIdsOf(hoveredNode) : null}
+							hoverSegIds={recordHoverSegs ?? (hoveredNode ? fullIdsOf(hoveredNode) : null)}
 							onHoverExact={(id) => (pileHoverExact = id)}
 							pointCallKeys={pointedCalls}
 							hoverCallKey={graphHoverCall}
@@ -4163,7 +4455,11 @@
 							simplifyOff={sample ? simplifyOffCtl : null}
 							rowHighlights={msaRowHighlights}
 							onClearWalks={() => (pinnedKeys = [])}
-							onHoverWalk={(k) => (previewWalkKey = k)}
+							onHoverWalk={(k) => {
+								previewWalkKey = k;
+								// For the tutorial, which ticks "hover a row" off: once is enough.
+								if (k) document.documentElement.dataset.walkHover = '1';
+							}}
 							onWalkStraighten={showHaplotypes ? toggleStraighten : undefined}
 							{straightenKey}
 							onNodeFlash={flashGraphNode}
@@ -4303,8 +4599,10 @@
 						aria-haspopup="menu"
 						aria-expanded={callMenuOpen}
 						onclick={() => (callMenuOpen = !callMenuOpen)}
-						title="Which calls to step through (the rest are drawn faint), and which call sets to show"
-						>{CALL_FILTERS.find((f) => f.value === callFilter)?.label} ▾</button
+						title={(sample?.vcf?.sets?.length ?? 0) > 1
+							? 'Which calls to step through (the rest are drawn faint), and which call sets to show'
+							: 'Which calls to step through (the rest are drawn faint)'}
+						>{CALL_FILTERS.find((f) => f.value === (callFilter === 'differ' && callSets.length < 2 ? 'all' : callFilter))?.label} ▾</button
 					>
 					{#if callMenuOpen}
 						<div class="sb-menu" role="menu">
@@ -4401,6 +4699,7 @@
 		{locusLabel}
 		stats={reportStats}
 		reduced={simplifyMode === 'sites' ? (inputGfa.reduced ?? null) : null}
+		fullNodes={simplifyMode === 'sites' ? 0 : allNodesCount}
 		{fetchInfo}
 		{querying}
 		computing={reportComputing}
@@ -4421,7 +4720,29 @@
 
 <!-- A selected call's or variant's card: in the bar's details row (floating only when bare). -->
 {#snippet callInspectors()}
-				{#if selectedCall && !inspectorDismissed}
+				{#if (selectedCall || selectedVariant) && !inspectorDismissed && siteVcfRecords.length > 0}
+					<div class="inspector">
+						<div class="insp-head">
+							<span class="insp-title">Variant call</span>
+							<button class="insp-close" onclick={() => (inspectorDismissed = true)} aria-label="Close">×</button>
+						</div>
+						<VcfRecords
+							records={siteVcfRecords}
+							onHoverNodes={(ids) => (recordHoverSegs = ids)}
+							hasReads={!!sample && sample.readsStatus !== 'none'}
+							onShowReads={() => {
+								if (selectedCall) {
+									focusCall(selectedCall.call.key, true);
+									openPileup(callAnchor(selectedCall));
+								} else if (selectedVariant) {
+									focusVariant(selectedVariant.key, true);
+									if (selectedVariantSpan) openPileup(rangeAnchor(selectedVariantSpan.start - 200, selectedVariantSpan.end + 200));
+									else openPileup();
+								}
+							}}
+						/>
+					</div>
+				{:else if selectedCall && !inspectorDismissed}
 					<div class="inspector">
 						<div class="insp-head">
 							<span class="insp-title">Variant call</span>
@@ -4449,7 +4770,7 @@
 				     desktop it still floats over the graph's top-left corner — absolute,
 				     anchored to .stage-col. The × only hides the box (keeping the frozen
 				     highlight lit); clicking the empty graph clears the selection. -->
-				{#if selectedVariant && !selectedCall && !inspectorDismissed}
+				{#if selectedVariant && !selectedCall && !inspectorDismissed && siteVcfRecords.length === 0}
 					<div class="inspector">
 						<div class="insp-head">
 							<span class="insp-title">Variant (VCF)</span>
@@ -5299,16 +5620,18 @@
 	   two together don't overflow the column (which would flicker a scrollbar and
 	   thrash both canvases' resize observers). */
 	.stage.msa-open {
-		min-height: 140px;
+		/* Room for the rail's six buttons. */
+		min-height: 200px;
 	}
 
 	/* MSA view split panel below the graph. Fixed (drag-resizable) height, so
 	   the graph above it (flex:1) yields the remaining space. */
 	.msa-split {
-		flex: 0 0 auto;
+		/* It gives height back when the bar grows a row (Details, Annotate). */
+		flex: 0 1 auto;
 		display: flex;
 		flex-direction: column;
-		min-height: 0;
+		min-height: 110px;
 		border: 1px solid #eee;
 		border-radius: 8px;
 		overflow: hidden;
@@ -5796,6 +6119,10 @@
 	.gr-pair button:not(.active) {
 		color: #9ca3af;
 	}
+	.gr-pop.roomy {
+		width: 300px;
+		max-height: min(80vh, 640px);
+	}
 	.gr-pop {
 		position: absolute;
 		left: calc(100% + 8px);
@@ -5855,10 +6182,33 @@
 	.gt-menu button span {
 		font-weight: 600;
 	}
+	.gt-menu .gt-note {
+		padding: 0 0.35rem 0.25rem;
+		font-size: 0.7rem;
+		line-height: 1.35;
+		color: #b45309;
+	}
+	.gt-menu button:disabled {
+		opacity: 0.5;
+		cursor: default;
+	}
 	.gt-menu button small {
 		font-size: 0.68rem;
 		line-height: 1.35;
 		color: #6b7280;
+	}
+	.gt-doc,
+	.sm-doc {
+		color: #4338ca;
+		font-size: 0.72rem;
+		text-decoration: none;
+	}
+	.gt-doc {
+		padding: 0.25rem 0.45rem 0.1rem;
+	}
+	.gt-doc:hover,
+	.sm-doc:hover {
+		text-decoration: underline;
 	}
 	.gt-menu button:hover {
 		background: #f3f4f6;
@@ -6190,7 +6540,8 @@
 		border-top: 1px solid #e5e7eb;
 		background: #fff;
 		border-radius: 0 0 8px 8px;
-		max-height: 190px;
+		/* Room for two callers' records, one under the other; more scrolls. */
+		max-height: min(300px, 38vh);
 		overflow: auto;
 	}
 	.sb-details:empty {
@@ -6221,7 +6572,7 @@
 	.sb-details .insp-head {
 		display: none;
 	}
-	@media (max-width: 900px) {
+	@media (max-width: 720px) {
 		.sb-row {
 			flex-wrap: wrap;
 			padding: 0.25rem 0.5rem;
@@ -6350,6 +6701,30 @@
 		display: flex;
 		flex-direction: column;
 		gap: 1px;
+	}
+	.wp-names {
+		grid-column: 2 / -1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		text-align: left;
+		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+		font-size: 0.68rem;
+		color: #4b5563;
+	}
+	.wp-name1 {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+		font-size: 0.68rem;
+	}
+	.wp-names i {
+		font-style: normal;
+		font-family: ui-sans-serif, system-ui, sans-serif;
+		color: #9ca3af;
 	}
 	.wp-list button {
 		width: 100%;
