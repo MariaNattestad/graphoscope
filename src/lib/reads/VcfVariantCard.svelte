@@ -6,16 +6,11 @@
 	let {
 		variant,
 		contig,
-		sampleLabel,
-		hasReads,
-		onShowReads
+		sampleLabel
 	}: {
 		variant: VcfVariant;
 		contig: string | null;
 		sampleLabel: string;
-		/** There are reads to show (a pileup can open). */
-		hasReads: boolean;
-		onShowReads: () => void;
 	} = $props();
 
 	const zygosity = $derived(
@@ -69,7 +64,6 @@
 	</div>
 {/each}
 <p class="note">From a VCF, so placed on the reference only: it is not compared with the pangenome's haplotypes.</p>
-{#if hasReads}<button class="go" onclick={onShowReads}>Show the reads here</button>{/if}
 
 <style>
 	.fields {
@@ -130,16 +124,5 @@
 		margin: 0;
 		font-size: 0.68rem;
 		color: #6b7280;
-	}
-	.go {
-		font: inherit;
-		font-size: 0.76rem;
-		font-weight: 600;
-		cursor: pointer;
-		border: 1px solid #0e7490;
-		background: #0e7490;
-		color: #fff;
-		padding: 0.3rem 0.5rem;
-		border-radius: 7px;
 	}
 </style>

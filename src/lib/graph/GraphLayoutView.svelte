@@ -1119,7 +1119,7 @@
 	let pileupTimer: ReturnType<typeof setTimeout> | null = null;
 	// Where the pileup is: a stretch of reference, or a window around a node. It
 	// is set when the pileup opens and moves only when asked to: by a click on a
-	// node or a call that is not on screen in the pileup, by "Show reads", by the
+	// node or a call that is not on screen in the pileup, by the
 	// pileup's own "Graph view" button, or by a new locus. Panning or zooming
 	// the graph leaves it where it is.
 	type PileAnchor = { kind: 'range'; start: number; end: number } | { kind: 'node'; seg: string };
@@ -4673,17 +4673,6 @@
 						<VcfRecords
 							records={siteVcfRecords}
 							onHoverNodes={(ids) => (recordHoverSegs = ids)}
-							hasReads={!!sample && sample.readsStatus !== 'none'}
-							onShowReads={() => {
-								if (selectedCall) {
-									focusCall(selectedCall.call.key, true);
-									openPileup(callAnchor(selectedCall));
-								} else if (selectedVariant) {
-									focusVariant(selectedVariant.key, true);
-									if (selectedVariantSpan) openPileup(rangeAnchor(selectedVariantSpan.start - 200, selectedVariantSpan.end + 200));
-									else openPileup();
-								}
-							}}
 						/>
 					</div>
 				{:else if selectedCall && !inspectorDismissed}
@@ -4695,16 +4684,11 @@
 						<CallCard
 							site={selectedCall}
 							gref={callGref(selectedCall)}
-							hasReads={!!sample && sample.readsStatus !== 'none'}
 							contig={locusWindow?.contig ?? null}
 							sampleLabel={sample?.label ?? 'sample'}
 							caller={sample?.vcf?.sets?.[selectedCall.call.set ?? 0]?.name ?? null}
 							walksLoading={discoLoading && !msaGfa}
 							walksUnavailable={!msaGfa && !discoAvailable}
-							onShowReads={() => {
-								focusCall(selectedCall.call.key, true);
-								openPileup(callAnchor(selectedCall));
-							}}
 						/>
 					</div>
 				{/if}
@@ -4724,13 +4708,6 @@
 							variant={selectedVariant}
 							contig={locusWindow?.contig ?? null}
 							sampleLabel={sample?.label ?? 'sample'}
-							hasReads={!!sample && sample.readsStatus !== 'none'}
-							onShowReads={() => {
-								focusVariant(selectedVariant.key, true);
-								if (selectedVariantSpan)
-									openPileup(rangeAnchor(selectedVariantSpan.start - 200, selectedVariantSpan.end + 200));
-								else openPileup();
-							}}
 						/>
 					</div>
 				{/if}

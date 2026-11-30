@@ -8,16 +8,11 @@
 
 	let {
 		records,
-		hasReads,
-		onShowReads,
 		onHoverNodes
 	}: {
 		/** `caller` is the call set's name when several are loaded; `sample` the
 		 * name of the sample column read; `docs` its header's field descriptions. */
 		records: { caller: string | null; color: string | null; sample: string | null; docs: VcfFieldDocs | null; v: VcfVariant }[];
-		/** There are reads to show (a pileup can open). */
-		hasReads: boolean;
-		onShowReads: () => void;
 		/** Node ids (of the full graph) under the pointer in a walk, or null. */
 		onHoverNodes?: (ids: string[] | null) => void;
 	} = $props();
@@ -122,7 +117,6 @@
 		</div>
 	{/each}
 </div>
-{#if hasReads}<button class="go" onclick={onShowReads}>Show the reads here</button>{/if}
 
 <style>
 	/* One box per call set, one under the other: side by side their columns ran together. */
@@ -234,17 +228,5 @@
 	}
 	.copy:hover {
 		background: #f3f4f6;
-	}
-	.go {
-		font: inherit;
-		font-size: 0.76rem;
-		font-weight: 600;
-		cursor: pointer;
-		border: 1px solid #0e7490;
-		background: #0e7490;
-		color: #fff;
-		padding: 0.3rem 0.5rem;
-		border-radius: 7px;
-		align-self: flex-start;
 	}
 </style>
