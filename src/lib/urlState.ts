@@ -78,6 +78,13 @@ export const PARAMS: ParamDoc[] = [
 	{ name: 'example', pages: ['gfa'], values: 'example name', description: 'Open a bundled example graph, e.g. mlph.' },
 	{ name: 'url', pages: ['gfa'], values: 'https URL', description: 'Load a GFA from a URL (it must allow CORS).' },
 	{
+		name: 'backbone',
+		pages: ['gfa'],
+		values: 'walk sample or path name',
+		description:
+			'Which walk sample or path of the GFA is the straight axis (the Backbone button on the graph rail). Default: the header RS sample, else the first walk or path.'
+	},
+	{
 		name: 'layout',
 		pages: ['locus', 'gfa', 'gfaidx'],
 		values: LAYOUT_MODES.map((m) => m.id).join(' | '),

@@ -55,6 +55,7 @@
 		fit: ['M4 12h16', 'M8 8l-4 4 4 4', 'M16 8l4 4-4 4'],
 		clear: ['M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z', 'M15 9l-6 6', 'M9 9l6 6'],
 		// A walk leaving the reference line and coming back to it.
+		backbone: ['M3 13h18', 'M3 10v6', 'M21 10v6', 'M9 13V7h6v6'],
 		walks: ['M3 16h18', 'M4 16c4 0 4-9 8-9s4 9 8 9'],
 		// Simplify on: one bubble left on the line. Off: every small bubble drawn.
 		simplified: ['M2 12h6', 'M8 12c2-6 6-6 8 0', 'M8 12c2 6 6 6 8 0', 'M16 12h6'],

@@ -228,7 +228,7 @@ is parsed in your browser and never uploaded.
 
 - Any format: GFA 1.1 walks, GFA 1.0 paths (vg, odgi), minigraph rGFA, or a bare assembly graph
 - A gRef graph's `gref_` paths give nodes inside insertions their gRef coordinates
-- Pick the reference: any walk or path can be the straight axis
+- Pick the reference: any walk or path can be the straight axis (the Backbone button on the graph's rail, or `backbone=` in the link)
 - Every layout, including a force-directed assembly graph view
 - Click a walk row in the pileup to trace it, or straighten it under the reference
 - Graph report: N50, depth, dead ends, components (under the counts button on the global rail, with a segment lookup)

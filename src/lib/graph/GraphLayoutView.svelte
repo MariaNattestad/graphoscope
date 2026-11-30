@@ -452,6 +452,15 @@
 	let simplifyMenuOpen = $state(false);
 	let simplifyMenuEl = $state<HTMLElement>();
 	let simplifyBtn = $state<HTMLElement>();
+	/** The graph rail's Backbone menu (a GFA of the user's own): which walk or path is the straight axis. */
+	let backboneMenuOpen = $state(false);
+	let backboneMenuEl = $state<HTMLElement>();
+	let backboneBtn = $state<HTMLElement>();
+	const backboneMenuPos = $derived.by(() => {
+		if (!backboneMenuOpen || !backboneBtn) return null;
+		const r = backboneBtn.getBoundingClientRect();
+		return { top: Math.max(8, Math.min(r.top - 4, window.innerHeight - 340)), left: r.right + 8 };
+	});
 	const simplifyMenuPos = $derived.by(() => {
 		if (!simplifyMenuOpen || !simplifyBtn) return null;
 		const r = simplifyBtn.getBoundingClientRect();
@@ -498,13 +507,14 @@
 		return () => clearTimeout(t);
 	});
 	$effect(() => {
-		if (!railPop && !hoverMenuOpen && !callMenuOpen && !simplifyMenuOpen) return;
+		if (!railPop && !hoverMenuOpen && !callMenuOpen && !simplifyMenuOpen && !backboneMenuOpen) return;
 		const onDoc = (e: PointerEvent) => {
 			const t = e.target as Node;
 			if (railPop && !railEl?.contains(t)) railPop = null;
 			if (hoverMenuOpen && !hoverMenuEl?.contains(t) && !hoverBtn?.contains(t)) hoverMenuOpen = false;
 			if (callMenuOpen && !callMenuEl?.contains(t)) callMenuOpen = false;
 			if (simplifyMenuOpen && !simplifyMenuEl?.contains(t) && !simplifyBtn?.contains(t)) simplifyMenuOpen = false;
+			if (backboneMenuOpen && !backboneMenuEl?.contains(t) && !backboneBtn?.contains(t)) backboneMenuOpen = false;
 		};
 		const onKey = (e: KeyboardEvent) => {
 			if (e.key !== 'Escape') return;
@@ -512,6 +522,7 @@
 			hoverMenuOpen = false;
 			callMenuOpen = false;
 			simplifyMenuOpen = false;
+			backboneMenuOpen = false;
 		};
 		window.addEventListener('pointerdown', onDoc);
 		window.addEventListener('keydown', onKey);
@@ -3692,6 +3703,34 @@
 				</div>
 			</div>
 		{/if}
+							{#if backboneMenuOpen && backboneMenuPos}
+								<div class="gt-menu" role="menu" aria-label="Backbone" bind:this={backboneMenuEl} style="top:{backboneMenuPos.top}px; left:{backboneMenuPos.left}px">
+									<b>Backbone</b>
+									{#if backboneOptions.length === 0}
+										<small class="gt-note">{backboneNote}. With no walks or paths in this GFA there is none to choose.</small>
+									{:else}
+										<small class="gt-hint"
+											>The {traversalsArePaths ? 'path' : 'walk'} drawn as the straight axis, whose coordinates the graph is read in.{#if referenceFree}
+												Seen in a reference-based layout.{/if}{#if backboneOptions.length === 1}
+												This GFA has only this one.{/if}</small
+										>
+										<div class="gt-scroll">
+											{#each backboneOptions as s (s)}
+												<button
+													role="menuitemradio"
+													aria-checked={s === referenceSample}
+													class:active={s === referenceSample}
+													onclick={() => {
+														referenceSample = s;
+														backboneMenuOpen = false;
+														trackEvent('widget_interact', { widget: 'graph_layout', action: 'backbone' });
+													}}><span class="gt-mono">{s}</span></button
+												>
+											{/each}
+										</div>
+									{/if}
+								</div>
+							{/if}
 							{#if simplifyMenuOpen && simplifyMenuPos}
 								<div class="gt-menu" role="menu" bind:this={simplifyMenuEl} style="top:{simplifyMenuPos.top}px; left:{simplifyMenuPos.left}px">
 									<b>Simplify</b>
@@ -4159,6 +4198,22 @@
 							><Icon name="disco" />{#if discoLoading || pendingDisco}<span class="gt-txt">loading…</span>{:else if disco}<span class="gt-txt"
 									>{(discoIndex % Math.max(1, discoWalks.length)) + 1}/{discoWalks.length}</span
 								>{/if}</button
+						>
+					{/if}
+					{#if !bare && (backboneOptions.length > 0 || backboneNote)}
+						<button
+							bind:this={backboneBtn}
+							class="gt-btn"
+							class:unavailable={backboneOptions.length === 0}
+							class:active={backboneMenuOpen}
+							onclick={() => (backboneMenuOpen = !backboneMenuOpen)}
+							aria-haspopup="menu"
+							aria-expanded={backboneMenuOpen}
+							aria-label={backboneOptions.length ? 'Backbone' : 'Backbone (no walks or paths in this GFA to choose from)'}
+							title={backboneOptions.length
+								? `Backbone: ${referenceSample}. Choose which ${traversalsArePaths ? 'path' : 'walk'} is the straight axis`
+								: `Backbone (no walks or paths in this GFA to choose from). ${backboneNote}`}
+							><Icon name="backbone" /></button
 						>
 					{/if}
 					{#if !bare && (hasSitesMode || simplifyNote)}
@@ -6181,6 +6236,24 @@
 	}
 	.gt-menu button span {
 		font-weight: 600;
+	}
+	.gt-menu .gt-hint {
+		padding: 0 0.35rem 0.25rem;
+		font-size: 0.68rem;
+		line-height: 1.35;
+		color: #6b7280;
+	}
+	.gt-menu .gt-scroll {
+		display: flex;
+		flex-direction: column;
+		max-height: 240px;
+		overflow-y: auto;
+	}
+	.gt-menu .gt-mono {
+		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+		font-size: 0.74rem;
+		font-weight: 500;
+		overflow-wrap: anywhere;
 	}
 	.gt-menu .gt-note {
 		padding: 0 0.35rem 0.25rem;

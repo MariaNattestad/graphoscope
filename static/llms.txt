@@ -134,12 +134,13 @@ To check what loaded without reading the picture, wait for `done` and read `wind
 
 - `example`: `mlph` (bundled), `fly` (bundled), `gref` (bundled: a made-up insertion carried by some haplotypes, with nested variants and vg's `gref_` paths), `drb1`, `mt`, `plasmids`, `tiny`.
 - `url`: an http(s) URL of a GFA file. The server must send CORS headers.
+- `backbone`: the walk sample (`HG00438`) or path name to draw as the straight axis and read coordinates in. Default: the header's `RS` sample, else the first walk or path. Also the Backbone button on the graph's rail (unique to `/gfa`), which lists every walk sample or path; choosing one writes this parameter. A name the file does not have is ignored with a warning. With Simplify on, it is run again on the new backbone.
 - `simplify`: a number of bp turns Simplify on at that threshold (`simplify=50`), run in the browser on the file by the locus browser's own code. Default `off`: the file is drawn as loaded. It needs walks or paths (`W` or `P` lines; a path is read as the walk saying the same thing) and numeric segment ids; on any other file it is ignored with a warning. The walks of the whole file stay traceable (`pin`, the Walks panel, the pileup).
 - `autoexpand`: as on the locus browser, once Simplify is on.
 - `view`: `graph` | `data` (the file as tables and GFA text, with a download; with Simplify on, the simplified graph and both downloads). Default `graph`.
 
 The page has the locus browser's rails and buttons. What a file of your own cannot have is said in place, not hidden:
-- A GFA with no walks or paths (no `W` or `P` lines: rGFA, an assembly graph): the Walks button stays, dimmed, named "Walks (no walks or paths in this GFA)", and its panel says the same; the pileup has the backbone's row only; `color=coverage` is not offered (the default there is `length`); the Simplify button stays too, dimmed, named "Simplify (not for this GFA)", with On and Auto disabled and the reason in its menu and in the settings. The backbone is the one from the rGFA tags, or a computed longest path.
+- A GFA with no walks or paths (no `W` or `P` lines: rGFA, an assembly graph): the Walks button stays, dimmed, named "Walks (no walks or paths in this GFA)", and its panel says the same; the pileup has the backbone's row only; `color=coverage` is not offered (the default there is `length`); the Backbone button stays, dimmed, and says where the backbone came from; the Simplify button stays too, dimmed, named "Simplify (not for this GFA)", with On and Auto disabled and the reason in its menu and in the settings. The backbone is the one from the rGFA tags, or a computed longest path.
 - The Walks panel groups walks that take the same path into one row with its count, and names them when the file does (`HG00438#1`, or a path's name; the first three, the rest in the row's tooltip). Walks whose sample is `unknown` have no name to show.
 - No gene track (`genes` does nothing: annotations come with the hosted GRCh38 and CHM13 graphs) and no off-locus exits (the file is whole, not a window).
 - No reads or variant calls: a sample is laid over the hosted graphs or a dataset's own graph on the locus browser.
@@ -182,6 +183,7 @@ As you change the view, the address bar is rewritten to match (defaults left out
 - A figure with a labelled region: https://graphoscope.omgenomics.com/?ref=grch38&locus=SMN1&mark=chr5:70,940,000-70,941,000,region%20of%20interest&theme=light&chrome=0&size=1600x900
 - Two layouts of the same locus: https://graphoscope.omgenomics.com/?ref=chm13&locus=LPA&layout=fm3
 - Zoomed in, with the alignment open: https://graphoscope.omgenomics.com/?ref=grch38&locus=HLA-A&range=chr6:29,942,000-29,943,500&pileup=1
+- A sample's haplotype as the backbone of a bundled GFA: https://graphoscope.omgenomics.com/gfa?example=mlph&backbone=HG00438&simplify=50
 - A haplotype traced on a bundled GFA: https://graphoscope.omgenomics.com/gfa?example=mlph&layout=strands&pin=HG00438#1
 - The same SOD1 region on a sample haplotype's own coordinates, that haplotype as the backbone (gfaidx, experimental): https://graphoscope.omgenomics.com/gfaidx?index=chr21&path=HG02486%231%23CM088205.1&locus=CM088205.1:29,322,146-29,342,901&pin=CHM13
 - Two named haplotypes through an insertion in SOD1, from a gfaidx index (experimental): https://graphoscope.omgenomics.com/gfaidx?index=chr21&locus=SOD1&pin=HG02486%231&pin=HG00321%231

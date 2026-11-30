@@ -75,6 +75,10 @@
 	// to the header RS: sample, else the first walk/path's name. `gfaToGraph` falls
 	// back to the first walk when the named sample isn't found, so any value is safe.
 	let referenceSample = $state<string>('');
+	// The backbone the file opens on (left out of the link), and one a link asked
+	// for (`backbone=`), used for the first file loaded.
+	let defaultReference = $state<string>('');
+	let linkedBackbone: string | null = null;
 	let grefWalks = $state.raw<Walk[]>([]);
 
 	// Distinct real sample/path names across the graph's traversals, in first-seen
@@ -253,6 +257,7 @@
 			const split = splitGref(parseGfa(text));
 			const parsed = split.gfa;
 			grefWalks = split.gref;
+			linkWarnings = [];
 			fileText = text;
 			fileGfa = parsed;
 			reduced = null;
@@ -271,6 +276,9 @@
 				backboneKind = hasW ? 'walk' : 'path';
 				gfa = parsed;
 				referenceSample = parsed.referenceSamples[0] ?? parsed.walks[0].sample;
+				defaultReference = referenceSample;
+				if (linkedBackbone && parsed.walks.some((w) => w.sample === linkedBackbone)) referenceSample = linkedBackbone;
+				else if (linkedBackbone) linkWarnings = [`Ignored backbone=${linkedBackbone}: no walk sample or path of that name in ${name}.`];
 			} else {
 				// No W- or P-lines. Best real reference first: rGFA SN/SO/SR tags give an
 				// exact backbone with true coordinates. Failing that, a computed longest
@@ -300,6 +308,9 @@
 					referenceSample = '';
 				}
 			}
+			if (linkedBackbone && !hasReference)
+				linkWarnings = [`Ignored backbone=${linkedBackbone}: ${name} has no walks or paths to choose from.`];
+			linkedBackbone = null;
 			fileName = name;
 			pickerOpen = false; // a graph is up — dismiss the picker
 			if (simplifyOn && !canSimplify) {
@@ -446,7 +457,8 @@
 	let urlWarnings = $state<string[]>([]);
 	let viewWarnings = $state<string[]>([]);
 	let simplifyWarnings = $state<string[]>([]);
-	const warnings = $derived([...urlWarnings, ...simplifyWarnings, ...viewWarnings]);
+	let linkWarnings = $state<string[]>([]);
+	const warnings = $derived([...urlWarnings, ...linkWarnings, ...simplifyWarnings, ...viewWarnings]);
 	$effect(() => setAgentWarnings(warnings));
 
 	function replaceUrl(p: URLSearchParams) {
@@ -480,9 +492,11 @@
 	$effect(() => {
 		const patch: ParamPatch = {
 			view: view === 'graph' ? null : view,
-			simplify: simplifyOn ? String(sitesThreshold) : null
+			simplify: simplifyOn ? String(sitesThreshold) : null,
+			backbone: hasReference && referenceSample !== defaultReference ? referenceSample : null
 		};
-		if (!urlRead) return;
+		// Not while a file loads: a link's backbone is still to be applied to it.
+		if (!urlRead || loading || !gfa) return;
 		untrack(() => onGraphParams(patch));
 	});
 	function showGraphTab() {
@@ -506,6 +520,7 @@
 			sitesThreshold = parsed.page.simplify;
 			simplifyOn = true;
 		}
+		linkedBackbone = p.get('backbone')?.trim() || null;
 		urlRead = true;
 		const problems = [...parsed.warnings];
 		const exampleId = p.get('example')?.trim().toLowerCase();

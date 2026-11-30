@@ -230,6 +230,25 @@ test.describe('links for agents', () => {
 		await expect.poll(() => new URL(page.url()).searchParams.get('view')).toBeNull();
 	});
 
+	test('/gfa: a link chooses the backbone, and the Backbone button changes it', async ({ page }) => {
+		await page.goto('/gfa?example=mlph&simplify=50&backbone=HG00438');
+		await waitForDone(page);
+		const button = page.getByRole('button', { name: 'Backbone', exact: true });
+		await expect(button).toHaveAttribute('title', /^Backbone: HG00438\./);
+		expect(new URL(page.url()).searchParams.get('backbone')).toBe('HG00438');
+		// Back to the file's own reference: the parameter leaves the link.
+		await button.click();
+		const menu = page.getByRole('menu', { name: 'Backbone' });
+		await expect(menu.getByRole('menuitemradio', { name: 'HG00438', exact: true })).toHaveAttribute('aria-checked', 'true');
+		await menu.getByRole('menuitemradio').first().click();
+		await expect.poll(() => new URL(page.url()).searchParams.get('backbone')).toBeNull();
+		await waitForDone(page);
+
+		await page.goto('/gfa?example=mlph&simplify=50&backbone=nobody');
+		await waitForDone(page);
+		await expect(page.getByTestId('param-warnings')).toContainText('backbone=nobody');
+	});
+
 	test('/gfa says what a file with no walks or paths cannot do', async ({ page }) => {
 		await page.goto('/gfa');
 		const gfa = 'H\tVN:Z:1.0\nS\t1\tACGTACGT\nS\t2\tG\nS\t3\tT\nS\t4\tCCGGAACC\nL\t1\t+\t2\t+\t0M\nL\t1\t+\t3\t+\t0M\nL\t2\t+\t4\t+\t0M\nL\t3\t+\t4\t+\t0M\n';
@@ -242,6 +261,7 @@ test.describe('links for agents', () => {
 		await page.keyboard.press('Escape');
 		await page.getByRole('button', { name: 'Graph view settings' }).click();
 		await expect(page.getByRole('button', { name: 'Simplify (not for this GFA)' })).toBeVisible();
+		await expect(page.getByRole('button', { name: /^Backbone \(no walks or paths/ })).toBeVisible();
 		const simplify = page.getByRole('radiogroup', { name: 'Simplification' });
 		await expect(simplify.getByRole('radio').first()).toBeDisabled();
 		await expect(page.getByText('this file has no walks or paths')).toBeVisible();
