@@ -85,6 +85,8 @@
 	let dbPick = $state<Pick>({ url: '', file: null });
 	let readsPick = $state<Pick>({ url: '', file: null });
 	let callsPick = $state<Pick>({ url: '', file: null });
+	/** Further VCFs of the same sample (other callers), each a call set of its own beside `callsPick`. */
+	let moreCallPicks = $state<Pick[]>([]);
 	let covPick = $state<Pick>({ url: '', file: null });
 	let sampleName = $state('');
 	// The query menu's "Your own files" choice, picked before any file is.
@@ -129,7 +131,7 @@
 	/** Files given by hand (or a dataset that is not one of the examples). */
 	const ownData = $derived(
 		!activeExample &&
-			(!!datasetUrl.trim() || [dbPick, readsPick, covPick, callsPick].some((p) => !!p.file || !!p.url.trim()))
+			(!!datasetUrl.trim() || [dbPick, readsPick, covPick, callsPick, ...moreCallPicks].some((p) => !!p.file || !!p.url.trim()))
 	);
 	function clearSample() {
 		datasetUrl = '';
@@ -138,6 +140,7 @@
 		readsPick = { url: '', file: null };
 		covPick = { url: '', file: null };
 		callsPick = { url: '', file: null };
+		moreCallPicks = [];
 		callSetRefs = [];
 		readsContigs = undefined;
 		readsWideUrl = '';
@@ -173,6 +176,7 @@
 			if (ds.graph?.reference === 'grch38' || ds.graph?.reference === 'chm13') graphId = ds.graph.reference;
 			covPick = { url: s?.coverage ?? '', file: null };
 			callsPick = { url: s?.calls ?? '', file: null };
+			moreCallPicks = [];
 			callSetRefs = s?.callSets ?? [];
 			readsPick = { url: s?.reads ?? '', file: null };
 			readsContigs = s?.readsContigs;
@@ -185,6 +189,35 @@
 		}
 	}
 	/** A file row edited by hand: the link no longer describes the manifest. */
+	/** A further call set: changed, or (emptied) taken away. `i` past the end adds one. */
+	function setMoreCalls(i: number, p: Pick, keepEmpty = false) {
+		const next = [...moreCallPicks];
+		if (!keepEmpty && !p.file && !p.url.trim()) next.splice(i, 1);
+		else next[i] = p;
+		moreCallPicks = next;
+		callSetRefs = [];
+		datasetUrl = '';
+		datasetKey = '';
+	}
+	/** The VCFs to lay side by side when there are several: a manifest's call
+	 * sets, or the files and URLs given by hand, each named after its file. */
+	function callSetInputs(): { name: string; input: VcfInput }[] {
+		if (callSetRefs.length >= 2) return callSetRefs.map((r) => ({ name: r.name, input: { kind: 'url', url: r.url } }));
+		const out: { name: string; input: VcfInput }[] = [];
+		for (const p of [callsPick, ...moreCallPicks]) {
+			const input = isVcf(p) ? vcfInputOf(p) : null;
+			if (input) out.push({ name: baseName(p.file?.name ?? p.url.trim().split(/[?#]/)[0]), input });
+		}
+		// Two files with one name (a.vcf.gz from two folders): numbered, to tell them apart.
+		const seen = new Map<string, number>();
+		for (const o of out) seen.set(o.name, (seen.get(o.name) ?? 0) + 1);
+		const n = new Map<string, number>();
+		return out.map((o) => {
+			if ((seen.get(o.name) ?? 0) < 2) return o;
+			n.set(o.name, (n.get(o.name) ?? 0) + 1);
+			return { ...o, name: `${o.name} (${n.get(o.name)})` };
+		});
+	}
 	function setPick(which: 'db' | 'reads' | 'calls' | 'cov', p: Pick) {
 		if (which === 'db') dbPick = p;
 		else if (which === 'reads') {
@@ -192,7 +225,11 @@
 			readsContigs = undefined;
 			readsWideUrl = '';
 		} else if (which === 'calls') {
-			callsPick = p;
+			// The first set cleared: the next one takes its place.
+			if (!p.file && !p.url.trim() && moreCallPicks.length > 0) {
+				callsPick = moreCallPicks[0];
+				moreCallPicks = moreCallPicks.slice(1);
+			} else callsPick = p;
 			callSetRefs = [];
 		}
 		else covPick = p;
@@ -457,19 +494,20 @@
 			}
 		}
 		if (twice) note = `${note ? `${note} ` : ''}${twice} record${twice === 1 ? ' is' : 's are'} in the VCF twice here; one of each is shown.`;
-		return { variants, status: 'ready', sample: w.sample, note, gref, onGraph: w.graphVcf };
+		return { variants, status: 'ready', sample: w.sample, note, gref, onGraph: w.graphVcf, fields: w.fields };
 	}
 	async function loadVcf(locus: ReturnType<typeof parseLocus>) {
 		const id = ++vcfRequest;
 		const alive = () => id === vcfRequest;
-		const input = isVcf(callsPick) ? vcfInputOf(callsPick) : null;
+		const sets = callSetInputs();
+		const input = isVcf(callsPick) ? vcfInputOf(callsPick) : (sets[0]?.input ?? null);
 		if (!input) {
 			vcfData = null;
 			return;
 		}
 		vcfData = { variants: null, status: 'loading', sample: vcfData?.sample ?? null };
 		const failed = (e: unknown) => `Couldn't read the VCF: ${e instanceof Error ? e.message : String(e)}`;
-		if (callSetRefs.length < 2) {
+		if (sets.length < 2) {
 			try {
 				const v = await readOneVcf(input, locus, alive, (p) => (vcfData = p));
 				if (v) vcfData = v;
@@ -481,9 +519,9 @@
 		// Several callers' VCFs of the sample, side by side: every one's records
 		// on the window, each tagged with its set.
 		const read = await Promise.all(
-			callSetRefs.map(async (ref): Promise<VcfData | null> => {
+			sets.map(async (set): Promise<VcfData | null> => {
 				try {
-					return await readOneVcf({ kind: 'url', url: ref.url }, locus, alive);
+					return await readOneVcf(set.input, locus, alive);
 				} catch (e) {
 					return { variants: null, status: 'error', sample: null, note: failed(e) };
 				}
@@ -505,11 +543,12 @@
 			gref: segs.size || anchors.length ? { segs: [...segs.values()], anchors, skipped } : null,
 			onGraph: true,
 			sets: read.map((r, i) => ({
-				name: callSetRefs[i].name,
+				name: sets[i].name,
 				variants: r!.variants?.length ?? 0,
 				onGraph: !!r!.onGraph || (r!.variants ?? []).some((v) => v.at || v.graph),
 				note: r!.note || undefined,
-				error: r!.status === 'error'
+				error: r!.status === 'error',
+				fields: r!.fields
 			}))
 		};
 	}
@@ -728,7 +767,10 @@
 		{
 			dbPick = { url: p.get('db') ?? '', file: null };
 			readsPick = { url: p.get('reads') ?? '', file: null };
-			callsPick = { url: p.get('calls') ?? '', file: null };
+			// `calls` given more than once: each a call set of its own.
+			const callUrls = p.getAll('calls').map((u) => u.trim()).filter(Boolean);
+			callsPick = { url: callUrls[0] ?? '', file: null };
+			moreCallPicks = callUrls.slice(1).map((url) => ({ url, file: null }));
 			covPick = { url: p.get('coverage') ?? '', file: null };
 			datasetUrl = p.get('dataset') ?? '';
 			sampleName = p.get('sample') ?? '';
@@ -779,6 +821,7 @@
 			if (!viaDataset && !pick.file && pick.url.trim()) p.set(name, pick.url.trim());
 			else p.delete(name);
 		}
+		if (!viaDataset) for (const m of moreCallPicks) if (!m.file && m.url.trim()) p.append('calls', m.url.trim());
 		if (sampleName.trim() && (sourceOf(readsPick) || sourceOf(callsPick) || sourceOf(covPick)))
 			p.set('sample', sampleName.trim());
 		else p.delete('sample');
@@ -1436,7 +1479,18 @@
 					>
 				{/if}
 				{@render fileRow({ pick: readsPick, set: (p: Pick) => setPick('reads', p), label: 'Reads', hint: 'GAF-base .gaf.db: the pileup', accept: '.db' })}
-				{@render fileRow({ pick: callsPick, set: (p: Pick) => setPick('calls', p), label: 'Calls', hint: 'VCF (.vcf.gz with .tbi beside it)', accept: '.vcf,.gz,.bgz,.tbi,.csi,.db,.tsv,.txt', multiple: true })}
+				{@render fileRow({ pick: callsPick, set: (p: Pick) => setPick('calls', p), label: 'Calls', hint: 'VCF (.vcf.gz with .tbi beside it)', accept: '.vcf,.gz,.bgz,.tbi,.csi,.db,.tsv,.txt', multiple: true, more: (ps: Pick[]) => (moreCallPicks = [...moreCallPicks, ...ps]) })}
+				{#each moreCallPicks as m, mi (mi)}
+					{@render fileRow({ pick: m, set: (p: Pick) => setMoreCalls(mi, p, true), label: '', hint: 'another caller’s VCF of the same sample', accept: '.vcf,.gz,.bgz,.tbi,.csi', multiple: true, remove: () => setMoreCalls(mi, { url: '', file: null }) })}
+				{/each}
+				{#if isVcf(callsPick) && moreCallPicks.every((m) => !!m.file || !!m.url.trim())}
+					<div class="qp-sample-row">
+						<span class="qp-sample-label"></span>
+						<button class="qp-more" onclick={() => (moreCallPicks = [...moreCallPicks, { url: '', file: null }])} title="A second caller's VCF of the same sample: each call set gets its own rows, and the bar can step through the sites where they differ"
+							>+ Add another call set</button
+						>
+					</div>
+				{/if}
 				{@render fileRow({ pick: covPick, set: (p: Pick) => setPick('cov', p), label: 'Coverage', hint: 'optional .cov.db: depth at any zoom', accept: '.db' })}
 				{@render fileRow({ pick: dbPick, set: (p: Pick) => setPick('db', p), label: 'Graph', hint: 'only if not the HPRC graph above: its .gbz.db', accept: '.db' })}
 				<div class="qp-sample-row">
@@ -1518,14 +1572,14 @@
 	</svg>
 {/snippet}
 
-{#snippet fileRow(row: { pick: Pick; set: (p: Pick) => void; label: string; hint: string; accept: string; multiple?: boolean })}
+{#snippet fileRow(row: { pick: Pick; set: (p: Pick) => void; label: string; hint: string; accept: string; multiple?: boolean; more?: (ps: Pick[]) => void; remove?: () => void })}
 	<div class="qp-sample-row">
 		<span class="qp-sample-label">{row.label}</span>
 		{#if row.pick.file}
 			<span class="qp-sample-file" title={row.pick.file.name}
 				>{row.pick.file.name}{row.pick.index ? ` + ${row.pick.index.name.split('.').pop()}` : ''}</span
 			>
-			<button class="chip" onclick={() => row.set({ url: '', file: null })}>clear</button>
+			<button class="chip" onclick={() => (row.remove ? row.remove() : row.set({ url: '', file: null }))}>clear</button>
 		{:else}
 			<input
 				type="text"
@@ -1543,11 +1597,17 @@
 					accept={row.accept}
 					multiple={row.multiple}
 					onchange={(e) => {
-						// A VCF can come with its index, picked together.
+						// A VCF can come with its index, picked together; several VCFs
+						// picked at once are several call sets, each with the index named after it.
 						const files = [...(e.currentTarget.files ?? [])];
 						const isIndex = (x: File) => /\.(tbi|csi)$/i.test(x.name);
-						const f = files.find((x) => !isIndex(x));
-						if (f) row.set({ url: '', file: f, index: files.find(isIndex) ?? null });
+						const data = files.filter((x) => !isIndex(x));
+						const indexes = files.filter(isIndex);
+						const indexOf = (f: File) =>
+							indexes.find((x) => x.name.replace(/\.(tbi|csi)$/i, '') === f.name) ?? (data.length === 1 ? (indexes[0] ?? null) : null);
+						const picks = data.map((f) => ({ url: '', file: f, index: indexOf(f) }));
+						if (picks[0]) row.set(picks[0]);
+						if (picks.length > 1) row.more?.(picks.slice(1));
 					}}
 				/>
 			</label>

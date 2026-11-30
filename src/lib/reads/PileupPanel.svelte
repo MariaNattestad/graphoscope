@@ -13,6 +13,8 @@
 	export interface PileupStatus {
 		/** Nothing is drawn, and why (or what to do). */
 		message?: string;
+		/** Nothing to draw until the graph is zoomed in or something is selected. */
+		idle?: boolean;
 		/** The stretch of reference in the window, as `contig:start–end`. */
 		region?: string;
 		/** Why the window is less than the stretch asked for. */
@@ -311,6 +313,14 @@
 
 	// The settings gear popover, as in the MSA panel.
 	let settingsOpen = $state(false);
+	/** Where the settings menu opens: beside the gear, raised (over the graph view
+	 *  if need be) until the whole menu fits in the window. */
+	const settingsPos = $derived.by(() => {
+		if (!settingsOpen || !gearWrap) return null;
+		const r = gearWrap.getBoundingClientRect();
+		const top = Math.max(8, Math.min(r.top - 60, window.innerHeight - 640));
+		return { top, left: r.right + 8, maxH: Math.max(220, window.innerHeight - top - 12) };
+	});
 	let gearWrap = $state<HTMLElement>();
 	$effect(() => {
 		if (!settingsOpen) return;
@@ -1031,7 +1041,7 @@
 	let width = $state(800);
 	let height = $state(300);
 	// The MSA's walk rows are tall enough for letters; the pileup's are thin strips.
-	const HAP_H = $derived(walksOnly ? 14 : 8);
+	const HAP_H = $derived(walksOnly ? 14 : 10);
 	const COV_H = $derived(walksOnly ? 0 : 46);
 	const HAP_BREAK = 8;
 	const hapY = (r: number) => r * HAP_H + (hapBreak >= 0 && r >= hapBreak ? HAP_BREAK : 0);
@@ -1483,7 +1493,7 @@
 	const strand = $derived(
 		lightMode
 			? { fwd: '#9db4d6', rev: '#d3a9b8', line: '#94a3b8', del: '#0f172a', ins: '#7c3aed', clip: '#ea580c', alt: '#f59e0b', altText: '#422006' }
-			: { fwd: '#5b7396', rev: '#8a5f70', line: '#64748b', del: '#e2e8f0', ins: '#c084fc', clip: '#fb923c', alt: '#fbbf24', altText: '#422006' }
+			: { fwd: '#5b7396', rev: '#8a5f70', line: '#64748b', del: '#ffffff', ins: '#c084fc', clip: '#fb923c', alt: '#fbbf24', altText: '#422006' }
 	);
 	/** A read where it matches the reference, when reads are colored by that. */
 	const matchFill = $derived(lightMode ? '#c3c8d0' : '#596170');
@@ -1547,7 +1557,11 @@
 			const kind = (c: number) => (!on || on[c] ? 0 : shared && bbCols[c] ? 1 : 2);
 			// A deletion's line is a quarter of the row at most, so a deleted stretch
 			// never reads as a thin read.
-			const delH = Math.max(0.6, Math.min(2, h / 4));
+			// It is whole device pixels on a device pixel, or a thin line between two
+			// is smeared over both and reads as gray.
+			const px = 1 / (window.devicePixelRatio || 1);
+			const delH = Math.max(px, Math.min(2, Math.round(h / 4 / px) * px));
+			const delY = Math.round((y + h / 2 - delH / 2) / px) * px;
 			for (let c = a; c < b; ) {
 				const kd = kind(c);
 				let e = c + 1;
@@ -1558,11 +1572,11 @@
 					ctx.fillStyle = theme.background;
 					ctx.fillRect(x0, y, w, h);
 					ctx.fillStyle = strand.del;
-					ctx.fillRect(x0, y + h / 2 - delH / 2, w, delH);
+					ctx.fillRect(x0, delY, w, delH);
 				} else if (kd === 1) {
 					ctx.fillStyle = shared!;
 					ctx.globalAlpha = alpha;
-					ctx.fillRect(x0, y + h / 2 - delH / 2, w, delH);
+					ctx.fillRect(x0, delY, w, delH);
 					ctx.globalAlpha = 1;
 				} else {
 					ctx.fillStyle = fill;
@@ -2884,7 +2898,7 @@
 			: `The pileup shows reads base by base on up to ${limits.maxMsaColumns.toLocaleString()} bp: zoom the graph in that far, or select a call or a node.`;
 	});
 	const status = $derived.by((): PileupStatus => {
-		if (emptyMessage || !grid) return { message: emptyMessage ?? '' };
+		if (emptyMessage || !grid) return { message: emptyMessage ?? '', idle: !!emptyMessage && usable && !grid?.note };
 		const region =
 			grid.contig && grid.window
 				? `${grid.contig}:${(Math.round(grid.window.start) + 1).toLocaleString()}–${Math.round(grid.window.end).toLocaleString()}`
@@ -2950,9 +2964,9 @@
 					aria-expanded={settingsOpen}
 					onclick={() => (settingsOpen = !settingsOpen)}><Icon name="gear" /></button
 				>
-				{#if settingsOpen}
-					<div class="settings-pop">
-						<SettingsMenu title="Pileup settings" wide={3} style="max-height:{Math.max(220, height - 8)}px">
+				{#if settingsOpen && settingsPos}
+					<div class="settings-pop" style="top:{settingsPos.top}px; left:{settingsPos.left}px">
+						<SettingsMenu title="Pileup settings" wide={walksOnly ? true : 3} style="max-height:{settingsPos.maxH}px">
 							<div class="sm-col">
 							{#if !walksOnly}
 								<SettingsSection title="Read rows">
@@ -2988,6 +3002,11 @@
 									]}
 								/>
 							</SettingsSection>
+							<SettingsSection title="Marks and buttons">
+								<SettingsSwitch label="Legend" sub="The key to the colors, in the corner; it is in the PNG too." bind:checked={legend} />
+								<SettingsSwitch label="Spotlight on the selection" sub="A faint column through the selected call, node or deletion." bind:checked={spotlight} />
+								<SettingsSwitch label="Zoom buttons" sub="Pinch or ⌘/ctrl + scroll zooms without them." bind:checked={zoomButtons} />
+							</SettingsSection>
 							</div>
 							<div class="sm-col">
 							<SettingsSection title={walksOnly ? 'Bases on the walk rows' : 'Bases on reads and walks'}>
@@ -3019,10 +3038,6 @@
 										]}
 									/>
 								</SettingsSection>
-							{/if}
-							</div>
-							<div class="sm-col">
-							{#if !walksOnly}
 								<SettingsSection title="Calls">
 									<SettingsChoice
 										label="Calls"
@@ -3039,6 +3054,10 @@
 										disabled={columns === 'reference'}
 									/>
 								</SettingsSection>
+							{/if}
+							</div>
+							{#if !walksOnly}
+							<div class="sm-col">
 								<SettingsSection title="Reads">
 									<label class="sm-row">
 										<span>Hide reads below MAPQ</span>
@@ -3063,13 +3082,8 @@
 										{/if}
 									</SettingsSection>
 								{/if}
-							{/if}
-							<SettingsSection title="Marks and buttons">
-								<SettingsSwitch label="Legend" sub="The key to the colors, in the corner; it is in the PNG too." bind:checked={legend} />
-								<SettingsSwitch label="Spotlight on the selection" sub="A faint column through the selected call, node or deletion." bind:checked={spotlight} />
-								<SettingsSwitch label="Zoom buttons" sub="Pinch or ⌘/ctrl + scroll zooms without them." bind:checked={zoomButtons} />
-							</SettingsSection>
 							</div>
+							{/if}
 						</SettingsMenu>
 					</div>
 				{/if}
@@ -3149,10 +3163,10 @@
 			<!-- The legend is drawn on the canvas (a PNG has it); its close button is not. -->
 			<button
 				class="legend-x"
-				style="right:10px; bottom:{legendH - 6}px"
+				style="right:11px; bottom:{legendH - 9}px"
 				onclick={() => (legend = false)}
 				aria-label="Hide the legend"
-				title="Hide the legend (back on in the pileup's settings)"><Icon name="close" size={10} /></button
+				title="Hide the legend (back on in the pileup's settings)"><Icon name="close" size={9} /></button
 			>
 		{/if}
 		{#if readsLoading && ok}
@@ -3243,15 +3257,20 @@
 	}
 	.canvas-wrap .legend-x {
 		position: absolute;
-		width: 16px;
-		height: 16px;
+		width: 14px;
+		height: 14px;
 		padding: 0;
 		justify-content: center;
-		border-radius: 50%;
-		background: rgba(148, 163, 184, 0.25);
+		border-radius: 4px;
+		background: transparent;
 		border: 0;
+		opacity: 0.6;
 		cursor: pointer;
 		z-index: 3;
+	}
+	.canvas-wrap .legend-x:hover {
+		opacity: 1;
+		background: rgba(148, 163, 184, 0.3);
 	}
 	/* Why the panel shows nothing, where the drawing would be. */
 	.empty {
@@ -3312,10 +3331,8 @@
 	}
 	/* The settings open beside the rail, over the drawing's left edge. */
 	.settings-pop {
-		position: absolute;
-		left: 40px;
-		top: 4px;
-		z-index: 20;
+		position: fixed;
+		z-index: 40;
 		display: flex;
 	}
 	.loading {

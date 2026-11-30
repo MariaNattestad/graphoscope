@@ -39,6 +39,7 @@
 			class="mode-item"
 			class:active={m.id === mode}
 			data-mode={m.id}
+			title={m.blurb}
 			onclick={() => (mode = m.id)}
 		>
 			<svg class="thumb" viewBox="0 0 64 40" aria-hidden="true">
@@ -197,5 +198,14 @@
 		fill: none;
 		stroke: #3a3f48;
 		stroke-width: 0.8;
+	}
+	/* Two lines of each description, so a family of six fits the menu with no
+	   scrolling; the chosen layout's is whole, and each is its card's tooltip. */
+	.mode-item:not(.active) .blurb {
+		display: -webkit-box;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
 	}
 </style>

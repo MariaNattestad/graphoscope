@@ -14,6 +14,10 @@
 	import { EXAMPLES, exampleHref, type ExampleLocus } from '$lib/examples';
 
 	const both = EXAMPLES.find((e) => e.id === 'hg003')!;
+	// Every hosted file, linked through 42basepairs (which browses and previews
+	// public S3 objects) by its S3 path.
+	const HG003 = 'https://42basepairs.com/browse/s3/graphoscope-data/hprc-v2.1/hg003';
+	const HPRC = 'https://42basepairs.com/browse/s3/human-pangenomics/pangenomes/freeze/release2/minigraph-cactus/v2.1/hprc-v2.1-mc-grch38';
 
 	const TAGS: Record<NonNullable<ExampleLocus['shows']>, string> = {
 		nested: 'inside an insertion',
@@ -302,31 +306,57 @@
 		</thead>
 		<tbody>
 			<tr>
-				<td><code>HG003.gaf.db</code>, <code>HG003.wide.gaf.db</code></td>
+				<td>
+					<a href="{HG003}/HG003.illumina40x.gaf.db"><code>HG003.illumina40x.gaf.db</code></a> (31 GB),
+					<a href="{HG003}/HG003.illumina40x.wide.gaf.db"><code>HG003.illumina40x.wide.gaf.db</code></a> (22 MB)
+				</td>
 				<td><code>gaf2db --ref-free</code> (gbz-base), after <code>graphoscope-index split</code></td>
 				<td>The read pileup</td>
 			</tr>
 			<tr>
-				<td><code>HG003.cov.db</code></td>
+				<td><a href="{HG003}/HG003.cov.db"><code>HG003.cov.db</code></a> (433 MB)</td>
 				<td><code>graphoscope-index coverage</code></td>
 				<td>Depth ribbons on nodes, read counts on links</td>
 			</tr>
 			<tr>
-				<td><code>HG003.vgcall.chr20.gref.vcf.gz</code></td>
+				<td>
+					<a href="{HG003}/HG003.vgcall.chr20.gref.vcf.gz"><code>HG003.vgcall.chr20.gref.vcf.gz</code></a> (8.8 MB), with its
+					<a href="{HG003}/HG003.vgcall.chr20.gref.vcf.gz.tbi"><code>.tbi</code></a>
+				</td>
 				<td><code>vg call</code>, <code>bgzip</code>, <code>tabix</code></td>
 				<td rowspan="2">Calls in the pileup and the call list; in the graph view, a row of the band under the graph (dots on the graph for records on <code>_alt</code> contigs). Graphoscope reads only the records in the window.</td>
 			</tr>
 			<tr>
-				<td><code>HG003.chr20.pangenome_dv.pass.vcf.gz</code></td>
+				<td>
+					<a href="{HG003}/HG003.chr20.pangenome_dv.pass.vcf.gz"><code>HG003.chr20.pangenome_dv.pass.vcf.gz</code></a> (1.5 MB), with its
+					<a href="{HG003}/HG003.chr20.pangenome_dv.pass.vcf.gz.tbi"><code>.tbi</code></a>
+				</td>
 				<td>pangenome-aware DeepVariant 1.10.0, <code>bcftools view -f PASS</code>, <code>tabix</code></td>
 			</tr>
 			<tr>
-				<td>The graph</td>
-				<td>HPRC's own <code>hprc-v2.1-mc-grch38.gbz.db</code>, read from the HPRC bucket</td>
+				<td><a href="{HG003}/dataset.json"><code>dataset.json</code></a></td>
+				<td>Written by hand</td>
+				<td>The manifest that names the files above: what <code>dataset=</code> in a link points at</td>
+			</tr>
+			<tr>
+				<td>The graph: <a href="{HPRC}/hprc-v2.1-mc-grch38.gbz.db"><code>hprc-v2.1-mc-grch38.gbz.db</code></a> (10 GB)</td>
+				<td>HPRC's own, read from <a href={HPRC}>the HPRC bucket</a></td>
 				<td>The picture everything is drawn on</td>
+			</tr>
+			<tr>
+				<td>
+					<a href="{HPRC}/gref/hprc-v2.1-mc-grch38.gref-segs.tsv.gz"><code>hprc-v2.1-mc-grch38.gref-segs.tsv.gz</code></a>
+				</td>
+				<td>HPRC's own gRef segments table</td>
+				<td>Where each <code>_alt</code> contig hangs off the reference, for calls inside insertions</td>
 			</tr>
 		</tbody>
 	</table>
+	<p>
+		The links open each file on <a href="https://42basepairs.com">42basepairs</a>, by its S3 path
+		(<code>s3://graphoscope-data/hprc-v2.1/hg003/</code> and HPRC's
+		<code>s3://human-pangenomics/pangenomes/freeze/release2/minigraph-cactus/v2.1/</code>).
+	</p>
 	<p>
 		The formats, and how to build them for your own sample, are in
 		<a href="{base}/documentation/reads-and-variants">reads and variants</a>.

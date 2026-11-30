@@ -143,7 +143,7 @@ needs):
 | --- | --- | --- |
 | Graph | [GBZ-base](https://github.com/jltsiren/gbz-base) `.gbz.db` of the graph the reads were aligned to, or of a graph that contains it | `gbz2db graph.gbz` |
 | Coverage | Graphoscope coverage track `.cov.db`: reads on every node and across every edge, split by mapping quality | `graphoscope-index coverage -o sample.cov.db sorted.gaf.gz ...` |
-| Calls | A VCF (`.vcf.gz` with its `.tbi`), best a gRef VCF from vg | `bgzip calls.vcf && tabix -p vcf calls.vcf.gz` |
+| Calls | A VCF (`.vcf.gz` with its `.tbi`), best a gRef VCF from vg; several callers' VCFs can be loaded side by side (`calls=` given more than once) | `bgzip calls.vcf && tabix -p vcf calls.vcf.gz` |
 | Reads | GBZ-base **GAF-base** `.gaf.db`, one file or one per contig (`{contig}` in the URL), plus a small companion of wide-spanning reads | `gafsort reads.gaf.gz \| bgzip > sorted.gaf.gz`, `graphoscope-index split -o wide.gaf sorted.gaf.gz > main.gaf`, `gaf2db --ref-free graph.gbz` each, then `graphoscope-index compact *.gaf.db`. From GAM: `vg convert --gam-to-gaf`, or this repo's `crates/tracks` `gam2gaf --gbz graph.gbz reads.gam` where vg isn't installed |
 
 **The reads must be aligned to the graph you view**
@@ -231,7 +231,7 @@ is parsed in your browser and never uploaded.
 - Pick the reference: any walk or path can be the straight axis
 - Every layout, including a force-directed assembly graph view
 - Click a walk row in the pileup to trace it, or straighten it under the reference
-- Graph report: N50, depth, dead ends, components
+- Graph report: N50, depth, dead ends, components (under the counts button on the global rail, with a segment lookup)
 
 | Fruit fly, 16 strains | Assembly graph, no reference |
 |---|---|
@@ -364,12 +364,15 @@ The parsed `Gfa` (from `src/lib/gfa.ts`) drives several views:
   and each builds an index over the graph, so on a large locus the control warns
   before switching — Graphoscope's general rule is to show context by default unless
   it would slow the app, then keep it one switch away with a slow-down warning.
-- **Simplify: On / Off.** *On* is the default and is the query's own
+- **Simplify: On / Auto / Off.** *On* is the default and is the query's own
   simplification (below), with its threshold picked under the control; *Off* is the
   full graph. Each shows how many nodes it went from and to underneath the control.
+  The same choice is a button on the graph's rail, lit while Simplify is on. **Auto**
+  (`autoexpand=1`) keeps Simplify on until fewer than 20 simplified nodes are in view,
+  then draws that stretch node for node.
   A whole uploaded GFA is shown as loaded.
-- **Pileup** — one panel under the graph, switched on and off from the global rail (the
-  lower half of the paired view switch) or with `pileup=1`. It lays out the sequence of every walk base
+- **Pileup** — one panel under the graph, open by default, switched off and on from the global rail (the
+  lower half of the paired view switch) or with `pileup=0`. It lays out the sequence of every walk base
   by base along the graph's own nodes (no alignment is computed: the graph already says
   which bases correspond), across the stretch of reference in view when the
   reference-based graph is zoomed in to 6 kb or less (3 kb on a phone), otherwise
@@ -387,7 +390,7 @@ The parsed `Gfa` (from `src/lib/gfa.ts`) drives several views:
     paired switch that turns each view on or off (`graph=0` leaves the pileup alone, at
     full height), copy link, the one PNG button (the views that are on), the annotation pen (arrows with a
     few words on nodes, deletion arcs and calls; `note=` in the link, and in the PNG) and the theme;
-  - the **graph's rail**, inside its box: Walks, reset view, hover mode, settings, keys.
+  - the **graph's rail**, inside its box: Walks, Simplify on/off, reset view, hover mode, settings, keys.
     **Walks** opens a panel listing every distinct path through the locus with its walk
     count; a click selects a path (the same selection as a clicked walk row of the
     pileup, `haps` in the link), a switch traces the walks through a hovered node, and a
