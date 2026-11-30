@@ -146,6 +146,7 @@
 		flashNonce = 0,
 		glowSegments = null,
 		glowGreenSegments = null,
+		selectedSegments = null,
 		marks = [],
 		sampleDepth = null,
 		sampleLinks = null,
@@ -171,6 +172,7 @@
 		onSelectRefVariant,
 		onReady,
 		onViewRange,
+		onVisibleSegs,
 		showResetButton = true,
 		onViewMoved,
 		nodeTooltip
@@ -260,11 +262,16 @@
 		/** Like {@link glowSegments} but a green halo — nodes that were shown as alt
 		 * before and now appear on the reference walk. */
 		glowGreenSegments?: Set<string> | null;
+		/** Displayed segment ids that are selected: a cyan halo that stays until the
+		 * selection changes (the same cyan the pileup marks its selected node with). */
+		selectedSegments?: Set<string> | null;
 		/** Hands the parent a small API (PNG export + the live node-fill color, so the
 		 * MSA color track can mirror exactly what the graph draws) once mounted. */
 		/** The stretch of reference in view (reference-based layouts only), reported
 		 * as the user pans and zooms; null when there's no reference axis. */
 		onViewRange?: (range: { contig: string; start: number; end: number } | null) => void;
+		/** The nodes with a point on screen, when the view changes; null when there are more than 200. */
+		onVisibleSegs?: (ids: string[] | null) => void;
 		/** Stretches of reference to highlight with a labelled band (`mark=` links). */
 		/** `quiet`: a plain dashed frame with a small label, no fill and no bar on
 		 * the axis (the stretch drawn unsimplified), not a mark the link asked for. */
@@ -284,7 +291,7 @@
 		sampleLinkCounts?: boolean;
 		/** The key to the drawing, in its top right corner (so a PNG has it): what
 		 * node color says, the reference line, and the depth ribbons when there are any. */
-		legend?: { color: { caption: string; stops: string[] | null } | null; backbone: boolean; depth: { typical: number; lowMapq: number } | null } | null;
+		legend?: { color: { caption: string; stops: string[] | null } | null; backbone: boolean; backboneLabel?: string; side?: 'left' | 'right'; depth: { typical: number; lowMapq: number } | null } | null;
 		/** Annotations: an arrow down onto a node, a deletion arc (by its skip key) or a
 		 * call (any of `keys`: call dots and band marks), with a few words over it.
 		 * `approx`: the node itself is not drawn, the arrow is on the nearest one that is (dashed). */
@@ -801,12 +808,16 @@
 		const axisBand = refCoords && refCoords.size > 0 ? AXIS_BAND : 0;
 		const fitH = Math.max(1, height - axisBand - geneBand - vcfBand);
 		const cap = Math.min(8, Number.isFinite(minRowHeight) ? MAX_ROW_PX / minRowHeight : 8);
-		const fill = (fitH * 0.9) / Math.max(1e-6, maxY - minY);
+		// Room above the topmost node for what is drawn around it (a thick depth
+		// ribbon, base tiles, a length label): a share of the height is too little
+		// in a short view, where the top of a tall stack was cut off.
+		const topPad = Math.max(fitH * 0.05, Math.min(26, fitH * 0.2));
+		const fill = (fitH * 0.95 - topPad) / Math.max(1e-6, maxY - minY);
 		const scale = Math.min(fill, cap);
 		// Same framing as the full fit: centered when the content fills the frame.
 		// When the row cap leaves it short, it keeps the full fit's bottom margin
 		// instead of floating up to the middle, so the axis stays where it was.
-		const pan = scale < fill ? fitH * 0.95 - maxY * scale : fitH / 2 - ((minY + maxY) / 2) * scale;
+		const pan = scale < fill ? fitH * 0.95 - maxY * scale : topPad - minY * scale;
 		return { scale, pan };
 	}
 
@@ -1078,17 +1089,17 @@
 		// strands (before the strand loop) so the halo surrounds each node while its own
 		// color still reads on top. Green = a node that was alt before and is now on the
 		// reference walk; neutral = any other newly-fetched node.
-		if ((glowSegments && glowSegments.size) || (glowGreenSegments && glowGreenSegments.size)) {
+		if ((glowSegments && glowSegments.size) || (glowGreenSegments && glowGreenSegments.size) || (selectedSegments && selectedSegments.size)) {
 			ctx.save();
 			ctx.lineJoin = 'round';
 			ctx.lineCap = 'round';
 			ctx.globalAlpha = 1;
-			const halo = (set: Set<string> | null, color: string) => {
+			const halo = (set: Set<string> | null, color: string, extra = 6) => {
 				if (!set) return;
 				ctx.shadowColor = color;
 				ctx.shadowBlur = 18;
 				ctx.strokeStyle = color;
-				ctx.lineWidth = strokeWidth + 6;
+				ctx.lineWidth = strokeWidth + extra;
 				for (const segId of set) {
 					const chain = chainBySeg.get(segId);
 					if (!chain) continue;
@@ -1108,6 +1119,9 @@
 			halo(glowGreenSegments, 'rgba(74, 222, 128, 0.9)');
 			halo(glowSegments, 'rgba(226, 235, 255, 0.85)');
 			halo(glowSegments, 'rgba(226, 235, 255, 0.85)');
+			const selHalo = lightMode ? 'rgba(8, 145, 178, 0.95)' : 'rgba(103, 232, 249, 0.95)';
+			halo(selectedSegments, selHalo, 8);
+			halo(selectedSegments, selHalo, 8);
 			ctx.restore();
 		}
 
@@ -1191,6 +1205,7 @@
 		drawRefCoordLabels(ctx, width, height);
 		drawMarkLabels(ctx, markAnchors, width);
 		reportViewRange(width);
+		reportVisibleSegs(width, height);
 		drawGeneTrack(ctx, width, height);
 		drawRefVariants(ctx, width, height);
 		drawFlash(ctx);
@@ -1272,13 +1287,13 @@
 	// The legends, each in a box of its own in the top right corner: what node color
 	// says (with the reference line), and under it the read depth ribbons. Their
 	// sizes are known ahead, for placing each one's close button over the canvas.
-	const LEGEND_W = 196;
+	const LEGEND_W = 204;
 	const colorLegendH = $derived(legend?.color ? 10 + (1 + (legend.backbone ? 1 : 0)) * 15 : 0);
 	const depthLegendH = $derived(legend?.depth ? 10 + 3 * 15 : 0);
 	const depthLegendY = $derived(8 + (colorLegendH ? colorLegendH + 6 : 0));
 	function drawLegend(ctx: CanvasRenderingContext2D, width: number) {
 		if (!legend) return;
-		const lx = width - LEGEND_W - 8;
+		const lx = legend.side === 'left' ? 8 : width - LEGEND_W - 8;
 		const ink = lightMode ? '#374151' : '#cbd5e1';
 		const sx = lx + 8;
 		const sw = 34;
@@ -1316,7 +1331,7 @@
 			if (legend.backbone) {
 				ctx.fillStyle = lightMode ? '#111827' : BACKBONE_COLOR;
 				ctx.fillRect(sx, y - 1.5, sw, 3);
-				label('reference');
+				label(legend.backboneLabel ?? 'reference');
 			}
 		}
 		if (legend.depth) {
@@ -1821,6 +1836,23 @@
 		return anchors[anchors.length - 1].coord.end;
 	}
 
+	// Tell the parent which nodes are on screen, when that changes (Simplify's auto
+	// mode opens the stretch in view once few enough are).
+	let lastVisibleKey = '';
+	function reportVisibleSegs(width: number, height: number) {
+		if (!onVisibleSegs) return;
+		const ids: string[] = [];
+		for (const segId of chainBySeg.keys()) {
+			const pts = chainScreenPts(segId);
+			if (!pts || !pts.some((m) => m.x >= 0 && m.x <= width && m.y >= 0 && m.y <= height)) continue;
+			if (ids.push(segId) > 200) break;
+		}
+		const key = ids.length > 200 ? '*' : ids.join(',');
+		if (key === lastVisibleKey) return;
+		lastVisibleKey = key;
+		onVisibleSegs(ids.length > 200 ? null : ids);
+	}
+
 	// Tell the parent which stretch of reference is on screen, when it changes.
 	let lastViewRange = '';
 	function reportViewRange(width: number) {
@@ -2098,7 +2130,18 @@
 		ctx.textAlign = 'left';
 		ctx.fillStyle = theme.contigLabel;
 		ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, monospace';
-		ctx.fillText(anchors[0].coord.contig, 8, Math.max(4, toScreenY(anchors[0].y) - 18));
+		{
+			// On a plate of the background: in a narrow view the first length label
+			// is under it, and the two read as one smear.
+			const name = anchors[0].coord.contig;
+			const cy = Math.max(4, toScreenY(anchors[0].y) - 18);
+			const m = ctx.measureText(name);
+			const ink = ctx.fillStyle;
+			ctx.fillStyle = theme.background;
+			ctx.fillRect(4, cy - (m.actualBoundingBoxAscent || 9) - 2, m.width + 8, (m.actualBoundingBoxAscent || 9) + (m.actualBoundingBoxDescent || 2) + 4);
+			ctx.fillStyle = ink;
+			ctx.fillText(name, 8, cy);
+		}
 		ctx.restore();
 	}
 
@@ -2412,10 +2455,9 @@
 		ctx.textBaseline = 'middle';
 		ctx.textAlign = 'left';
 		const nameW = ctx.measureText(name).width;
+		// Opaque: a mark half seen through the name reads as a smudge on it.
 		ctx.fillStyle = bg;
-		ctx.globalAlpha = 0.85;
 		ctx.fillRect(0, top + 1, nameW + 12, VCF_BAND - 1);
-		ctx.globalAlpha = 1;
 		ctx.fillStyle = row.color ?? theme.geneLabel;
 		ctx.fillText(name, 6, y);
 		ctx.restore();
@@ -2695,6 +2737,15 @@
 		ctx.textAlign = 'center';
 		ctx.textBaseline = 'bottom';
 		const placed: { x0: number; y0: number; x1: number; y1: number }[] = [];
+		// The contig's name at the far left of the axis is placed first: a length
+		// label that would sit on it is left out.
+		if (!uniformZoom && refCoords && refCoords.size > 0) {
+			const anchors = buildRefAnchors();
+			if (anchors.length > 0) {
+				const cy = Math.max(4, toScreenY(anchors[0].y) - 18);
+				placed.push({ x0: 0, y0: cy - 12, x1: 14 + anchors[0].coord.contig.length * 7, y1: cy + 5 });
+			}
+		}
 		for (const c of cands) {
 			if (c.x < 0 || c.x > width || c.y < 20 || c.y > height) continue;
 			const w = ctx.measureText(c.text).width + 6;
@@ -2880,6 +2931,7 @@
 		nodeBases;
 		glowSegments;
 		glowGreenSegments;
+		selectedSegments;
 		sampleDepth;
 		sampleLinks;
 		sampleLinkCounts;
@@ -3243,10 +3295,10 @@
 	{/if}
 	<!-- The legends are drawn on the canvas (a PNG has them); their close buttons are not. -->
 	{#if legend?.color && onLegendClose}
-		<button class="legend-x" style="top:10px" onclick={() => onLegendClose?.('color')} aria-label="Hide the node color legend" title="Hide this legend (back on in the graph view's settings)">×</button>
+		<button class="legend-x" style="top:11px; {legend.side === 'left' ? `left:${LEGEND_W - 9}px; right:auto` : ''}" onclick={() => onLegendClose?.('color')} aria-label="Hide the node color legend" title="Hide this legend (back on in the graph view's settings)"><svg viewBox="0 0 10 10" width="8" height="8" aria-hidden="true"><path d="M1.5 1.5 8.5 8.5M8.5 1.5 1.5 8.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none" /></svg></button>
 	{/if}
 	{#if legend?.depth && onLegendClose}
-		<button class="legend-x" style="top:{depthLegendY + 2}px" onclick={() => onLegendClose?.('depth')} aria-label="Hide the read depth legend" title="Hide this legend (back on in the graph view's settings)">×</button>
+		<button class="legend-x" style="top:{depthLegendY + 3}px; {legend.side === 'left' ? `left:${LEGEND_W - 9}px; right:auto` : ''}" onclick={() => onLegendClose?.('depth')} aria-label="Hide the read depth legend" title="Hide this legend (back on in the graph view's settings)"><svg viewBox="0 0 10 10" width="8" height="8" aria-hidden="true"><path d="M1.5 1.5 8.5 8.5M8.5 1.5 1.5 8.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none" /></svg></button>
 	{/if}
 	{#if hoverLabel}
 		<div
@@ -3340,20 +3392,28 @@
 		white-space: nowrap;
 		z-index: 10;
 	}
+	/* A legend's close button: a small x inside its box's top right corner, plain
+	   until the pointer is on it. */
 	.legend-x {
 		position: absolute;
-		right: 10px;
-		width: 16px;
-		height: 16px;
+		right: 11px;
+		width: 14px;
+		height: 14px;
 		padding: 0;
-		line-height: 14px;
-		font-size: 12px;
+		display: flex;
+		align-items: center;
+		justify-content: center;
 		border: 0;
-		border-radius: 50%;
-		background: rgba(148, 163, 184, 0.3);
+		border-radius: 4px;
+		background: transparent;
 		color: inherit;
+		opacity: 0.6;
 		cursor: pointer;
 		z-index: 3;
+	}
+	.legend-x:hover {
+		opacity: 1;
+		background: rgba(148, 163, 184, 0.3);
 	}
 	.tooltip.above {
 		transform: translateY(-100%);

@@ -19,6 +19,7 @@
 		locusLabel,
 		stats = null,
 		reduced = null,
+		fullNodes = 0,
 		fetchInfo = null,
 		querying = false,
 		computing = false,
@@ -34,6 +35,8 @@
 		locusLabel: string;
 		stats?: GfaStats | null;
 		reduced?: ReducedStats | null;
+		/** Simplify off: how many nodes the graph has in full (what is shown). */
+		fullNodes?: number;
 		fetchInfo?: FetchInfo | null;
 		/** A query round-trip is in flight (fetch + parse). */
 		querying?: boolean;
@@ -107,17 +110,35 @@
 					</div>
 				{/if}
 
-				<!-- Counts of the graph on screen. How much simplification removed is
-				     shown under the Simplify control instead, for whichever mode is on. -->
-				<div class="rep-row">
-					<span class="rk">nodes</span>
-					<span class="rv">{pending || !stats ? '' : num(stats.segments)}</span>
-				</div>
+				<!-- Counts of the graph on screen and, beside them, of the same graph
+				     unsimplified: the two are often orders of magnitude apart. -->
+				{#if reduced}
+					<div class="rep-row rep-cols">
+						<span class="rk"></span>
+						<span class="rh">shown</span>
+						<span class="rh">unsimplified</span>
+					</div>
+					<div class="rep-row rep-cols">
+						<span class="rk">nodes</span>
+						<span class="rv">{pending || !stats ? '' : num(stats.segments)}</span>
+						<span class="rv">{pending ? '' : num(reduced.segmentsBefore)}</span>
+					</div>
+					<div class="rep-row rep-cols">
+						<span class="rk">links</span>
+						<span class="rv">{pending || !stats ? '' : num(stats.links)}</span>
+						<span class="rv">{pending ? '' : num(reduced.linksBefore)}</span>
+					</div>
+				{:else}
+					<div class="rep-row">
+						<span class="rk">nodes</span>
+						<span class="rv">{pending || !stats ? '' : num(stats.segments)}{fullNodes && stats && !pending ? ' (unsimplified)' : ''}</span>
+					</div>
 
-				<div class="rep-row">
-					<span class="rk">links</span>
-					<span class="rv">{pending || !stats ? '' : num(stats.links)}</span>
-				</div>
+					<div class="rep-row">
+						<span class="rk">links</span>
+						<span class="rv">{pending || !stats ? '' : num(stats.links)}</span>
+					</div>
+				{/if}
 
 				{#if walkNoun}
 					<div class="rep-row">
@@ -331,6 +352,16 @@
 		color: #1f2430;
 		white-space: nowrap;
 		flex: 0 0 auto;
+	}
+	/* Two counts side by side: what is drawn, and the graph in full. */
+	.rep-cols {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 4.2rem 5.6rem;
+	}
+	.rh {
+		text-align: right;
+		font-size: 0.86em;
+		color: #9aa0aa;
 	}
 	.rep-sep {
 		border-top: 1px solid #f2f2f5;

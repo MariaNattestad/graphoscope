@@ -67,6 +67,7 @@ test.describe('documentation pages', () => {
 		['/documentation', /Graphoscope documentation/],
 		['/documentation/reads-and-variants', /Reads and variants/],
 		['/documentation/hg003', /HG003 on the whole pangenome/],
+		['/documentation/simplify', /How Simplify works/],
 		['/documentation/gfaidx', /Open a gfaidx index/]
 	];
 	for (const [path, heading] of pages) {

@@ -163,6 +163,9 @@ describe('parseParams', () => {
 		expect(views.graph.zoombuttons).toBe(true);
 		expect(views.warnings).toEqual([]);
 		expect(parse('callfilter=big', 'locus').warnings[0]).toMatch(/all, indel, sv or differ/);
+		expect(parse('hover=bubble&autoexpand=1', 'locus').graph.hover).toBe('bubble');
+		expect(parse('hover=bubble&autoexpand=1', 'locus').graph.autoexpand).toBe(true);
+		expect(parse('hover=walk', 'locus').warnings[0]).toMatch(/node or bubble/);
 		// Annotations: an arrow on a node, a deletion arc or a call, with optional words.
 		const noted = parse('note=node:113654158,carries%20it,%20twice&note=call:chr20:63626230&note=del:5%3E9,gone', 'locus');
 		expect(noted.graph.notes).toEqual([

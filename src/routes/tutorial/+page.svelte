@@ -13,8 +13,9 @@
 	const FIRST = 'chr20:61390000-61390900';
 	const DELETION = 'chr20:43643100-43646100';
 	const NESTED = 'chr20:2241100-2241500';
+	const TANGLE = 'SMN1';
 
-	type Check = 'node' | 'zoom' | 'disco' | 'walk' | 'msa' | 'example' | 'pileup' | 'call' | 'group';
+	type Check = 'node' | 'zoom' | 'hoverwalk' | 'walk' | 'detail' | 'off' | 'example' | 'call' | 'record' | 'group';
 	interface Step {
 		title: string;
 		/** Where the frame goes when the step opens; none keeps it where it is. */
@@ -23,69 +24,83 @@
 		todo?: { id: Check; text: string }[];
 	}
 
-	const graphOnly = (locus: string) => `${base}/?ref=grch38&locus=${locus}&genes=0`;
+	const graphOnly = (locus: string) => `${base}/?ref=grch38&locus=${locus}&genes=0&legendside=left`;
 	const withSample = (locus: string, extra = '') =>
-		`${base}/?dataset=${exampleDatasetUrl(ex)}&sample=HG003&ref=grch38&locus=${locus}&pileup=1&genes=0${extra}`;
+		`${base}/?dataset=${exampleDatasetUrl(ex)}&sample=HG003&ref=grch38&locus=${locus}&genes=0&legendside=left${extra}`;
 
+	// Written for someone who knows genomes, reads and VCFs but has not used a
+	// pangenome: each step says what the picture means before what to click.
 	const STEPS: Step[] = [
 		{
-			title: 'A pangenome graph',
+			title: 'A pangenome is a graph',
 			src: graphOnly(FIRST),
 			look: [
-				'The straight line along the bottom is GRCh38, the reference. Everything off it is sequence that some of the 464 haplotype walks of the HPRC pangenome take instead.'
+				'A reference genome is one sequence. A pangenome holds many genomes at once: here, 462 haplotypes from 231 people, with the GRCh38 and CHM13 references (the Human Pangenome Reference Consortium’s v2.1 graph).',
+				'The white line is the GRCh38 reference. Where other genomes differ from it, the graph branches: each loop is sequence that some haplotypes carry and GRCh38 lacks.'
 			],
 			todo: [
-				{ id: 'node', text: 'Click a node to see what it is' },
-				{ id: 'zoom', text: 'Zoom in with scroll or a pinch' },
-				{ id: 'disco', text: 'Open Walks (left of the graph) and play through every path' }
+				{ id: 'node', text: 'Click a node (any piece of the graph): the bar under the graph describes it' },
+				{ id: 'zoom', text: 'Zoom with scroll or a pinch; drag to pan' },
+				{ id: 'hoverwalk', text: 'Hover a row in the panel below: that haplotype’s route lights up in the graph' }
 			]
 		},
 		{
-			title: 'Walks through the graph',
+			title: 'Every genome is a walk',
 			look: [
-				'Each walk is one stretch of a haplotype, and many walks take the same path.',
-				'The pileup lays them out base by base under the graph: one row per distinct path, named by how many walks take it. Hover a node in either view to find it in the other.'
+				'Each genome follows its own route through the graph, called a walk. The panel below lays the walks out base by base: one row per distinct route, labelled with how many walks take it.',
+				'Gray is sequence shared with the reference and gold is sequence off it. The long gold blocks are the big insertion, so the rows show how many genomes carry it, which a single reference cannot.'
+			],
+			todo: [{ id: 'walk', text: 'Click a row to keep its route traced in the graph; click a second one to compare them' }]
+		},
+		{
+			title: 'A complicated region, simplified',
+			src: graphOnly(TANGLE),
+			look: [
+				'This is SMN1, the gene behind spinal muscular atrophy, in a duplicated part of chromosome 5 where genomes differ a great deal. The full graph here has 658 nodes.',
+				'Graphoscope draws 6. Simplify folds variants under 50 bp into the nearest larger allele, so the large structure is easy to read and every haplotype is still a path through the graph.',
+				'The Simplify button, left of the graph, switches it: On, Off, or Auto, which brings back every node of a stretch once the view is zoomed in to fewer than 20 nodes.'
 			],
 			todo: [
-				{ id: 'msa', text: 'Turn the pileup on: the lower half of the paired button, far left' },
-				{ id: 'walk', text: 'Select a path in Walks, or click a walk row in the pileup' }
+				{ id: 'off', text: 'Open Simplify and choose Off: all 658 nodes are drawn' },
+				{ id: 'detail', text: 'Choose Auto, then zoom in on the bubble until its small variants appear' }
 			]
 		},
 		{
-			title: 'Add a sample’s reads and variants',
+			title: 'Add a person’s sequencing data',
 			look: [
-				'Graphoscope can draw one person’s sequencing reads and variant calls over the graph.',
-				'Open the menu at the top (the locus box) and choose the HG003 example: 40× Illumina reads, with calls from vg call and pangenome-aware DeepVariant.'
+				'So far this was the pangenome alone. Its main use is as a better reference for one person’s data: a read aligned to the graph can lie on the allele that person carries, where a linear reference offers only GRCh38.',
+				'Open the menu at the top (in the middle of the purple banner) and choose HG003 under Reads and variants: 40× Illumina reads of a Genome in a Bottle sample, with calls from two variant callers.'
 			],
-			todo: [{ id: 'example', text: 'Load the HG003 example from the top menu' }]
+			todo: [{ id: 'example', text: 'Load the HG003 example from the menu at the top' }]
 		},
 		{
-			title: 'Reads and calls on a deletion',
+			title: 'One deletion, three kinds of evidence',
 			src: withSample(DELETION),
 			look: [
-				'A simpler place to start: the arc skips 2,724 bp of the reference, a deletion that 52 walks carry.',
-				'HG003’s reads take the arc on both copies, so depth drops to nothing over the deleted stretch.',
-				'Each caller has its own row under the graph and in the pileup. A whole dot means both copies; a half dot, one.'
+				'This is HG003 at a 2,724 bp deletion, with three kinds of evidence in one picture.',
+				'The graph: the arc that skips the reference is a route 52 pangenome walks take, so the deletion is known and common.',
+				'The reads: the teal ribbon is read depth. It follows the arc and is empty over the deleted stretch, so HG003 has the deletion on both copies.',
+				'The calls: the dots under the graph, one row per caller. A whole dot is homozygous, a half dot heterozygous.'
 			],
 			todo: [
-				{ id: 'pileup', text: 'Open the pileup (it opens by itself; its switch is far left)' },
-				{ id: 'call', text: 'Click a call, then Details for the rest' }
+				{ id: 'call', text: 'Click a call under the graph: the bar names it and the panel goes to it' },
+				{ id: 'record', text: 'Click Details in the bar to read its VCF record from each caller' }
 			]
 		},
 		{
-			title: 'Sort reads by the walk they fit',
+			title: 'Which version does each read fit?',
 			src: withSample(NESTED, '&bases=0'),
 			look: [
-				'A big insertion with another insertion inside it. The rows at the top of the pileup are the distinct walks here, most common first.',
-				'Click two of them: the reads split into groups by which walk each is closest to.'
+				'Here one insertion sits inside another, so the pangenome has several versions of this stretch: the rows at the top of the panel, most common first.',
+				'A person carries at most two. With two rows picked, the reads are sorted by the version each one matches best, which shows which of them HG003 has.'
 			],
-			todo: [{ id: 'group', text: 'Click two walk rows to group the reads' }]
+			todo: [{ id: 'group', text: 'Click two of the rows at the top of the panel to sort the reads' }]
 		},
 		{
-			title: 'Your turn',
+			title: 'Next: any locus, any sample',
 			look: [
-				'Type any chr20 locus or a gene in the box at the top: the reads cover the whole genome, the calls chr20.',
-				'Bring your own graph, reads and calls from the same menu.'
+				'Type a gene or a region in the box at the top. The pangenome and the HG003 reads cover the whole genome; the HG003 calls cover chr20.',
+				'For another sample, choose Your own files in the same menu: reads aligned to the graph, and one or more VCFs of calls.'
 			]
 		}
 	];
@@ -94,7 +109,7 @@
 	const step = $derived(STEPS[i]);
 	let src = $state(STEPS[0].src!);
 	let collapsed = $state(false);
-	let done = $state<Record<Check, boolean>>({ node: false, zoom: false, disco: false, walk: false, msa: false, example: false, pileup: false, call: false, group: false });
+	let done = $state<Record<Check, boolean>>({ node: false, zoom: false, hoverwalk: false, walk: false, detail: false, off: false, example: false, call: false, record: false, group: false });
 	let frame: HTMLIFrameElement | undefined = $state();
 
 	function goto(k: number) {
@@ -127,11 +142,15 @@
 		if (q.get('select')) next.node = true;
 		if (q.get('range')) next.zoom = true;
 		if (q.get('pin') || (q.get('haps') ?? '').split(',').some((k) => k && k !== '#ref')) next.walk = true;
-		if (q.get('pileup') === '1' || q.get('msa') === '1') next.msa = true;
-		if (doc.querySelector('button[aria-label="Disco-walks"][aria-pressed="true"]')) next.disco = true;
+		// A walk row was hovered in the panel (the app marks its page once it has been).
+		if (doc.documentElement.dataset.walkHover) next.hoverwalk = true;
+		// Auto has opened a stretch: more nodes are drawn than the simplified graph has.
+		const drawn = Number((doc.querySelector('.gr-counts b')?.textContent ?? '').replace(/\D/g, ''));
+		if (q.get('locus') === TANGLE && q.get('simplify') !== 'off' && q.get('autoexpand') === '1' && q.get('range') && drawn > 20) next.detail = true;
+		if (q.get('locus') === TANGLE && q.get('simplify') === 'off') next.off = true;
 		if ((q.get('dataset') ?? '').includes('/hg003/')) next.example = true;
-		if (doc.querySelector('button[aria-label="Pileup"][aria-pressed="true"]')) next.pileup = true;
 		if ([...doc.querySelectorAll('.sb-k')].some((t) => t.textContent?.trim() === 'call')) next.call = true;
+		if (doc.querySelector('.sb-details .rec')) next.record = true;
 		if ((q.get('haps') ?? '').split(',').filter((k) => k && k !== '#ref').length >= 2) next.group = true;
 		if (Object.keys(next).some((k) => next[k as Check] !== done[k as Check])) done = next;
 	}
@@ -165,7 +184,7 @@
 		}
 	});
 	function startOver() {
-		done = { node: false, zoom: false, disco: false, walk: false, msa: false, example: false, pileup: false, call: false, group: false };
+		done = { node: false, zoom: false, hoverwalk: false, walk: false, detail: false, off: false, example: false, call: false, record: false, group: false };
 		goto(0);
 	}
 
@@ -177,7 +196,7 @@
 	<title>{pageTitle('Tutorial · Graphoscope')}</title>
 	<meta
 		name="description"
-		content="A short guided tour of Graphoscope: insertions and deletions in the HPRC pangenome graph and its haplotype walks, then one person's reads and two callers' variant calls on a deletion, and sorting reads by the walk they fit."
+		content="A guided tour of Graphoscope for people new to pangenomes: what the graph and its haplotype walks show, how a complicated region is simplified, then one person's reads and variant calls on a deletion, and sorting reads by the version they fit."
 	/>
 </svelte:head>
 

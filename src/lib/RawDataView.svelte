@@ -100,10 +100,10 @@
 				: `Walks (${(allWalksLoaded ? walksToShow.length : walkCount).toLocaleString()})`}</button
 		>
 		<button class:active={tab === 'segments'} onclick={() => (tab = 'segments')}
-			>Segments ({gfa.segments.size})</button
+			>Segments ({gfa.segments.size.toLocaleString()}{gfa.reduced ? ` simplified, ${gfa.reduced.segmentsBefore.toLocaleString()} in full` : ''})</button
 		>
 		<button class:active={tab === 'links'} onclick={() => (tab = 'links')}
-			>Links ({gfa.links.length})</button
+			>Links ({gfa.links.length.toLocaleString()}{gfa.reduced ? ` simplified, ${gfa.reduced.linksBefore.toLocaleString()} in full` : ''})</button
 		>
 		<button class:active={tab === 'raw'} onclick={() => (tab = 'raw')}>GFA text</button>
 		<span class="spacer"></span>
