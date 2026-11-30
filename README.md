@@ -20,10 +20,10 @@ with fewer copies than CHM13 skip whole units.*
 ### Simplify a tangle into its structure
 
 Real loci are dense. Reference-guided simplification pops small variants and
-merges unbranching runs, so the large-scale structure shows. At C4A and C4B, 4,007
-nodes become 25.
+merges unbranching runs, so the large-scale structure shows. At C4A and C4B, 4,990
+nodes become 29.
 
-| Simplify off: 4,007 nodes | Simplify on: 25 nodes |
+| Simplify off: 4,990 nodes | Simplify on: 29 nodes |
 |---|---|
 | ![C4A and C4B with simplification off](docs/images/c4-simplify-off.png) | ![C4A and C4B with simplification on](docs/images/c4-simplify-on.png) |
 
@@ -34,10 +34,9 @@ the published arrangements.
 
 ### Trace individual haplotypes
 
-![Hovering one MLPH node traces the single haplotype that carries it](docs/images/trace-walk.png)
+![An insertion on chr20 with the 49 walks through it traced](docs/images/trace-walk.png)
 
-Hover a node to trace every walk through it, each in its own color. This MLPH
-node is carried by one haplotype, whose walk runs the outer ring. The disco-walks button left of
+Hover a node to trace every walk through it, each in its own color. This 689 bp insertion on chr20 is carried by 49 walks, traced here around its loop and along the reference (`hover=walks` in a link). The disco-walks button left of
 the graph flashes many haplotype walks in rapid succession.
 
 ### Inspect bubbles

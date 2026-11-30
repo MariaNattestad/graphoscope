@@ -73,11 +73,11 @@
 	<div class="pair">
 		<figure>
 			<img src="{base}/about/c4-simplify-off.png" alt="C4A and C4B with Simplify off" />
-			<figcaption>C4A and C4B, Simplify off: 4,007 nodes</figcaption>
+			<figcaption>C4A and C4B, Simplify off: 4,990 nodes</figcaption>
 		</figure>
 		<figure>
 			<img src="{base}/about/c4-simplify-on.png" alt="C4A and C4B with Simplify on" />
-			<figcaption>Simplify on: 25 nodes</figcaption>
+			<figcaption>Simplify on: 29 nodes</figcaption>
 		</figure>
 	</div>
 

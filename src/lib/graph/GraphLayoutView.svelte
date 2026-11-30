@@ -416,7 +416,7 @@
 	// on a large locus they carry a slow-down warning (see hoverModeHeavy). This is
 	// Graphoscope's general rule: show context by default unless it slows the app, and
 	// then keep it one switch away with a warning.
-	let hoverMode = $state<'info' | 'bubble' | 'walk'>(untrack(() => (initialView.hover === 'bubble' ? 'bubble' : 'info')));
+	let hoverMode = $state<'info' | 'bubble' | 'walk'>(untrack(() => (initialView.hover === 'bubble' ? 'bubble' : initialView.hover === 'walks' ? 'walk' : 'info')));
 	// The strand currently under the pointer (reported by the canvas), which drives
 	// the two hover modes. Independent of `selected` (a click), so highlighting
 	// follows the pointer without pinning an inspector open.
@@ -2749,7 +2749,7 @@
 			graph: graphOpen ? null : '0',
 			details: detailsOpen ? '1' : null,
 			callfilter: callFilter === 'all' ? null : callFilter,
-			hover: hoverMode === 'bubble' ? 'bubble' : null,
+			hover: hoverMode === 'bubble' ? 'bubble' : hoverMode === 'walk' ? 'walks' : null,
 			zoombuttons: pileupZoomButtons ? '1' : null,
 			spotlight: pileupSpotlight ? null : '0',
 			autoexpand: simplifyAuto ? '1' : null,
