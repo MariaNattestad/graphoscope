@@ -37,8 +37,8 @@ the published arrangements.
 ![Hovering one MLPH node traces the single haplotype that carries it](docs/images/trace-walk.png)
 
 Hover a node to trace every walk through it, each in its own color. This MLPH
-node is carried by one haplotype, whose walk runs the outer ring. The 🪩 button over
-the graph ("disco-walks") flashes many haplotype walks in rapid succession.
+node is carried by one haplotype, whose walk runs the outer ring. The disco-walks button left of
+the graph flashes many haplotype walks in rapid succession.
 
 ### Inspect bubbles
 
@@ -310,7 +310,7 @@ The parsed `Gfa` (from `src/lib/gfa.ts`) drives several views:
   read from UCSC bigBed over HTTP range requests) sits under the backbone on the
   same reference axis.
 
-  A **node inspector** control (None / Info / Bubbles / Walks) turns the graph
+  A **node inspector** control (Info / Bubbles / Walks) turns the graph
   itself into the quantitative view — the default, *Info*, is a plain tooltip
   with click-to-inspect, and two richer modes are one switch away:
   - **Bubbles** — a *bubble* is anything that departs from the reference and
@@ -338,14 +338,14 @@ The parsed `Gfa` (from `src/lib/gfa.ts`) drives several views:
   The walks live in the **pileup** (below): every distinct path through the window is a
   row named by how many walks take it, most common first. Click a row to trace it in the
   graph (the trace is pinned, listed over the graph and kept in the link as `pin=`);
-  right-click it to **straighten** it (📐), a layout mode that pins that one walk's
+  right-click it to **straighten** it, a layout mode that pins that one walk's
   off-reference segments to a single horizontal track a clear gap *below* the reference,
   laid out left-to-right in walk order so its alt alleles read as a second genome-browser
   track anchored near the reference nodes they branch from. The bubbles hanging directly
   off that walk get permission to settle down beside the track (a bounded BFS through
   non-backbone neighbors, exempt from the usual "stay above the line" push), while every
   unrelated bubble keeps force-relaxing above the reference (`straightenPath` in
-  `forceLayout.ts`). The 🪩 button over the graph is **disco-walks**: it spotlights every
+  `forceLayout.ts`). The **disco-walks** button left of the graph: it spotlights every
   walk in turn. Straightening and disco-walks compose: straighten by one walk, then start
   disco to watch every other walk blink through that fixed arrangement. The walks live
   only in the full (unsimplified) graph, loaded when the pileup or disco asks for it. On
@@ -374,11 +374,11 @@ The parsed `Gfa` (from `src/lib/gfa.ts`) drives several views:
   the simplified nodes that hold them. With no sample it shows every distinct walk as a
   row (most common first, named by how many walks take it); with a sample, the reads and
   calls go under the walks that matter (the most common and those the reads fit), or
-  under every walk with **Walk rows: All** in its ⚙ menu.
+  under every walk with **Walk rows: All** in its settings menu.
 - **The side panel** has two tabs: **Inspect** (the node inspector) and **Sample** (the
   sample's reads, call sets and calls; a clicked call opens under the list). The view's
-  own buttons sit over the graph: 🪩 disco-walks, ⟲ reset view, ? keys, 🔗 copy link,
-  ☀ light mode, 📷 export and ⚙. The graph's ⚙ menu and the pileup's are the same
+  own buttons sit in a column left of the graph, never over it: disco-walks, reset view, keys, copy link,
+  light mode, export and settings (SVG icons, `src/lib/Icon.svelte`). The graph's settings menu and the pileup's are the same
   component (`src/lib/settings/`): sections of segmented choices and switches, a line
   under each.
 - **Assembly graph** layout (`src/lib/graph/assemblyLayout.ts`, under
@@ -465,7 +465,7 @@ A query is a shareable link: `ref` (`grch38` or `chm13`), `locus` (a gene symbol
 `contig:start-end` on that reference) and optional `context` (bp past the locus that
 haplotypes are followed, default `1000`; see [How it works](#how-it-works)). The view is in
 the link too (layout, theme, zoom, selection, marks, the pileup's settings and more): the
-address bar is rewritten as you change the view, the 🔗 button over the graph copies it, and
+address bar is rewritten as you change the view, the copy-link button left of the graph copies it, and
 exported PNGs embed it as a `Source` text chunk. Unknown parameters and values that don't
 parse are listed in a banner rather than dropped silently.
 

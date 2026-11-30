@@ -97,7 +97,7 @@ async function sweepCanvas(page: Page) {
 export async function exerciseGraphView(page: Page) {
 	await waitForLayout(page);
 	const modes = page.getByRole('radiogroup', { name: 'Node inspector mode' });
-	for (const mode of ['Info', 'Bubbles', 'Walks', 'None']) {
+	for (const mode of ['Info', 'Bubbles', 'Walks']) {
 		await modes.getByRole('radio', { name: mode }).click();
 		await sweepCanvas(page);
 	}

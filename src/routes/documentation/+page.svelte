@@ -99,8 +99,8 @@
 				</figure>
 				<p>
 					Hover a node to trace every walk through it, each in its own color. This MLPH node is
-					carried by one haplotype, whose walk runs the outer ring. The 🪩 button over the graph
-					("disco-walks") flashes many haplotype walks in rapid succession.
+					carried by one haplotype, whose walk runs the outer ring. The disco-walks button left of the
+					graph flashes many haplotype walks in rapid succession.
 				</p>
 			</div>
 

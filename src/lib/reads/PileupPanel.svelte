@@ -18,6 +18,7 @@
 	import { blockEdges, placeAllele, placeRecordAllele, type AllelePlacement, type TrackBlock } from './genotypeTrack';
 	import { revcomp } from './model';
 	import SettingsMenu from '../settings/SettingsMenu.svelte';
+	import Icon from '../Icon.svelte';
 	import SettingsSection from '../settings/SettingsSection.svelte';
 	import SettingsChoice from '../settings/SettingsChoice.svelte';
 	import SettingsSwitch from '../settings/SettingsSwitch.svelte';
@@ -2689,7 +2690,7 @@
 					>Reference-centric</button
 				>
 				{#if onMatchGraph && !fullscreen}
-					<button onclick={onMatchGraph} title="Move the pileup to the stretch the graph view shows. It stays put when the graph is panned or zoomed.">⌖ Graph view</button>
+					<button onclick={onMatchGraph} title="Move the pileup to the stretch the graph view shows. It stays put when the graph is panned or zoomed."><Icon name="target" size={13} />Graph view</button>
 				{/if}
 			{:else if ok}
 				{#if readColor === 'ref'}
@@ -2730,7 +2731,7 @@
 					<button onclick={() => (picked = [])} title="Compare the reads to the reference again, in one group">Clear haplotype picks</button>
 				{/if}
 				{#if onMatchGraph && !fullscreen}
-					<button onclick={onMatchGraph} title="Move the pileup to the stretch the graph view shows. It stays put when the graph is panned or zoomed.">⌖ Graph view</button>
+					<button onclick={onMatchGraph} title="Move the pileup to the stretch the graph view shows. It stays put when the graph is panned or zoomed."><Icon name="target" size={13} />Graph view</button>
 				{/if}
 			{/if}
 			{#if onExport}
@@ -2740,13 +2741,13 @@
 					title={fullscreen
 						? 'Download this pileup as a high-resolution PNG (the link to this view is embedded in the file)'
 						: 'Download the graph view and this pileup as one high-resolution PNG (the link to this view is embedded in the file)'}
-					aria-label="Export PNG"><svg class="cam" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" /><circle cx="12" cy="13" r="3" /></svg></button
+					aria-label="Export PNG"><Icon name="camera" size={14} /></button
 				>
 			{/if}
 			<button
 				onclick={() => (fullscreen = !fullscreen)}
 				title={fullscreen ? 'Leave full screen (Esc)' : 'Full screen'}
-				aria-label={fullscreen ? 'Leave full screen' : 'Full screen'}>{fullscreen ? '⤡' : '⤢'}</button
+				aria-label={fullscreen ? 'Leave full screen' : 'Full screen'}><Icon name={fullscreen ? 'minimize' : 'maximize'} size={14} /></button
 			>
 			<div class="gear-wrap" bind:this={gearWrap}>
 				<button
@@ -2755,7 +2756,7 @@
 					title="Pileup settings"
 					aria-label="Pileup settings"
 					aria-expanded={settingsOpen}
-					onclick={() => (settingsOpen = !settingsOpen)}>⚙</button
+					onclick={() => (settingsOpen = !settingsOpen)}><Icon name="gear" size={15} /></button
 				>
 				{#if settingsOpen}
 					<div class="settings-pop">
@@ -2867,7 +2868,7 @@
 					</div>
 				{/if}
 			</div>
-			{#if onClose}<button class="close" title="Close the pileup" onclick={onClose}>✕</button>{/if}
+			{#if onClose}<button class="close" title="Close the pileup" aria-label="Close the pileup" onclick={onClose}><Icon name="close" size={14} /></button>{/if}
 		</div>
 	</header>
 	<div class="canvas-wrap" bind:this={wrapEl}>
@@ -2911,7 +2912,7 @@
 							onclick={() => {
 								if (menu) onWalkStraighten?.(menu.row.key);
 								menu = null;
-							}}>📐 {straightenKey === menu.row.key ? 'Stop straightening this walk' : 'Straighten this walk in the graph'}</button
+							}}><Icon name="straighten" size={14} />{straightenKey === menu.row.key ? 'Stop straightening this walk' : 'Straighten this walk in the graph'}</button
 						>
 					{/if}
 				{/if}
@@ -3051,6 +3052,9 @@
 		border-color: rgba(15, 23, 42, 0.4);
 	}
 	button {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.3rem;
 		font: inherit;
 		font-size: 0.72rem;
 		color: inherit;
@@ -3076,7 +3080,7 @@
 		background: #fff;
 	}
 	.menu button {
-		display: block;
+		display: flex;
 		width: 100%;
 		text-align: left;
 		font-size: 0.78rem;
@@ -3096,7 +3100,7 @@
 		align-items: center;
 	}
 	.gear {
-		padding: 0.08rem 0.35rem;
+		padding: 0.1rem 0.3rem;
 	}
 	.gear.active {
 		background: rgba(148, 163, 184, 0.3);

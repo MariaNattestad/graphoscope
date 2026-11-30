@@ -33,12 +33,12 @@
 			src: graphOnly(FIRST),
 			look: [
 				'The straight line along the bottom is GRCh38, the reference. Everything off it is sequence that some of the 464 haplotype walks of the HPRC pangenome take instead.',
-				'Loops are insertions and the low arcs over the line are deletions: here a 106 bp repeat unit is gained or lost, and 49 of the walks carry 795 bp more. Color says how many walks go through a node (its legend is in the graph’s ⚙ menu).'
+				'Loops are insertions and the low arcs over the line are deletions: here a 106 bp repeat unit is gained or lost, and 49 of the walks carry 795 bp more. Color says how many walks go through a node (its legend is in the graph’s settings menu).'
 			],
 			todo: [
 				{ id: 'node', text: 'Click a node to inspect it' },
 				{ id: 'zoom', text: 'Zoom in with scroll or a pinch' },
-				{ id: 'disco', text: 'Play 🪩 disco-walks (a button over the graph)' }
+				{ id: 'disco', text: 'Play disco-walks (the mirror-ball button left of the graph)' }
 			]
 		},
 		{

@@ -51,6 +51,7 @@
 	import { buildCoverageTrack } from '../reads/tracks';
 	import type { CanvasCall } from './GraphCanvas.svelte';
 	import QueryReport from './QueryReport.svelte';
+	import Icon from '../Icon.svelte';
 	import SettingsMenu from '../settings/SettingsMenu.svelte';
 	import SettingsSection from '../settings/SettingsSection.svelte';
 	import SettingsChoice from '../settings/SettingsChoice.svelte';
@@ -398,7 +399,7 @@
 	// on a large locus they carry a slow-down warning (see hoverModeHeavy). This is
 	// Graphoscope's general rule: show context by default unless it slows the app, and
 	// then keep it one switch away with a warning.
-	let hoverMode = $state<'none' | 'info' | 'bubble' | 'walk'>('info');
+	let hoverMode = $state<'info' | 'bubble' | 'walk'>('info');
 	// The strand currently under the pointer (reported by the canvas), which drives
 	// the two hover modes. Independent of `selected` (a click), so highlighting
 	// follows the pointer without pinning an inspector open.
@@ -422,9 +423,10 @@
 	let graphSettingsPop = $state<HTMLElement>();
 	const graphSettingsPos = $derived.by(() => {
 		if (!graphSettingsOpen || !graphGearBtn) return null;
+		// Beside the button column, over the drawing's left edge.
 		const r = graphGearBtn.getBoundingClientRect();
-		const top = r.bottom + 6;
-		return { top, right: Math.max(8, window.innerWidth - r.right), maxH: Math.max(240, window.innerHeight - top - 12) };
+		const top = Math.max(8, Math.min(r.top, window.innerHeight - 260));
+		return { top, left: r.right + 8, maxH: Math.max(240, window.innerHeight - top - 12) };
 	});
 	$effect(() => {
 		if (!graphSettingsOpen) return;
@@ -455,7 +457,7 @@
 	// tab is the one showing.
 	$effect(() => {
 		const call = selectedCallKey ?? selectedVariantKey;
-		const subject = call ?? (hoverMode !== 'none' ? selected : null) ?? selectedFeature ?? selectedSkip ?? selectedExit;
+		const subject = call ?? selected ?? selectedFeature ?? selectedSkip ?? selectedExit;
 		if (subject == null || untrack(() => inspectorDismissed)) return;
 		untrack(() => {
 			if (call != null && sideTab === 'sample') return;
@@ -2827,13 +2829,6 @@
 				<span class="group-title">Node inspector</span>
 				<div class="seg" role="radiogroup" aria-label="Node inspector mode">
 					<button
-						class:active={hoverMode === 'none'}
-						role="radio"
-						aria-checked={hoverMode === 'none'}
-						onclick={() => (hoverMode = 'none')}
-						title="Don't open the inspector on click — click node to node to switch the MSA view without the box popping up.">None</button
-					>
-					<button
 						class:active={hoverMode === 'info'}
 						role="radio"
 						aria-checked={hoverMode === 'info'}
@@ -2857,9 +2852,7 @@
 						>Walks</button
 					>
 				</div>
-				{#if hoverMode === 'none'}
-					<span class="switch-sub">no inspector on click · MSA still switches</span>
-				{:else if hoverMode === 'info'}
+				{#if hoverMode === 'info'}
 					<span class="switch-sub">{adapted.keptSegments.toLocaleString()} node{adapted.keptSegments === 1 ? '' : 's'}</span>
 				{:else if hoverMode === 'bubble'}
 					{#if bubbleModel}
@@ -2911,7 +2904,7 @@
 			<div
 				class="graph-settings-pop"
 				bind:this={graphSettingsPop}
-				style="top:{graphSettingsPos.top}px; right:{graphSettingsPos.right}px"
+				style="top:{graphSettingsPos.top}px; left:{graphSettingsPos.left}px"
 			>
 				<SettingsMenu title="Graph view settings" style="max-height:{graphSettingsPos.maxH}px">
 					{@render graphSettings()}
@@ -3162,7 +3155,7 @@
 			</SettingsSection>
 			{/snippet}
 			<div class="stage" class:msa-open={pileupOpen}>
-				<div class="graph-tools">
+				<div class="graph-tools" class:light={lightMode}>
 					{#if showDiscoButton}
 						<button
 							class="gt-btn"
@@ -3174,7 +3167,7 @@
 								: 'Disco-walks: spotlight every walk in turn, tracing each one through the graph'}
 							aria-label="Disco-walks"
 							aria-pressed={disco}
-							>🪩{#if discoLoading || pendingDisco}<span class="gt-txt">loading…</span>{:else if disco}<span class="gt-txt"
+							><Icon name="disco" />{#if discoLoading || pendingDisco}<span class="gt-txt">loading…</span>{:else if disco}<span class="gt-txt"
 									>{(discoIndex % Math.max(1, discoWalks.length)) + 1}/{discoWalks.length}</span
 								>{/if}</button
 						>
@@ -3185,18 +3178,23 @@
 							class:armed={viewMoved}
 							onclick={() => canvasApi?.resetView()}
 							title="Reset the view to the whole locus"
-							aria-label="Reset view">⟲</button
+							aria-label="Reset view"><Icon name="reset" /></button
 						>
-						<button
-							class="gt-btn gt-help"
-							title={`Scroll: pan · ⌘/ctrl + scroll or pinch: zoom${referenceFree ? '' : ' · add ⌥/alt: zoom height only'} · click a node to inspect it`}
-							aria-label="How to move about the graph">?</button
-						>
+						<div class="gt-help-wrap">
+							<button class="gt-btn gt-help" aria-label="How to move about the graph" aria-describedby="graph-keys"><Icon name="help" /></button>
+							<div class="keys-pop" id="graph-keys" role="tooltip">
+								<b>Moving about the graph</b>
+								<span>scroll</span><span>pan</span>
+								<span>⌘/ctrl + scroll · pinch</span><span>zoom</span>
+								{#if !referenceFree}<span>add ⌥/alt</span><span>zoom height only</span>{/if}
+								<span>click a node</span><span>inspect it</span>
+							</div>
+						</div>
 						<button
 							class="gt-btn"
 							onclick={copyLink}
 							title="Copy a link that reopens exactly this view: query, layout, theme, zoom, selection and marks"
-							aria-label="Copy link to this view">{linkCopied ? '✓' : '🔗'}</button
+							aria-label="Copy link to this view"><Icon name={linkCopied ? 'check' : 'link'} /></button
 						>
 						<button
 							class="gt-btn"
@@ -3204,20 +3202,22 @@
 							onclick={() => (lightMode = !lightMode)}
 							title={lightMode ? 'Dark background' : 'Light mode: a white background for figures'}
 							aria-label="Light mode"
-							aria-pressed={lightMode}>{lightMode ? '☾' : '☀'}</button
+							aria-pressed={lightMode}><Icon name={lightMode ? 'moon' : 'sun'} /></button
 						>
 					{/if}
-					<button class="gt-btn" onclick={() => exportImage()} title="Download the graph view, and the read pileup when it is open, as a high-resolution PNG (the link to this view is embedded in the file)" aria-label="Export PNG"><svg class="cam" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" /><circle cx="12" cy="13" r="3" /></svg></button>
+					<button class="gt-btn" onclick={() => exportImage()} title="Download the graph view, and the read pileup when it is open, as a high-resolution PNG (the link to this view is embedded in the file)" aria-label="Export PNG"><Icon name="camera" /></button>
 					<button
-						class="gt-btn"
+						class="gt-btn gt-gear"
 						class:active={graphSettingsOpen}
 						bind:this={graphGearBtn}
 						onclick={() => (graphSettingsOpen = !graphSettingsOpen)}
 						title="Graph view settings: simplify, layout, color, read depth, genes, exits, length labels, bases"
 						aria-label="Graph view settings"
-						aria-expanded={graphSettingsOpen}>⚙</button
+						aria-expanded={graphSettingsOpen}><Icon name="gear" /></button
 					>
 				</div>
+				<!-- The drawing itself, beside the button column: nothing covers it but its own badges. -->
+				<div class="graph-draw">
 				{#if displayLayout}
 					<GraphCanvas
 						layout={displayLayout}
@@ -3384,7 +3384,7 @@
 				     supersedes the pinned comparison set. -->
 				{#if straightenKey}
 					<div class="straight-badge">
-						📐 <b>{straightenLabel}</b> straightened
+						<Icon name="straighten" size={14} /> <b>{straightenLabel}</b> straightened
 						<button class="tb-close" onclick={() => (straightenKey = null)} aria-label="Stop straightening" title="Stop straightening">×</button>
 					</div>
 				{/if}
@@ -3409,6 +3409,7 @@
 						{/if}
 					</div>
 				{/if}
+				</div>
 			</div>
 
 			{#if pileupOpen}
@@ -3537,7 +3538,7 @@
 				{@render callInspectors()}
 				{#if (selectedCall || selectedVariant) && !inspectorDismissed}
 					<!-- the call card above -->
-				{:else if selected && !inspectorDismissed && hoverMode !== 'none'}
+				{:else if selected && !inspectorDismissed}
 					<div class="inspector">
 						<div class="insp-head">
 							<span class="insp-title">Node</span>
@@ -3550,7 +3551,7 @@
 									aria-expanded={nodeFieldsOpen}
 									title="Choose which fields to show about a node"
 								>
-									⚙
+									<Icon name="gear" size={14} />
 								</button>
 								<button class="insp-close" onclick={() => (inspectorDismissed = true)} aria-label="Close">×</button>
 							</div>
@@ -3706,7 +3707,8 @@
 								onclick={() => openPileup()}
 								title="Open the pileup below the graph: every walk's sequence{sample ? ', and the reads,' : ''} base by base along the graph's nodes"
 							>
-								≡ {viewFitsMsa ? 'Show the pileup for what is in view' : 'Show the pileup around this node'}
+								<Icon name="rows" size={14} />
+								{viewFitsMsa ? 'Show the pileup for what is in view' : 'Show the pileup around this node'}
 							</button>
 						{/if}
 
@@ -4178,6 +4180,8 @@
 		border-radius: 5px;
 	}
 	.insp-gear {
+		display: inline-flex;
+		align-items: center;
 		border: none;
 		background: transparent;
 		color: #9aa0aa;
@@ -4300,9 +4304,8 @@
 	/* Floating "tracing X" badge over the graph while a haplotype is pinned. */
 	.trace-badge {
 		position: absolute;
-		/* under the graph's buttons, not over them */
-		top: 38px;
-		right: 6px;
+		top: 8px;
+		right: 8px;
 		z-index: 6;
 		display: flex;
 		align-items: center;
@@ -4321,9 +4324,8 @@
 	/* Legend of the pinned comparison set, top-right over the graph. */
 	.trace-legend {
 		position: absolute;
-		/* under the camera and ⚙ buttons, not over them */
-		top: 38px;
-		right: 6px;
+		top: 8px;
+		right: 8px;
 		z-index: 6;
 		display: flex;
 		flex-direction: column;
@@ -4383,13 +4385,101 @@
 		color: #fff;
 	}
 
+	/* The graph view's buttons: a column of their own left of the drawing, so they never cover it. */
 	.graph-tools {
 		position: absolute;
-		top: 6px;
-		right: 6px;
+		top: 0;
+		bottom: 0;
+		left: 0;
+		width: 36px;
 		z-index: 6;
 		display: flex;
+		flex-direction: column;
+		align-items: center;
 		gap: 4px;
+		padding: 6px 0;
+		background: #12151c;
+		border-right: 1px solid rgba(140, 155, 180, 0.22);
+	}
+	.graph-tools.light {
+		background: #f3f4f6;
+		border-right-color: #e5e7eb;
+	}
+	.graph-tools.light .gt-btn,
+	.graph-tools.light .gt-btn .gt-txt {
+		background: #fff;
+		color: #1f2937;
+		border-color: #d1d5db;
+	}
+	.graph-tools.light .gt-btn:hover,
+	.graph-tools.light .gt-btn.active {
+		background: #e0f2fe;
+		border-color: #38bdf8;
+	}
+	.graph-tools.light .gt-btn.armed {
+		border-color: #f59e0b;
+	}
+	.graph-draw {
+		position: absolute;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		left: 36px;
+	}
+	/* Icons, not text: drawn larger than the button text would be. */
+	.graph-tools .gt-btn {
+		width: 28px;
+		height: 26px;
+		justify-content: center;
+		padding: 0;
+		font-size: 0.95rem;
+		line-height: 1;
+	}
+
+	/* The disco count is shown beside its button, over the drawing's edge. */
+	.graph-tools .gt-btn .gt-txt {
+		font-size: 0.72rem;
+		position: absolute;
+		left: 34px;
+		background: rgba(18, 21, 28, 0.9);
+		border: 1px solid rgba(140, 155, 180, 0.35);
+		border-radius: 5px;
+		padding: 0.05rem 0.35rem;
+		white-space: nowrap;
+	}
+	.gt-help-wrap {
+		position: relative;
+	}
+	.keys-pop {
+		display: none;
+		position: absolute;
+		left: 32px;
+		top: -4px;
+		z-index: 20;
+		grid-template-columns: auto auto;
+		gap: 0.2rem 0.8rem;
+		width: max-content;
+		padding: 0.5rem 0.65rem;
+		font-size: 0.74rem;
+		background: #fff;
+		color: #1f2937;
+		border: 1px solid #e5e7eb;
+		border-radius: 8px;
+		box-shadow: 0 8px 26px rgba(0, 0, 0, 0.25);
+	}
+	.keys-pop b {
+		grid-column: 1 / -1;
+		font-size: 0.7rem;
+		text-transform: uppercase;
+		letter-spacing: 0.04em;
+		color: #9aa0aa;
+	}
+	.keys-pop span:nth-of-type(odd) {
+		font-weight: 600;
+	}
+	.gt-help-wrap:hover .keys-pop,
+	.gt-help:focus + .keys-pop {
+		display: grid;
 	}
 	.gt-btn {
 		font: inherit;
@@ -4534,7 +4624,10 @@
 	/* Non-blocking "still working" pill for in-place recomputes: sits in a corner
 	   over the (still-visible, still-interactive) graph. */
 	.msa-view-btn {
-		display: block;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 0.4rem;
 		width: 100%;
 		margin-top: 0.5rem;
 		padding: 0.35rem 0.6rem;
