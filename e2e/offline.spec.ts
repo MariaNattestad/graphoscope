@@ -220,9 +220,7 @@ test.describe('reads over the graph', () => {
 	test('reads load, and the page is done only once they are in', async ({ page }) => {
 		await page.goto(link);
 		await waitForDone(page);
-		await page.getByRole('button', { name: 'Sample', exact: true }).click();
-		await expect(page.locator('.gr-pop')).toContainText(/\d+× typical depth/);
-		await page.keyboard.press('Escape');
+		expect(await page.evaluate(() => window.graphoscope?.sample?.reads)).toBeGreaterThan(0);
 		expect(await page.evaluate(() => window.graphoscope?.warnings)).toEqual([]);
 	});
 
@@ -250,9 +248,7 @@ test('a graph caller\'s VCF is drawn on the graph', async ({ page }) => {
 		'/?ref=grch38&db=/examples/micb-kir3dl1.gbz.db&coverage=/examples/micb-kir3dl1_HG003.cov.db&calls=/examples/micb-kir3dl1_HG003.vcf.bgz&sample=HG003&locus=chr6:31500000-31506000'
 	);
 	await waitForDone(page);
-	await page.getByRole('button', { name: 'Sample', exact: true }).click();
 	// Three records; the third's only ALT is `*`, which the VCF reader leaves out.
-	await expect(page.locator('.gr-pop .line', { hasText: /2\s+calls\s+here,\s+placed\s+on\s+the\s+graph/ })).toBeVisible();
 	expect(await page.evaluate(() => window.graphoscope?.sample?.vcf?.variants)).toBe(2);
 	expect(await page.evaluate(() => window.graphoscope?.calls)).toEqual({ onGraph: 0, inBand: 2 });
 });
@@ -291,9 +287,7 @@ test.describe('your own graph, reads and calls', () => {
 		expect(sample?.coverage).toBe('ready');
 		expect(sample?.vcf?.variants).toBe(2);
 		expect(sample?.graphMismatch).toBeNull();
-		await page.getByRole('button', { name: 'Sample', exact: true }).click();
-		await expect(page.locator('.gr-pop')).toContainText(/\d+× typical depth/);
-		await page.keyboard.press('Escape');
+		expect(await page.evaluate(() => window.graphoscope?.sample?.coverage)).toBe('ready');
 		// The pileup reads the reads file in place.
 		const pileup = page.getByRole('button', { name: 'Pileup', exact: true });
 		if ((await pileup.getAttribute('aria-pressed')) !== 'true') await pileup.click();
@@ -360,9 +354,7 @@ test.describe('a dataset from static files', () => {
 	test('depth comes from the coverage track, with no reads loaded', async ({ page }) => {
 		await page.goto(link);
 		await waitForDone(page);
-		await page.getByRole('button', { name: 'Sample', exact: true }).click();
-		await expect(page.locator('.gr-pop')).toContainText(/\d+× typical depth/);
-		await page.keyboard.press('Escape');
+		expect(await page.evaluate(() => window.graphoscope?.sample?.coverage)).toBe('ready');
 		await page.getByRole('button', { name: 'Graph view settings' }).click();
 		await expect(page.getByLabel('Read depth on the graph')).toBeChecked();
 		await page.keyboard.press('Escape');

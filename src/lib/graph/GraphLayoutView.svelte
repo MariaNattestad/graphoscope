@@ -26,7 +26,7 @@
 	} from './layoutModes';
 	import GraphCanvas, { type CanvasSkip, type CanvasApi } from './GraphCanvas.svelte';
 	import LayoutModePicker from './LayoutModePicker.svelte';
-	import PileupPanel, { type PileupStatus } from '../reads/PileupPanel.svelte';
+	import PileupPanel, { walkPickColors, type PileupStatus } from '../reads/PileupPanel.svelte';
 	import SampleBox from '../reads/SampleBox.svelte';
 	import { base } from '$app/paths';
 	import CallCard from '../reads/CallCard.svelte';
@@ -68,7 +68,7 @@
 		projectWalk as projectWalkOnto,
 		type DiscoStep
 	} from './walkIndex';
-	import { COLOR_MODES, legendGradientCss, darkTheme, lightTheme, BACKBONE_COLOR, type ColorMode } from './colors';
+	import { COLOR_MODES, legendGradientCss, heatmapModeColor, darkTheme, lightTheme, BACKBONE_COLOR, type ColorMode } from './colors';
 	import { trackEvent } from '../analytics';
 	import { transcriptsInRange, representativeTranscripts, type Transcript } from '../geneTrack';
 	import type { RefKey } from '../genes';
@@ -77,6 +77,8 @@
 		LENGTH_LABEL_STEPS,
 		formatLengthLabels,
 		formatRange,
+		formatNote,
+		type Note,
 		type GraphViewParams,
 		type ParamPatch
 	} from '../urlState';
@@ -442,6 +444,12 @@
 	let callMenuEl = $state<HTMLElement>();
 	/** The pileup's zoom buttons, off unless switched on in its settings. */
 	let pileupZoomButtons = $state(untrack(() => initialView.zoombuttons ?? false));
+	/** The key drawn in a corner of each view (so a PNG has it), each with its own switch. */
+	let graphLegend = $state(untrack(() => initialView.legend ?? true));
+	let depthLegend = $state(untrack(() => initialView.depthlegend ?? true));
+	let pileupLegend = $state(untrack(() => initialView.pileuplegend ?? true));
+	/** The faint column the pileup draws through what is selected. */
+	let pileupSpotlight = $state(untrack(() => initialView.spotlight ?? true));
 	/** What the pileup shows, for the bar. */
 	let pileStatus = $state<PileupStatus | null>(null);
 	$effect(() => {
@@ -935,6 +943,8 @@
 	type CallFilter = 'all' | 'indel' | 'sv' | 'differ';
 	interface CallSite {
 		id: string;
+		/** The contig its records are on (the reference, or a gRef alt contig). */
+		contig: string;
 		pos: number;
 		label: string;
 		/** The longest change at the site, in bp (1 for an SNV). */
@@ -944,10 +954,10 @@
 	}
 	const callSites = $derived.by((): CallSite[] => {
 		const by = new Map<string, CallSite>();
-		const add = (pos: number, label: string, size: number, rec: CallSite['records'][number]) => {
-			const id = `${pos}:${label}`;
+		const add = (contig: string, pos: number, label: string, size: number, rec: CallSite['records'][number]) => {
+			const id = `${contig}:${pos}:${label}`;
 			let site = by.get(id);
-			if (!site) by.set(id, (site = { id, pos, label, size, sets: new Set(), records: [] }));
+			if (!site) by.set(id, (site = { id, contig, pos, label, size, sets: new Set(), records: [] }));
 			site.size = Math.max(site.size, size);
 			site.sets.add(rec.set);
 			site.records.push(rec);
@@ -959,12 +969,12 @@
 			const label = [...new Set(alts.map((a) => a.change.label))].join(' / ') || 'reference';
 			const size = Math.max(0, ...alts.map((a) => Math.max(a.change.ref.length, a.change.alt.length)));
 			const pos = c.call.vcf?.pos ?? callPosition(c) ?? (c.refStart != null ? c.refStart + 1 : 0);
-			add(pos, label, size, { kind: 'site', key: c.call.key, set: c.call.set ?? 0, het: !c.hom });
+			add(c.call.vcf?.contig ?? locusWindow?.contig ?? '', pos, label, size, { kind: 'site', key: c.call.key, set: c.call.set ?? 0, het: !c.hom });
 		}
 		for (const v of refVariants ?? []) {
 			if (placed.has(`vcf:${v.key}`)) continue;
 			const size = Math.max(0, ...v.alleles.map((a) => Math.max(a.end - a.start, a.inserted)));
-			add(v.pos, v.alleles.map((a) => a.label).join(' / ') || 'reference', size, {
+			add(v.contig, v.pos, v.alleles.map((a) => a.label).join(' / ') || 'reference', size, {
 				kind: 'variant',
 				key: v.key,
 				set: v.set ?? 0,
@@ -1059,6 +1069,7 @@
 		calls: Set<string>;
 		windowSegs: Set<string>;
 		windowCalls: Set<string>;
+		ref: { start: number; end: number } | null;
 	} | null>(null);
 	// The node and the call under the pointer in the pileup, and the call under
 	// the pointer in the graph: each is marked in the other view.
@@ -1179,6 +1190,13 @@
 		const half = Math.min(viewRange.end - viewRange.start, limits.maxMsaColumns) / 2;
 		pileFocus = null;
 		pileupAnchor = rangeAnchor(Math.round(mid - half), Math.round(mid + half));
+	}
+	/** Move the graph view to the stretch of reference the pileup has on screen. */
+	function graphMatchPileup() {
+		const r = pileVisible?.ref ?? pileupRegion;
+		if (!r || !locusWindow) return;
+		canvasApi?.zoomToRange({ contig: locusWindow.contig, start: r.start, end: r.end });
+		trackEvent('widget_interact', { widget: 'graph_layout', action: 'graph_match_pileup' });
 	}
 	/** A new stretch is about to be given to the pileup: the page is not done. */
 	let pileupPending = $state(false);
@@ -1347,10 +1365,12 @@
 		flashSegment = shown;
 		flashNonce++;
 	}
-	// The walks selected in the pileup (shift-click a walk row): each is traced in the
+	// The walks selected in the pileup (a click on a walk row): each is traced in the
 	// graph in the color the pileup gives it. Selecting a walk is one thing in both
 	// views: with reads, they are grouped by the selected walks too.
-	let pickColors = $state<Map<string, string>>(new Map());
+	// The selection is one list of walk keys (`haps` in the link), made in the pileup's
+	// rows or in the Walks panel's list; its colors go by the order of selection.
+	const pickColors = $derived(walkPickColors(pileupPicks));
 	/** Find a walk by its `sample#hap#seq` key in the walk-bearing graph (the pileup's rows
 	 * use the same key format). Falls back to the displayed graph. */
 	function findWalkByKey(key: string): { steps: { id: string; orient: '+' | '-' }[] } | null {
@@ -1363,7 +1383,12 @@
 	}
 	const pickPaths = $derived.by((): { path: DiscoStep[]; color: string }[] => {
 		const out: { path: DiscoStep[]; color: string }[] = [];
-		if (!pileupOpen) return out;
+		// The row under the pointer, in the Walks panel or the pileup, traced while it is there.
+		if (previewWalkKey && !pickColors.has(previewWalkKey)) {
+			const w = findWalkByKey(previewWalkKey);
+			const p = w ? projectWalk(w.steps) : null;
+			if (p) out.push({ path: p, color: lightMode ? '#475569' : '#e2e8f0' });
+		}
 		for (const [key, color] of pickColors) {
 			const w = findWalkByKey(key);
 			const p = w ? projectWalk(w.steps) : null;
@@ -1371,6 +1396,105 @@
 		}
 		return out;
 	});
+	// --- The Walks panel (the graph rail's Walks button) --------------------------
+	// Every distinct path through the locus, most common first, named by how many
+	// walks take it: the pileup's walk rows, for the whole graph view rather than the
+	// pileup's window. Two walks the pileup puts in one row can be two paths here
+	// (they differ outside its window). A row is selected here as it is there, and
+	// the selection is the same list of walks, so each list marks the other's picks.
+	let walksOpen = $state(false);
+	let walksBtn = $state<HTMLElement>();
+	let walksEl = $state<HTMLElement>();
+	let previewWalkKey = $state<string | null>(null);
+	const walksPos = $derived.by(() => {
+		if (!walksOpen || !walksBtn) return null;
+		const r = walksBtn.getBoundingClientRect();
+		const top = Math.max(8, Math.min(r.top - 4, window.innerHeight - 320));
+		return { top, left: r.right + 8, maxH: Math.max(240, window.innerHeight - top - 12) };
+	});
+	$effect(() => {
+		if (!walksOpen) return;
+		const onDoc = (e: PointerEvent) => {
+			const t = e.target as Node;
+			// A click on the graph leaves it open: the list marks the paths through the clicked node.
+			if (!walksEl?.contains(t) && !walksBtn?.contains(t) && !(t as Element).closest?.('.graph-draw')) walksOpen = false;
+		};
+		const onKey = (e: KeyboardEvent) => {
+			if (e.key === 'Escape') walksOpen = false;
+		};
+		window.addEventListener('pointerdown', onDoc);
+		window.addEventListener('keydown', onKey);
+		return () => {
+			window.removeEventListener('pointerdown', onDoc);
+			window.removeEventListener('keydown', onKey);
+			previewWalkKey = null;
+		};
+	});
+	// The list needs every walk: on a simplified graph they are loaded when the
+	// panel first opens (the same load disco-walks and the pileup use).
+	$effect(() => {
+		if (walksOpen && !walksGfa && discoAvailable && !discoLoading && !walkLoadRequested && !walkLoadBlocked) {
+			walkLoadRequested = true;
+			onRequestDiscoGraph?.();
+		}
+	});
+	interface WalkGroup {
+		/** The first walk on this path: the one traced, and the one a selection names. */
+		key: string;
+		members: string[];
+		steps: { id: string; orient: '+' | '-' }[];
+	}
+	const pathGroups = $derived.by((): { groups: WalkGroup[]; total: number } => {
+		const src = walksOpen ? walksGfa : null;
+		if (!src) return { groups: [], total: 0 };
+		const by = new Map<string, WalkGroup>();
+		let total = 0;
+		for (const w of src.walks) {
+			if (w.kind === 'synthetic' || w.sample === referenceSample || w.steps.length < 2) continue;
+			total++;
+			// A walk and its reverse are one path: the smaller of the two spellings names it.
+			let fwd = '';
+			let rev = '';
+			for (const st of w.steps) {
+				fwd += `${st.id}>`;
+				rev = `${st.id}>${rev}`;
+			}
+			const sig = fwd < rev ? fwd : rev;
+			const key = `${w.sample}#${w.hapIndex}#${w.seqId}`;
+			const g = by.get(sig);
+			if (g) g.members.push(key);
+			else by.set(sig, { key, members: [key], steps: w.steps });
+		}
+		return { groups: [...by.values()].sort((a, b) => b.members.length - a.members.length), total };
+	});
+	const WALK_LIST_MAX = 200;
+	/** The paths through the node under the pointer (or the selected one), and how
+	 * many walks they are: marked in the list while the panel is open. */
+	const pathsThrough = $derived.by(() => {
+		const node = walksOpen ? activeNode : null;
+		if (!node) return null;
+		const set = new Set<WalkGroup>();
+		let walks = 0;
+		for (const g of pathGroups.groups)
+			if (walkThroughNode(g.steps, node)) {
+				set.add(g);
+				walks += g.members.length;
+			}
+		return { set, walks };
+	});
+	/** The selected walk in a group, if one is (its color is the group's). */
+	const groupPick = (g: WalkGroup) => pileupPicks.find((k) => k !== '#ref' && g.members.includes(k)) ?? null;
+	function toggleWalkGroup(g: WalkGroup) {
+		const had = pileupPicks.filter((k) => g.members.includes(k));
+		if (had.length) pileupPicks = pileupPicks.filter((k) => !had.includes(k));
+		else {
+			// Up to four walks at once, as in the pileup: a fifth takes the first one's place.
+			const others = pileupPicks.filter((k) => k !== '#ref');
+			pileupPicks = [...pileupPicks.filter((k) => k === '#ref'), ...others, g.key].slice(-(4 + (pileupPicks.includes('#ref') ? 1 : 0)));
+		}
+		trackEvent('widget_interact', { widget: 'graph_layout', action: 'select_walk_group' });
+	}
+
 	// Walk key → highlight color for every walk spotlit in the graph, so the pileup
 	// echoes the color on the matching row: the selected walks, and walks pinned by
 	// a link (`pin=`).
@@ -2521,6 +2645,11 @@
 			details: detailsOpen ? '1' : null,
 			callfilter: callFilter === 'all' ? null : callFilter,
 			zoombuttons: pileupZoomButtons ? '1' : null,
+			spotlight: pileupSpotlight ? null : '0',
+			note: notes.length ? notes.map(formatNote) : null,
+			legend: graphLegend ? null : '0',
+			depthlegend: depthLegend ? null : '0',
+			pileuplegend: pileupLegend ? null : '0',
 			depth: showDepth ? null : '0',
 			depthnumbers: showDepthNumbers ? '1' : null,
 			select: selected,
@@ -2896,6 +3025,100 @@
 		if (selected) await navigator.clipboard.writeText(selected);
 	}
 
+	// --- Annotations ------------------------------------------------------------
+	// An arrow on a node, a deletion arc or a call, with a few words: for showing
+	// someone what to look at. They are in the link (`note=`) and in the PNG. The pen
+	// on the global rail turns the mode on: a click on a thing then adds its arrow,
+	// and the bar lists them, each with a box for its words.
+	let notes = $state<Note[]>(untrack(() => initialView.notes ?? []));
+	let annotating = $state(false);
+	const hasNote = (kind: Note['kind'], id: string) => notes.some((n) => n.kind === kind && n.id === id);
+	function addNote(kind: Note['kind'], id: string) {
+		if (!annotating || !id || hasNote(kind, id)) return;
+		notes = [...notes, { kind, id, text: '' }];
+		trackEvent('widget_interact', { widget: 'graph_layout', action: 'add_note' });
+	}
+	/** The call a record belongs to, as a note names it: `contig:position`. */
+	function callNoteId(key: string): string | null {
+		const site = callSites.find((x) => x.records.some((r) => r.key === key || r.key === `vcf:${key}`));
+		return site ? `${site.contig}:${site.pos}` : null;
+	}
+	const noteLabel = (n: Note) => (n.kind === 'node' ? `node ${n.id}` : n.kind === 'del' ? 'deletion' : n.id.replace(/(\d)(?=(\d{3})+$)/g, '$1,'));
+	/** Every record of the call a note names, by the keys the two views draw them under. */
+	function noteCallKeys(id: string): string[] {
+		const keys: string[] = [];
+		for (const site of callSites)
+			if (`${site.contig}:${site.pos}` === id)
+				for (const r of site.records) {
+					keys.push(r.key);
+					if (r.kind === 'site' && r.key.startsWith('vcf:')) keys.push(r.key.slice(4));
+				}
+		return keys;
+	}
+	// Where each annotation is in the graph view. A node can be gone from it: the
+	// graph is simplified (small alleles folded into their neighbors), and turning
+	// that on or off, or the pileup's "detailed graph where the reads are", changes
+	// which nodes are drawn. An annotation on a node that is not drawn keeps its
+	// arrow, on the nearest node that is, and says so; it is exact again when the
+	// node is back.
+	const noteSpots = $derived.by(() => {
+		const need = notes.some((n) => n.kind === 'node' && !gfa.segments.has(n.id) && !fullToShown.has(n.id));
+		// The full graph's links, to walk from a folded node to one that is drawn.
+		const adj = new Map<string, string[]>();
+		if (need && msaGfa)
+			for (const l of msaGfa.links) {
+				(adj.get(l.from) ?? adj.set(l.from, []).get(l.from)!).push(l.to);
+				(adj.get(l.to) ?? adj.set(l.to, []).get(l.to)!).push(l.from);
+			}
+		const nearest = (id: string): string | null => {
+			const seen = new Set([id]);
+			let frontier = [id];
+			for (let depth = 0; depth < 12 && frontier.length; depth++) {
+				const next: string[] = [];
+				for (const u of frontier)
+					for (const v of adj.get(u) ?? []) {
+						if (seen.has(v)) continue;
+						seen.add(v);
+						const shown = fullToShown.get(v);
+						if (shown) return shown;
+						next.push(v);
+					}
+				frontier = next;
+			}
+			return null;
+		};
+		return notes.map((n): { state: 'ok' | 'folded' | 'missing'; seg?: string } => {
+			if (n.kind === 'node') {
+				const shown = gfa.segments.has(n.id) ? n.id : fullToShown.get(n.id);
+				if (shown) return { state: 'ok', seg: shown };
+				const near = nearest(n.id);
+				return near ? { state: 'folded', seg: near } : { state: 'missing' };
+			}
+			if (n.kind === 'del') return { state: skipBubbles.some((x) => x.key === n.id) ? 'ok' : 'missing' };
+			return { state: noteCallKeys(n.id).length ? 'ok' : 'missing' };
+		});
+	});
+	const graphNotes = $derived(
+		notes.map((n, i) => {
+			const spot = noteSpots[i];
+			const text = spot.state === 'folded' ? `${n.text ? `${n.text} ` : ''}(node folded by Simplify)` : n.text;
+			return n.kind === 'node'
+				? { kind: n.kind, seg: spot.seg ?? n.id, text, approx: spot.state === 'folded' }
+				: n.kind === 'del'
+					? { kind: n.kind, skip: n.id, text }
+					: { kind: n.kind, keys: noteCallKeys(n.id), text };
+		})
+	);
+	const pileNotes = $derived(
+		notes.map((n) => {
+			// The pileup has every node of the full graph: a folded node is still itself there.
+			if (n.kind === 'node') return { segIds: gfa.segments.has(n.id) ? [...fullIdsOf(n.id)] : [n.id], text: n.text };
+			if (n.kind === 'call') return { callKeys: noteCallKeys(n.id), text: n.text };
+			const sk = skipBubbles.find((x) => x.key === n.id);
+			return sk ? { ref: { start: sk.gStart, end: sk.gEnd }, text: n.text } : { text: n.text };
+		})
+	);
+
 	// --- The bar between the two views ------------------------------------------
 	/** Counts on the narrow global rail: 12,345 → 12k. */
 	const railCount = (n: number) =>
@@ -3138,15 +3361,17 @@
 					><Icon name="download" /></button
 				>
 			{/if}
-			{#if sample || onAddSample}
+			<!-- The sample has no button of its own: this one appears only when something
+			     about it needs saying (the wrong graph, a file that could not be read). -->
+			{#if sample && sampleAlert}
 				<button
 					class="gr-btn"
 					class:active={railPop === 'sample'}
 					class:alert={sampleAlert}
 					onclick={() => (railPop = railPop === 'sample' ? null : 'sample')}
 					aria-expanded={railPop === 'sample'}
-					aria-label="Sample"
-					title={sample ? `Sample ${sample.label}: its depth, calls and files` : 'No sample loaded: lay reads and variant calls over this graph'}
+					aria-label="Sample warning"
+					title={`Something went wrong with ${sample.label}'s reads or calls: click to read it`}
 					><Icon name="reads" /></button
 				>
 			{/if}
@@ -3185,48 +3410,30 @@
 			>
 			<button
 				class="gr-btn"
+				class:active={annotating}
+				onclick={() => (annotating = !annotating)}
+				aria-pressed={annotating}
+				aria-label="Annotate"
+				title="Annotate: click a node, a deletion arc or a call to put an arrow on it, and write a few words beside it. Annotations are in the link and in the PNG."
+				><Icon name="pen" />{#if notes.length && !annotating}<span class="gr-badge">{notes.length}</span>{/if}</button
+			>
+			<button
+				class="gr-btn"
 				class:active={lightMode}
 				onclick={() => (lightMode = !lightMode)}
 				title={lightMode ? 'Dark background' : 'Light mode: a white background for figures'}
 				aria-label="Light mode"
 				aria-pressed={lightMode}><Icon name={lightMode ? 'moon' : 'sun'} /></button
 			>
-			<!-- The query report: open while a query or layout runs, then on request. -->
-			{#if railPop === 'report' || reportBusy}
+			<!-- The query report, on request (while a query runs it is a card over the views). -->
+			{#if railPop === 'report' && !reportBusy}
 				<div class="gr-pop">
-					<QueryReport
-						{locusLabel}
-						stats={reportStats}
-						reduced={simplifyMode === 'sites' ? (inputGfa.reduced ?? null) : null}
-						{fetchInfo}
-						{querying}
-						computing={reportComputing}
-						layoutMs={ms}
-						{walkNoun}
-						expanded
-					/>
+					{@render queryReport()}
 				</div>
 			{:else if railPop === 'sample'}
 				<div class="gr-pop">
 					{#if sample}
 						<SampleBox {sample} simplified={simplifyMode === 'sites'} track={readTrack} calls={siteCalls} />
-					{:else}
-						<section class="sample-empty">
-							<span class="group-title">No sample loaded</span>
-							<p>
-								Lay a sequenced sample over this graph: a ribbon of read depth along every node, a pileup of
-								its reads base by base, and its variant calls as dots.
-							</p>
-							<p>
-								Load them in the query menu at the top, under <b>Reads and variants</b>: the HG003 example, a
-								<code>dataset.json</code> link, or any of the reads, coverage and calls files you have. Each is
-								optional. The reads must be aligned to this graph.
-							</p>
-							{#if onAddSample}
-								<button class="sample-add" onclick={onAddSample}>Open the query menu</button>
-							{/if}
-							<a href="{base}/documentation/reads-and-variants#files" target="_blank" rel="noopener">Supported formats, and how to build them →</a>
-						</section>
 					{/if}
 				</div>
 			{/if}
@@ -3234,6 +3441,11 @@
 		{/if}
 
 	<div class="stage-col">
+		<!-- A query or a layout is running: its report is a card over the middle of the
+		     views, which keep their places under it. -->
+		{#if reportBusy && !bare}
+			<div class="query-modal" role="status">{@render queryReport()}</div>
+		{/if}
 		<!-- Live slowness tip: appears only after a layout that actually ran long,
 		     pointing at the cheapest lever available. Dismissible; one per graph. -->
 		{#if slowLayoutTip && !bare}
@@ -3257,7 +3469,7 @@
 								<div class="gt-menu" role="menu" bind:this={hoverMenuEl} style="top:{hoverMenuPos.top}px; left:{hoverMenuPos.left}px">
 									<b>Hovering a node lights up</b>
 									<button role="menuitemradio" aria-checked={hoverMode === 'info'} class:active={hoverMode === 'info'} onclick={() => setHoverMode('info')}>
-										<span>The node</span><small>Its facts in the bar below; click to keep them there.</small>
+										<span>The node</span><small>Its facts as you point; click to keep them.</small>
 									</button>
 									<button role="menuitemradio" aria-checked={hoverMode === 'bubble'} class:active={hoverMode === 'bubble'} onclick={() => setHoverMode('bubble')}>
 										<span>Its bubble</span><small
@@ -3266,18 +3478,74 @@
 												{adapted.keptSegments.toLocaleString()} nodes: cataloguing bubbles may take a moment.{/if}</small
 										>
 									</button>
-									<button role="menuitemradio" aria-checked={hoverMode === 'walk'} class:active={hoverMode === 'walk'} onclick={() => setHoverMode('walk')}>
-										<span>The walks through it</span><small
-											>{#if !hasTraversals}This graph has no walks or paths to trace: its only backbone is the computed one.{:else if walkLoadBlocked}Too
-												much memory to load these walks on this device.{:else if hoverMode === 'walk' && walkModeNeedsLoad}{#if discoLoading || walkLoadRequested}Loading
-													the full-walk graph…{:else if discoAvailable}Needs the full-walk graph.{:else}No walk data available for this
-													graph.{/if}{:else}Each traced in its own color.{#if hoverMode === 'walk'}
-													{inspectorWalkCount.toLocaleString()} {inspectorWalkCount === 1 ? panelNoun.slice(0, -1) : panelNoun} here.{/if}{#if hoverModeHeavy}
-													{adapted.keptSegments.toLocaleString()} nodes: tracing every walk can be slow.{/if}{/if}</small
-										>
-									</button>
 								</div>
 							{/if}
+		{#if walksOpen && walksPos}
+			<!-- The Walks panel: beside the graph's rail, fixed to the window (the graph's box clips). -->
+			<div class="walks-pop" role="dialog" aria-label="Walks" bind:this={walksEl} style="top:{walksPos.top}px; left:{walksPos.left}px; max-height:{walksPos.maxH}px">
+				<div class="wp-title">Walks</div>
+				{#if !hasTraversals}
+					<p class="wp-note">This graph has no walks or paths: its only backbone is the computed one.</p>
+				{:else if walkLoadBlocked}
+					<p class="wp-note">Too much memory to load these walks on this device: open it on a desktop.</p>
+				{:else if !walksGfa}
+					<p class="wp-note">
+						{#if discoLoading || walkLoadRequested}<span class="spinner"></span> Loading the walks{fullGraphWalks ? ` (${fullGraphWalks.toLocaleString()})` : ''}…{:else}No walk data is available for this graph.{/if}
+					</p>
+				{:else}
+					<SettingsSwitch
+						label="Trace the walks through a hovered node"
+						sub={hoverModeHeavy ? `${adapted.keptSegments.toLocaleString()} nodes: this can be slow here.` : 'Each in its own color; a deletion arc traces the walks that take it.'}
+						checked={hoverMode === 'walk'}
+						onchange={(on) => (hoverMode = on ? 'walk' : 'info')}
+					/>
+					<button
+						class="wp-play"
+						class:active={disco}
+						onclick={toggleDisco}
+						aria-label="Disco-walks"
+						aria-pressed={disco}
+						title="Disco-walks: spotlight every distinct path in turn, tracing each one through the graph"
+					>
+						<Icon name={disco ? 'stop' : 'play'} size={13} />
+						{#if disco}Stop · path {(discoIndex % Math.max(1, discoWalks.length)) + 1} of {discoWalks.length.toLocaleString()}{:else}Play through every path{/if}
+					</button>
+					<div class="wp-head">
+						<span><b>{pathGroups.total.toLocaleString()}</b> walks on <b>{pathGroups.groups.length.toLocaleString()}</b> distinct paths</span>
+						{#if pileupPicks.some((k) => k !== '#ref')}<button class="wp-clear" onclick={() => (pileupPicks = [])}>Clear</button>{/if}
+					</div>
+					{#if pathsThrough}
+						<p class="wp-through">
+							<b>{pathsThrough.walks.toLocaleString()}</b> walks on <b>{pathsThrough.set.size.toLocaleString()}</b> of these paths go through the
+							{hoveredNode ? 'hovered' : 'selected'} node
+						</p>
+					{/if}
+					<p class="wp-sub">Click a path to select it: it is traced in the graph{sample ? ', and the pileup groups the reads by the selected walks' : ''}. Up to four.</p>
+					<ul class="wp-list" onpointerleave={() => (previewWalkKey = null)}>
+						{#each pathGroups.groups.slice(0, WALK_LIST_MAX) as g, gi (gi)}
+							{@const pick = groupPick(g)}
+							<li>
+								<button
+									class:active={!!pick}
+									class:through={pathsThrough?.set.has(g)}
+									class:off={pathsThrough != null && !pathsThrough.set.has(g)}
+									aria-pressed={!!pick}
+									onclick={() => toggleWalkGroup(g)}
+									onpointerenter={() => (previewWalkKey = g.key)}
+								>
+									<i class="wp-sw" style="background:{pick ? pickColors.get(pick) : 'transparent'}"></i>
+									<span class="wp-n">{g.members.length.toLocaleString()} walk{g.members.length === 1 ? '' : 's'}</span>
+									<span class="wp-bar"><i style="width:{(g.members.length / Math.max(1, pathGroups.total)) * 100}%"></i></span>
+								</button>
+							</li>
+						{/each}
+					</ul>
+					{#if pathGroups.groups.length > WALK_LIST_MAX}
+						<p class="wp-sub">{(pathGroups.groups.length - WALK_LIST_MAX).toLocaleString()} rarer paths are not listed.</p>
+					{/if}
+				{/if}
+			</div>
+		{/if}
 		{#if graphSettingsOpen && graphSettingsPos}
 			<div
 				class="graph-settings-pop"
@@ -3301,6 +3569,7 @@
 				</div>
 			{/if}
 			{#snippet graphSettings()}
+			<div class="sm-col">
 			<SettingsSection title="Simplify">
 				{#if hasSitesMode}
 					<SettingsChoice
@@ -3455,6 +3724,8 @@
 				{/if}
 			</SettingsSection>
 
+			</div>
+			<div class="sm-col">
 			<SettingsSection title="Color">
 				<label class="sm-row" title="What each node's fill encodes">
 					<span>Nodes by</span>
@@ -3491,7 +3762,7 @@
 					/>
 					<SettingsSwitch
 						label="Read counts as numbers"
-						sub="On deletion arcs and links off the reference. Off: hover or click one to read it in the bar."
+						sub="On deletion arcs and links off the reference. Off: hover or click one to read it."
 						bind:checked={showDepthNumbers}
 						disabled={!showDepth}
 					/>
@@ -3499,9 +3770,12 @@
 			{/if}
 
 			<SettingsSection title="View">
-				{#if !referenceFree}
-					<SettingsSwitch label="Gene track" sub="Annotated transcripts under the graph." bind:checked={showGeneTrack} />
-				{/if}
+				<SettingsSwitch
+					label="Gene track"
+					sub={referenceFree ? 'Needs a reference-based layout.' : 'Annotated transcripts under the graph.'}
+					bind:checked={showGeneTrack}
+					disabled={referenceFree}
+				/>
 				{#if windowedSubgraph}
 					<SettingsSwitch
 						label="Off-locus exits"
@@ -3532,13 +3806,17 @@
 				</label>
 				<SettingsSwitch
 					label="Bases on short nodes"
-					sub="With the pileup open, under 20 nodes in view."
-					title="Spell out the bases of nodes under 5 bp as colored tiles. Drawn only with the pileup open, zoomed in to fewer than 20 nodes."
+					sub="When under 20 nodes are in view."
+					title="Spell out the bases of nodes under 5 bp as colored tiles. Drawn only when zoomed in to fewer than 20 nodes."
 					bind:checked={showNodeBases}
 				/>
 			</SettingsSection>
+			<SettingsSection title="Legend">
+				<SettingsSwitch label="Node color legend" sub="In the corner of the graph; it is in the PNG too." bind:checked={graphLegend} />
+				{#if readTrack}<SettingsSwitch label="Read depth legend" sub="In a box of its own under it." bind:checked={depthLegend} />{/if}
+			</SettingsSection>
 			<SettingsSection title="Node readout">
-				<SettingsSwitch label="Node ID" sub="In the hover tooltip and the bar under the graph." bind:checked={showNodeId} />
+				<SettingsSwitch label="Node ID" bind:checked={showNodeId} />
 				<SettingsSwitch label="Length" bind:checked={showLength} />
 				<SettingsSwitch
 					label="Coordinates"
@@ -3548,10 +3826,24 @@
 				/>
 				<SettingsSwitch label="Sequence" sub="Can be long." bind:checked={showSequence} />
 			</SettingsSection>
+			</div>
 			{/snippet}
 			<div class="stage" class:msa-open={pileupOpen} class:off={!graphOpen}>
 				<div class="graph-tools" class:light={lightMode}>
-					{#if showDiscoButton}
+					{#if !bare && hasTraversals}
+						<button
+							bind:this={walksBtn}
+							class="gt-btn"
+							class:active={walksOpen || disco || hoverMode === 'walk'}
+							onclick={() => (walksOpen = !walksOpen)}
+							aria-haspopup="dialog"
+							aria-expanded={walksOpen}
+							aria-label="Walks"
+							title="Walks: every distinct path through this locus with its count, select some to trace them, trace the walks through a hovered node, or play through them all"
+							><Icon name="walks" />{#if disco}<span class="gt-txt">{(discoIndex % Math.max(1, discoWalks.length)) + 1}/{discoWalks.length}</span>{/if}</button
+						>
+					{/if}
+					{#if showDiscoButton && bare}
 						<button
 							class="gt-btn"
 							class:active={disco}
@@ -3578,12 +3870,12 @@
 							<button
 								bind:this={hoverBtn}
 								class="gt-btn"
-								class:active={hoverMode !== 'info' || hoverMenuOpen}
+								class:active={hoverMode === 'bubble' || hoverMenuOpen}
 								onclick={() => (hoverMenuOpen = !hoverMenuOpen)}
 								aria-haspopup="menu"
 								aria-expanded={hoverMenuOpen}
 								aria-label="What hovering a node lights up"
-								title="What hovering a node lights up: the node, its bubble, or the walks through it"
+								title="What hovering a node lights up: the node or its bubble (the walks through it: in Walks)"
 								><Icon name="pointer" /></button
 							>
 					{/if}
@@ -3607,7 +3899,6 @@
 								<span>scroll</span><span>pan</span>
 								<span>⌘/ctrl + scroll · pinch</span><span>zoom</span>
 								{#if !referenceFree}<span>add ⌥/alt</span><span>zoom height only</span>{/if}
-								<span>click a node</span><span>keep it in the bar below</span>
 							</div>
 						</div>
 					{/if}
@@ -3639,7 +3930,7 @@
 						{bubbleLongestBySeg}
 						{maxBubbleLongest}
 						nodeLabels={msaNames}
-						nodeBases={showNodeBases && pileupOpen ? nodeBases : null}
+						nodeBases={showNodeBases ? nodeBases : null}
 						{flashSegment}
 						{flashNonce}
 						glowSegments={pileHoverOne ?? pileHoverShown ?? glowSegments}
@@ -3657,6 +3948,21 @@
 						sampleLinks={showDepth && readTrack ? readTrack.linkReads : null}
 						sampleBaseline={readTrack?.baseline ?? 0}
 						sampleLinkCounts={showDepthNumbers}
+						notes={graphNotes}
+						legend={!bare
+							? {
+									color: !graphLegend ? null : {
+										caption: colorModeInfo.caption,
+										stops:
+											colorModeInfo.kind === 'heatmap'
+												? [0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => heatmapModeColor(colorMode, i / 8, lightMode, legendTheme))
+												: null
+									},
+									backbone: !referenceFree,
+									depth: depthLegend && showDepth && readTrack && readTrack.baseline > 0 ? { typical: readTrack.baseline, lowMapq: LOW_MAPQ } : null
+								}
+							: null}
+						onLegendClose={(which) => (which === 'color' ? (graphLegend = false) : (depthLegend = false))}
 						calls={canvasCalls}
 						pointCallKeys={pointedCalls}
 						activeCallKey={selectedCallKey}
@@ -3664,6 +3970,8 @@
 						onSelectCall={(key) => {
 							if (key) focusCall(key, false);
 							else selectedCallKey = null;
+							const noteId = key ? callNoteId(key) : null;
+							if (noteId) addNote('call', noteId);
 						}}
 						{refVariants}
 						{refVariantRows}
@@ -3678,9 +3986,12 @@
 						onSelectRefVariant={(key) => {
 							if (key) focusVariant(key, false);
 							else selectedVariantKey = null;
+							const noteId = key ? callNoteId(key) : null;
+							if (noteId) addNote('call', noteId);
 						}}
 						onSelectSegment={(id) => {
 							selected = id;
+							if (id) addNote('node', id);
 							if (id) {
 								inspectorDismissed = false;
 								trackEvent('widget_interact', { widget: 'graph_layout', action: 'select_node' });
@@ -3695,6 +4006,7 @@
 						}}
 						onSelectSkip={(s) => {
 							selectedSkip = s;
+							if (s) addNote('del', s.key);
 							if (s) {
 								inspectorDismissed = false;
 								trackEvent('widget_interact', { widget: 'graph_layout', action: 'select_skip' });
@@ -3779,8 +4091,11 @@
 							walksOnly={!sample}
 							onReady={(api) => (pileupApi = api)}
 							onStatus={(st) => (pileStatus = st)}
-							onPickColors={(m) => (pickColors = m)}
 							bind:zoomButtons={pileupZoomButtons}
+							bind:spotlight={pileupSpotlight}
+							bind:legend={pileupLegend}
+							notes={pileNotes}
+							spotRef={selectedCall ? null : selectedSkip ? { start: selectedSkip.gStart, end: selectedSkip.gEnd } : selectedVariantSpan}
 							gfa={msaGfa}
 							{referenceSample}
 							placed={sample ? (readTrack?.placed ?? []) : []}
@@ -3798,7 +4113,6 @@
 							onHoverNode={(id) => (pileHoverSeg = id)}
 							onHoverCall={(k) => (pileHoverCall = k)}
 							onVisible={(v) => (pileVisible = v)}
-							onMatchGraph={pileupMatchGraph}
 							region={pileupRegion}
 							regionNote={pileupNote}
 							readsLoading={sample?.readsStatus === 'loading' || (readsOnDemand && pileupPending)}
@@ -3815,6 +4129,7 @@
 							simplifyOff={sample ? simplifyOffCtl : null}
 							rowHighlights={msaRowHighlights}
 							onClearWalks={() => (pinnedKeys = [])}
+							onHoverWalk={(k) => (previewWalkKey = k)}
 							onWalkStraighten={showHaplotypes ? toggleStraighten : undefined}
 							{straightenKey}
 							onNodeFlash={flashGraphNode}
@@ -3822,6 +4137,8 @@
 							onCallSelect={(key) => {
 								selectingInPileup = key !== selectedCallKey;
 								focusCall(key, false);
+								const noteId = callNoteId(key);
+								if (noteId) addNote('call', noteId);
 							}}
 							onSettled={(v) => (pileupSettled = v)}
 							onNodeWindow={(w) => (pileupNodeWindow = w)}
@@ -3891,19 +4208,33 @@
 								<b>{st.offRef.toLocaleString()}</b> on alleles off the reference{/if}{#if st.hidden}
 								· {st.hidden.toLocaleString()} more not shown{/if} ·
 						{/if}
-						{#if st.walks}<b>{st.walks.toLocaleString()}</b>
-							<a
-								href="{base}/documentation/reads-and-variants#walks"
-								target="_blank"
-								rel="noopener"
-								title="A walk is one stretch of a haplotype through the graph; one haplotype can be several walks.">walks</a
-							>{#if st.distinct != null}, {st.distinct.toLocaleString()} distinct{/if}{/if}{#each st.notes ?? [] as n (n)}
+						{#if st.walks}<b>{st.walks.toLocaleString()}</b> walks{#if st.distinct != null}, {st.distinct.toLocaleString()} distinct{/if}{/if}{#each st.notes ?? [] as n (n)}
 							· <span class="sb-note">{n}</span>{/each}
 					</span>
 				{:else}
 					<span class="sb-text sb-hint">Hover or click a node{sample ? ', a call' : ''} or a gene to read it here.</span>
 				{/if}
 			</div>
+			{#if graphOpen && pileupOpen && !referenceFree}
+				<!-- The two views, brought to the same stretch: the arrow points at the view that moves. -->
+				<div class="sb-match" role="group" aria-label="Match the two views">
+					<button
+						class="sb-step"
+						onclick={graphMatchPileup}
+						disabled={!pileVisible?.ref && !pileupRegion}
+						aria-label="Graph: go to what the pileup shows"
+						title="Move the graph view (above) to the stretch the pileup shows"><Icon name="arrowUp" size={14} /></button
+					>
+					<button
+						class="sb-step"
+						onclick={pileupMatchGraph}
+						disabled={!viewRange}
+						aria-label="Pileup: go to what the graph shows"
+						title="Move the pileup (below) to the stretch the graph view shows; the middle of it, when that is too wide for the pileup"
+						><Icon name="arrowDown" size={14} /></button
+					>
+				</div>
+			{/if}
 			{#if pinnedWalks.length > 0}
 				<!-- Walks a link pinned (`pin=`), by name: traced in the graph in these colors. -->
 				<div class="sb-traced" title="Walks traced in the graph">
@@ -3975,10 +4306,74 @@
 				</div>
 			{/if}
 		</div>
+		{#if annotating}
+			<!-- Annotation mode: the arrows so far, each with a box for its words. -->
+			<div class="sb-notes">
+				<span class="sb-k">Annotate</span>
+				{#if notes.length === 0}
+					<span class="sb-hint">Click a node, a deletion arc or a call to put an arrow on it.</span>
+				{/if}
+				{#each notes as n, ni (n.kind + n.id)}
+					<span class="sb-note-item">
+						<Icon name="arrowDown" size={12} />
+						<span class="sb-note-what">{noteLabel(n)}</span>
+						{#if noteSpots[ni]?.state === 'folded'}
+							<span
+								class="sb-note-flag"
+								title="This node is folded into its neighbors in the graph view (Simplify). Its arrow is on the nearest node that is drawn, and says so; the pileup still shows it exactly. Turn Simplify off in the graph's settings to see the node itself."
+								>folded by Simplify</span
+							>
+						{:else if noteSpots[ni]?.state === 'missing'}
+							<span
+								class="sb-note-flag"
+								title={n.kind === 'call'
+									? 'No call is drawn at this position: its call set may be switched off, or the window does not hold it.'
+									: 'This is not in the graph shown: the window does not hold it, or the full graph is still loading.'}
+								>not in this view</span
+							>
+						{/if}
+						<input
+							type="text"
+							placeholder="a few words"
+							aria-label="Text for the annotation on {noteLabel(n)}"
+							maxlength="60"
+							value={n.text}
+							oninput={(e) => (notes = notes.map((x, i) => (i === ni ? { ...x, text: e.currentTarget.value } : x)))}
+						/>
+						<button class="sb-x" onclick={() => (notes = notes.filter((_, i) => i !== ni))} aria-label="Remove this annotation" title="Remove"
+							><Icon name="close" size={12} /></button
+						>
+					</span>
+				{/each}
+				<span class="sb-notes-end">
+					{#if notes.length > 0}
+						<button class="sb-btn" onclick={copyLink} title="Copy a link to this view with its annotations: whoever opens it sees the same arrows and words"
+							><Icon name={linkCopied ? 'check' : 'link'} size={12} />{linkCopied ? 'Copied' : 'Copy link'}</button
+						>
+					{/if}
+					{#if notes.length > 1}<button class="sb-btn" onclick={() => (notes = [])}>Clear all</button>{/if}
+					<button class="sb-btn active" onclick={() => (annotating = false)}>Done</button>
+				</span>
+			</div>
+		{/if}
 		{#if detailsOpen && sel?.details}
 			<div class="sb-details">{@render inspectors()}</div>
 		{/if}
 	</div>
+{/snippet}
+
+{#snippet queryReport()}
+	<QueryReport
+		{locusLabel}
+		stats={reportStats}
+		reduced={simplifyMode === 'sites' ? (inputGfa.reduced ?? null) : null}
+		{fetchInfo}
+		{querying}
+		computing={reportComputing}
+		layoutMs={ms}
+		{walkNoun}
+		expanded
+	/>
 {/snippet}
 
 <!-- Read depth in small, as the graph draws it: the node's line through a ribbon as
@@ -4472,45 +4867,8 @@
 	.cgm-dismiss:hover {
 		background: #f3fbfe;
 	}
-	.sample-empty {
-		display: flex;
-		flex-direction: column;
-		gap: 0.45rem;
-	}
-	.group-title {
-		font-size: 0.68rem;
-		font-weight: 700;
-		letter-spacing: 0.04em;
-		text-transform: uppercase;
-		color: #9aa0aa;
-	}
 
 
-	.sample-empty p {
-		margin: 0;
-		font-size: 0.74rem;
-		line-height: 1.45;
-		color: #4b5563;
-	}
-	.sample-empty code {
-		font-size: 0.7rem;
-	}
-	.sample-empty a {
-		font-size: 0.74rem;
-		color: #6d28d9;
-		text-decoration: none;
-	}
-	.sample-add {
-		font: inherit;
-		font-size: 0.78rem;
-		font-weight: 600;
-		cursor: pointer;
-		border: 1px solid #0e7490;
-		background: #0e7490;
-		color: #fff;
-		padding: 0.35rem 0.5rem;
-		border-radius: 7px;
-	}
 
 	/* Compact checkbox rows (node-info field picker). */
 	.check {
@@ -5499,6 +5857,16 @@
 		display: none;
 	}
 
+	.query-modal {
+		position: absolute;
+		top: 50%;
+		left: 50%;
+		transform: translate(-50%, -50%);
+		z-index: 30;
+		width: 260px;
+		border-radius: 8px;
+		box-shadow: 0 8px 26px rgba(0, 0, 0, 0.35);
+	}
 	/* The bar between the two views. */
 	.selbar {
 		flex: 0 0 auto;
@@ -5624,6 +5992,73 @@
 		display: flex;
 		align-items: center;
 		gap: 0.25rem;
+	}
+	.sb-match {
+		flex: 0 0 auto;
+		display: flex;
+		gap: 2px;
+	}
+	.sb-notes {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.35rem 0.7rem;
+		padding: 0.3rem 0.5rem;
+		border-top: 1px solid #e5e7eb;
+		background: #fffbeb;
+	}
+	.sb-note-item {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.25rem;
+		color: #92400e;
+	}
+	.sb-note-what {
+		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+		font-size: 0.72rem;
+		color: #111827;
+	}
+	.sb-note-item input {
+		font: inherit;
+		font-size: 0.74rem;
+		width: 11rem;
+		height: 22px;
+		box-sizing: border-box;
+		padding: 0 0.35rem;
+		border: 1px solid #d1d5db;
+		border-radius: 5px;
+		background: #fff;
+		color: #111827;
+	}
+	.sb-note-flag {
+		font-size: 0.68rem;
+		font-weight: 600;
+		color: #9a3412;
+		background: #ffedd5;
+		border-radius: 8px;
+		padding: 0 0.4rem;
+		cursor: help;
+	}
+	.sb-notes-end {
+		margin-left: auto;
+		display: inline-flex;
+		gap: 0.3rem;
+	}
+	.gr-badge {
+		position: absolute;
+		top: -5px;
+		right: -5px;
+		min-width: 13px;
+		height: 13px;
+		box-sizing: border-box;
+		padding: 0 3px;
+		border-radius: 7px;
+		background: #f59e0b;
+		color: #111827;
+		font-size: 9px;
+		font-weight: 700;
+		line-height: 13px;
+		text-align: center;
 	}
 	.sb-traced {
 		flex: 0 1 auto;
@@ -5789,5 +6224,154 @@
 			left: 0;
 			top: calc(100% + 6px);
 		}
+	}
+
+	/* The Walks panel, beside the graph's rail. */
+	.walks-pop {
+		position: fixed;
+		z-index: 40;
+		width: 290px;
+		box-sizing: border-box;
+		display: flex;
+		flex-direction: column;
+		gap: 0.45rem;
+		padding: 0.55rem 0.7rem 0.6rem;
+		background: #fff;
+		color: #1f2937;
+		border: 1px solid #e5e7eb;
+		border-radius: 9px;
+		box-shadow: 0 8px 26px rgba(15, 23, 42, 0.2);
+		font-size: 0.8rem;
+		line-height: 1.3;
+	}
+	.wp-title {
+		font-size: 0.72rem;
+		font-weight: 700;
+		letter-spacing: 0.04em;
+		text-transform: uppercase;
+		color: #6b7280;
+	}
+	.wp-note,
+	.wp-sub {
+		margin: 0;
+		font-size: 0.72rem;
+		color: #6b7280;
+	}
+	.wp-note {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+		font-size: 0.78rem;
+		color: #374151;
+	}
+	.wp-play {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
+		align-self: flex-start;
+		font: inherit;
+		font-size: 0.76rem;
+		font-weight: 600;
+		color: #1f2937;
+		background: #fff;
+		border: 1px solid #d1d5db;
+		border-radius: 6px;
+		padding: 0.25rem 0.55rem;
+		cursor: pointer;
+	}
+	.wp-play:hover,
+	.wp-play.active {
+		background: #e0f2fe;
+		border-color: #38bdf8;
+	}
+	.wp-head {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 0.5rem;
+		padding-top: 0.45rem;
+		border-top: 1px solid #eee;
+		font-size: 0.76rem;
+	}
+	.wp-clear {
+		font: inherit;
+		font-size: 0.72rem;
+		color: #0e7490;
+		background: none;
+		border: 0;
+		padding: 0;
+		cursor: pointer;
+		text-decoration: underline;
+	}
+	.wp-list {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		min-height: 0;
+		overflow-y: auto;
+		display: flex;
+		flex-direction: column;
+		gap: 1px;
+	}
+	.wp-list button {
+		width: 100%;
+		display: grid;
+		grid-template-columns: 10px 5.5rem minmax(0, 1fr);
+		align-items: center;
+		gap: 0.45rem;
+		font: inherit;
+		font-size: 0.76rem;
+		text-align: left;
+		color: inherit;
+		background: transparent;
+		border: 1px solid transparent;
+		border-radius: 5px;
+		padding: 0.14rem 0.3rem;
+		cursor: pointer;
+	}
+	.wp-list button:hover {
+		background: #f3f4f6;
+	}
+	.wp-list button.active {
+		background: #e0f2fe;
+		border-color: #38bdf8;
+		font-weight: 600;
+	}
+	/* With a node hovered or selected: the paths through it stand out, the rest fade. */
+	.wp-list button.through .wp-n {
+		font-weight: 700;
+		color: #0e7490;
+	}
+	.wp-list button.through .wp-bar i {
+		background: #0e7490;
+	}
+	.wp-list button.off {
+		opacity: 0.4;
+	}
+	.wp-through {
+		margin: 0;
+		font-size: 0.74rem;
+		color: #0e7490;
+	}
+	.wp-sw {
+		width: 9px;
+		height: 9px;
+		border-radius: 2px;
+		border: 1px solid #cbd5e1;
+		box-sizing: border-box;
+	}
+	.wp-n {
+		font-variant-numeric: tabular-nums;
+	}
+	.wp-bar {
+		height: 5px;
+		border-radius: 3px;
+		background: #e5e7eb;
+		overflow: hidden;
+	}
+	.wp-bar i {
+		display: block;
+		height: 100%;
+		background: #64748b;
 	}
 </style>

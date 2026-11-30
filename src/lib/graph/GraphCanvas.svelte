@@ -7,6 +7,7 @@
 	import {
 		heatmapModeColor,
 		discreteColor,
+		BACKBONE_COLOR,
 		colorForSegment,
 		darkTheme,
 		lightTheme,
@@ -150,6 +151,9 @@
 		sampleLinks = null,
 		sampleBaseline = 0,
 		sampleLinkCounts = false,
+		legend = null,
+		onLegendClose,
+		notes = null,
 		calls = [],
 		activeCallKey = null,
 		dimCallKeys = null,
@@ -278,6 +282,15 @@
 		/** Write the number of reads on each link that is a choice between alleles (a
 		 * deletion arc, a link onto or off the reference). Off: the ribbons alone. */
 		sampleLinkCounts?: boolean;
+		/** The key to the drawing, in its top right corner (so a PNG has it): what
+		 * node color says, the reference line, and the depth ribbons when there are any. */
+		legend?: { color: { caption: string; stops: string[] | null } | null; backbone: boolean; depth: { typical: number; lowMapq: number } | null } | null;
+		/** Annotations: an arrow down onto a node, a deletion arc (by its skip key) or a
+		 * call (any of `keys`: call dots and band marks), with a few words over it.
+		 * `approx`: the node itself is not drawn, the arrow is on the nearest one that is (dashed). */
+		notes?: { kind: 'node' | 'del' | 'call'; seg?: string; skip?: string; keys?: string[]; text: string; approx?: boolean }[] | null;
+		/** A legend box's close button was pressed. */
+		onLegendClose?: (which: 'color' | 'depth') => void;
 		/** Variant calls to mark on their nodes. */
 		calls?: CanvasCall[];
 		activeCallKey?: string | null;
@@ -1185,6 +1198,150 @@
 		drawNodeBases(ctx, width, height);
 		drawLinkCounts(ctx, linkCountLabels, width, height);
 		drawCalls(ctx);
+		drawNotes(ctx, width);
+		drawLegend(ctx, width);
+	}
+
+	// Annotations: an amber arrow onto each thing, its words over the arrow's tail.
+	function drawNotes(ctx: CanvasRenderingContext2D, width: number) {
+		if (!notes?.length) return;
+		ctx.save();
+		// Labels already placed: a later one steps down a line rather than cover one.
+		const placed: { x0: number; x1: number; y: number }[] = [];
+		for (const n of notes) {
+			let at: { x: number; y: number } | null = null;
+			if (n.kind === 'node' && n.seg) {
+				const pts = chainScreenPts(n.seg);
+				if (pts?.length) {
+					const p = alongPts(pts, 0.5);
+					at = { x: p.x, y: p.y - 7 };
+				}
+			} else if (n.kind === 'del' && n.skip) {
+				const hit = skipHits.find((h) => h.skip.key === n.skip);
+				if (hit) {
+					const top = hit.pts.reduce((a, b) => (b.y < a.y ? b : a));
+					const xs = hit.pts.map((p) => p.x);
+					at = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: top.y - 4 };
+				}
+			} else if (n.kind === 'call' && n.keys) {
+				const dot = callHits.find((h) => n.keys!.includes(h.key));
+				const band = dot ? null : refVariantHits.find((h) => n.keys!.includes(h.key));
+				if (dot) at = { x: dot.x, y: dot.y - 8 };
+				else if (band) at = { x: (band.x0 + band.x1) / 2, y: band.y0 - 2 };
+			}
+			if (!at || at.x < 0 || at.x > width) continue;
+			const tail = Math.max(4, at.y - 24);
+			ctx.strokeStyle = '#f59e0b';
+			ctx.fillStyle = '#f59e0b';
+			ctx.lineWidth = 2.5;
+			ctx.lineCap = 'round';
+			ctx.setLineDash(n.approx ? [3, 4] : []);
+			ctx.beginPath();
+			ctx.moveTo(at.x, tail);
+			ctx.lineTo(at.x, at.y - 7);
+			ctx.stroke();
+			ctx.setLineDash([]);
+			ctx.beginPath();
+			ctx.moveTo(at.x, at.y);
+			ctx.lineTo(at.x - 6, at.y - 9);
+			ctx.lineTo(at.x + 6, at.y - 9);
+			ctx.closePath();
+			ctx.fill();
+			if (n.text) {
+				ctx.font = '600 11px ui-sans-serif, system-ui, sans-serif';
+				ctx.textBaseline = 'middle';
+				const tw = ctx.measureText(n.text).width;
+				// Beside the arrow's tail, flipped to its left near the right edge.
+				const left = at.x + 8 + tw + 6 > width;
+				const tx = left ? at.x - 8 - tw : at.x + 8;
+				let ty = tail + 7;
+				while (placed.some((r) => Math.abs(r.y - ty) < 16 && tx - 3 < r.x1 && tx + tw + 3 > r.x0)) ty += 16;
+				placed.push({ x0: tx - 3, x1: tx + tw + 3, y: ty });
+				ctx.globalAlpha = 0.9;
+				ctx.fillStyle = lightMode ? '#ffffff' : '#12151c';
+				ctx.fillRect(tx - 3, ty - 8, tw + 6, 16);
+				ctx.globalAlpha = 1;
+				ctx.fillStyle = lightMode ? '#92400e' : '#fcd34d';
+				ctx.textAlign = 'left';
+				ctx.fillText(n.text, tx, ty + 0.5);
+			}
+		}
+		ctx.restore();
+	}
+
+	// The legends, each in a box of its own in the top right corner: what node color
+	// says (with the reference line), and under it the read depth ribbons. Their
+	// sizes are known ahead, for placing each one's close button over the canvas.
+	const LEGEND_W = 196;
+	const colorLegendH = $derived(legend?.color ? 10 + (1 + (legend.backbone ? 1 : 0)) * 15 : 0);
+	const depthLegendH = $derived(legend?.depth ? 10 + 3 * 15 : 0);
+	const depthLegendY = $derived(8 + (colorLegendH ? colorLegendH + 6 : 0));
+	function drawLegend(ctx: CanvasRenderingContext2D, width: number) {
+		if (!legend) return;
+		const lx = width - LEGEND_W - 8;
+		const ink = lightMode ? '#374151' : '#cbd5e1';
+		const sx = lx + 8;
+		const sw = 34;
+		let y = 0;
+		const box = (top: number, h: number) => {
+			ctx.globalAlpha = 0.9;
+			ctx.fillStyle = lightMode ? '#ffffff' : '#12151c';
+			ctx.beginPath();
+			ctx.roundRect(lx, top, LEGEND_W, h, 6);
+			ctx.fill();
+			ctx.globalAlpha = 1;
+			ctx.strokeStyle = lightMode ? '#d1d5db' : 'rgba(148, 163, 184, 0.4)';
+			ctx.lineWidth = 1;
+			ctx.stroke();
+			y = top + 13;
+		};
+		const label = (text: string) => {
+			ctx.fillStyle = ink;
+			ctx.fillText(text, sx + sw + 8, y + 0.5);
+			y += 15;
+		};
+		ctx.save();
+		ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
+		ctx.textAlign = 'left';
+		ctx.textBaseline = 'middle';
+		if (legend.color) {
+			box(8, colorLegendH);
+			// Node color: the ramp of a heatmap mode, or a few hues for a per-item mode.
+			const stops = legend.color.stops ?? [0, 1, 2, 3, 4].map((i) => discreteColor(i));
+			stops.forEach((c, i) => {
+				ctx.fillStyle = c;
+				ctx.fillRect(sx + (i * sw) / stops.length, y - 3, sw / stops.length + 0.5, 6);
+			});
+			label(legend.color.caption + (legend.color.stops ? ' →' : ''));
+			if (legend.backbone) {
+				ctx.fillStyle = lightMode ? '#111827' : BACKBONE_COLOR;
+				ctx.fillRect(sx, y - 1.5, sw, 3);
+				label('reference');
+			}
+		}
+		if (legend.depth) {
+			box(depthLegendY, depthLegendH);
+			const ribbon = (h: number, low: number) => {
+				ctx.globalAlpha = RIBBON_ALPHA;
+				ctx.fillStyle = lightMode ? '#0891b2' : '#22d3ee';
+				ctx.fillRect(sx, y - h / 2, sw, h);
+				ctx.globalAlpha = 0.8;
+				if (low > 0) {
+					ctx.fillStyle = LOW_MAPQ_COLOR;
+					ctx.fillRect(sx, y - low / 2, sw, low);
+				}
+				ctx.globalAlpha = 1;
+				ctx.fillStyle = '#6b7280';
+				ctx.fillRect(sx, y - 1, sw, 2);
+			};
+			ribbon(11, 0);
+			label(`${Math.round(legend.depth.typical).toLocaleString()}× read depth (typical)`);
+			ribbon(5.5, 0);
+			label('half of it');
+			ribbon(11, 6);
+			label(`reads below MAPQ ${legend.depth.lowMapq}`);
+		}
+		ctx.restore();
 	}
 
 	// ---- a sample's reads and calls, drawn on the graph --------------------------
@@ -2726,6 +2883,8 @@
 		sampleDepth;
 		sampleLinks;
 		sampleLinkCounts;
+		legend;
+		notes;
 		sampleBaseline;
 		calls;
 		activeCallKey;
@@ -3082,6 +3241,13 @@
 		</svg>
 	</button>
 	{/if}
+	<!-- The legends are drawn on the canvas (a PNG has them); their close buttons are not. -->
+	{#if legend?.color && onLegendClose}
+		<button class="legend-x" style="top:10px" onclick={() => onLegendClose?.('color')} aria-label="Hide the node color legend" title="Hide this legend (back on in the graph view's settings)">×</button>
+	{/if}
+	{#if legend?.depth && onLegendClose}
+		<button class="legend-x" style="top:{depthLegendY + 2}px" onclick={() => onLegendClose?.('depth')} aria-label="Hide the read depth legend" title="Hide this legend (back on in the graph view's settings)">×</button>
+	{/if}
 	{#if hoverLabel}
 		<div
 			class="tooltip"
@@ -3173,6 +3339,21 @@
 		border-radius: 4px;
 		white-space: nowrap;
 		z-index: 10;
+	}
+	.legend-x {
+		position: absolute;
+		right: 10px;
+		width: 16px;
+		height: 16px;
+		padding: 0;
+		line-height: 14px;
+		font-size: 12px;
+		border: 0;
+		border-radius: 50%;
+		background: rgba(148, 163, 184, 0.3);
+		color: inherit;
+		cursor: pointer;
+		z-index: 3;
 	}
 	.tooltip.above {
 		transform: translateY(-100%);

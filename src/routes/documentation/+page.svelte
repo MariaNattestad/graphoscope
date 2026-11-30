@@ -170,7 +170,7 @@
 							><img src="{base}/documentation/reads-grouped.webp" alt="The same reads grouped by two picked walks: 166 fit one, 193 the other, 247 either" /></a
 						>
 						<figcaption>
-							The same place with two walks picked (shift-click): the reads sort by which one each fits, 166 and
+							The same place with two walks picked (a click on each): the reads sort by which one each fits, 166 and
 							193, with 247 fitting both equally.
 						</figcaption>
 					</figure>

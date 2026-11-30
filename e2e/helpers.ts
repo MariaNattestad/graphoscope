@@ -98,13 +98,28 @@ export async function exerciseGraphView(page: Page) {
 	await waitForLayout(page);
 	// The hover modes are a menu on the graph's rail; picking one closes it.
 	const hover = page.getByRole('button', { name: 'What hovering a node lights up' });
-	for (const mode of ['The node', 'Its bubble', 'The walks through it']) {
+	for (const mode of ['The node', 'Its bubble']) {
 		await hover.click();
 		await page.getByRole('menuitemradio', { name: mode }).click();
 		await sweepCanvas(page);
 	}
 	await hover.click();
 	await page.getByRole('menuitemradio', { name: 'The node' }).click();
+	// Walks: its panel lists the paths (loading every walk first on a simplified
+	// graph), and its switch traces the walks through a hovered node.
+	const walks = page.getByRole('button', { name: 'Walks', exact: true });
+	if (await walks.isVisible()) {
+		await walks.click();
+		const trace = page.getByRole('dialog', { name: 'Walks' }).getByText('Trace the walks through a hovered node');
+		if (await trace.isVisible({ timeout: 120_000 }).catch(() => false)) {
+			await trace.click();
+			await page.keyboard.press('Escape');
+			await sweepCanvas(page);
+			await walks.click();
+			await trace.click();
+		}
+		await page.keyboard.press('Escape');
+	}
 
 	// The layout picker lives in the graph view's ⚙ menu (a click on the graph closes it).
 	const gear = page.getByRole('button', { name: 'Graph view settings' });

@@ -1625,18 +1625,17 @@
 				</div>
 			</section>
 		{:else}
-			<!-- Before the first graph exists, still show the whole shell (tabs, options
-			     panel with the live report, canvas frame) rather than a bare message. -->
+			<!-- Before the first graph exists, the same frame as with one (the rail's
+			     column, the views' box), with the live query report as a card over the
+			     middle of it, so nothing jumps when the graph arrives. -->
 			<section class="mainview">
 				<div class="tabbody">
 					<div class="shell">
-						<aside class="shell-side">
-							<QueryReport locusLabel={queriedGene ?? locusText} querying={running} />
-						</aside>
+						<div class="shell-rail"></div>
 						<div class="shell-stage">
 							{#if running}
-								<div class="ph-inner light">
-									<span class="ph-spinner"></span> Querying <code>{locusText}</code>…
+								<div class="shell-report">
+									<QueryReport locusLabel={queriedGene ?? locusText} querying={running} />
 								</div>
 							{:else if oversized}
 								<div class="ph-inner warn">
@@ -2257,12 +2256,20 @@
 	/* Pre-first-query shell: the options panel beside an empty canvas frame. */
 	.shell {
 		display: flex;
-		gap: 0.75rem;
+		gap: 0.5rem;
 		height: 100%;
 		padding: 0.6rem;
 	}
-	.shell-side {
-		flex: 0 0 224px;
+	.shell-rail {
+		flex: 0 0 44px;
+		border: 1px solid #e5e7eb;
+		border-radius: 8px;
+		background: #fff;
+	}
+	.shell-report {
+		width: 260px;
+		box-shadow: 0 8px 26px rgba(0, 0, 0, 0.35);
+		border-radius: 8px;
 	}
 	.shell-stage {
 		flex: 1;
@@ -2291,26 +2298,10 @@
 	.ph-inner.warn {
 		color: #fbbf6b;
 	}
-	.ph-spinner {
-		flex: 0 0 auto;
-		width: 18px;
-		height: 18px;
-		border-radius: 50%;
-		border: 2px solid #d3d9e2;
-		border-top-color: #2563eb;
-		animation: spin 0.7s linear infinite;
-	}
 	@keyframes spin {
 		to {
 			transform: rotate(360deg);
 		}
-	}
-
-	code {
-		background: #eef1f5;
-		padding: 0 4px;
-		border-radius: 4px;
-		font-size: 0.9em;
 	}
 
 	@media (max-width: 860px) {
@@ -2348,9 +2339,6 @@
 		   (matches how the loaded graph view already stacks at this width). */
 		.shell {
 			flex-direction: column;
-		}
-		.shell-side {
-			flex: 0 0 auto;
 		}
 		.shell-stage {
 			min-height: 240px;

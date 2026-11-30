@@ -105,7 +105,7 @@ export const PARAMS: ParamDoc[] = [
 		name: 'bases',
 		pages: ['locus', 'gfa', 'gfaidx'],
 		values: '1 | 0',
-		description: 'Spell out the bases of nodes under 5 bp, as colored tiles, when the pileup is open and fewer than 20 nodes are in view. Default 1.'
+		description: 'Spell out the bases of nodes under 5 bp, as colored tiles, when fewer than 20 nodes are in view. Default 1.'
 	},
 	{
 		name: 'exits',
@@ -203,7 +203,7 @@ export const PARAMS: ParamDoc[] = [
 		pages: ['locus'],
 		values: 'graph | reference',
 		description:
-			'What gets columns in the pileup. `graph` (default): every node of the graph, so each allele has columns of its own. `reference`: reference-centric, alleles of up to 10 bp are drawn as marks on the reference columns (a colored base, a deletion line, an insertion tick) and longer alleles keep their columns.'
+			'What gets columns in the pileup. `graph` (default): every node of the graph, so each allele has columns of its own. `reference`: reference-centric, only the reference has columns; every allele off it, whatever its length, is hidden and left as a mark on the reference columns (a colored base, a deletion line, a purple I-beam for an insertion), as a linear genome browser draws it.'
 	},
 	{
 		name: 'callview',
@@ -217,7 +217,7 @@ export const PARAMS: ParamDoc[] = [
 		pages: ['locus', 'gfa', 'gfaidx'],
 		values: 'walk,walk,…',
 		description:
-			'The walk rows selected in the pileup (shift-click a row), by walk name (`#ref` for the reference), comma-separated, up to four. Each selected walk is traced in the graph view in its color. With reads, they are grouped by the selected walks: one walk, between it and the reference; several, between them, each read with the one it fits best. A row not in the window is skipped.'
+			'The walk rows selected in the pileup (click a row), by walk name (`#ref` for the reference), comma-separated, up to four. Each selected walk is traced in the graph view in its color. With reads, they are grouped by the selected walks: one walk, between it and the reference; several, between them, each read with the one it fits best. A row not in the window is skipped.'
 	},
 	{
 		name: 'graph',
@@ -241,6 +241,30 @@ export const PARAMS: ParamDoc[] = [
 			'Which calls the bar steps through; the rest are drawn faint on the call tracks. `all` (default); `indel`: changes longer than 1 bp; `sv`: 50 bp or longer; `differ`: sites that not every call set shown has.'
 	},
 	{
+		name: 'legend',
+		pages: ['locus', 'gfa', 'gfaidx'],
+		values: '1 | 0',
+		description: 'The node color legend drawn in the top right corner of the graph view (with the reference line). It is part of the PNG. Default 1.'
+	},
+	{
+		name: 'depthlegend',
+		pages: ['locus'],
+		values: '1 | 0',
+		description: 'The read depth legend, in a box of its own under the node color legend in the graph view. Default 1.'
+	},
+	{
+		name: 'pileuplegend',
+		pages: ['locus', 'gfa', 'gfaidx'],
+		values: '1 | 0',
+		description: 'The legend drawn in the bottom right corner of the pileup (gray is the reference, gold the alt nodes; with walks selected, what each group of reads is). It is part of the PNG. Default 1.'
+	},
+	{
+		name: 'spotlight',
+		pages: ['locus', 'gfa', 'gfaidx'],
+		values: '1 | 0',
+		description: 'In the pileup, a faint column from top to bottom through the selected call, node or deletion. Default 1.'
+	},
+	{
 		name: 'zoombuttons',
 		pages: ['locus', 'gfa', 'gfaidx'],
 		values: '1',
@@ -252,6 +276,13 @@ export const PARAMS: ParamDoc[] = [
 		values: 'contig:position',
 		description:
 			'Point at a variant call: the record(s) at this CHROM:POS of the call set(s), on the reference (`chr20:36396348`) or inside an insertion on its gRef contig (`chr20_622_alt:3`). The call is selected, brought into view, and marked with an arrow in the graph view and in the pileup.'
+	},
+	{
+		name: 'note',
+		pages: ['locus', 'gfa', 'gfaidx'],
+		values: 'node:id,text | del:from>to,text | call:contig:position,text (repeatable)',
+		description:
+			'An annotation: an amber arrow on one node, deletion arc or variant call, with a few words beside it (the text is optional). Drawn in the graph view and in the pileup, and in the PNG. The pen button on the global rail adds them by clicking.'
 	},
 	{
 		name: 'mark',
@@ -294,6 +325,23 @@ export function parseRange(text: string): GenomicRange | string {
 /** `chr1:1,000-2,000,Alu insertion` → a mark, or an error message. The label is
  * everything after the first comma that follows the end coordinate, so commas
  * inside the coordinates are fine; with no label the coordinates stand in. */
+/** An annotation: an arrow on one thing in the view, with a few words. */
+export interface Note {
+	/** What it points at: a node (by id), a deletion arc (`from>to`, its two
+	 * reference nodes), or a variant call (`contig:position`, every caller's record there). */
+	kind: 'node' | 'del' | 'call';
+	id: string;
+	text: string;
+}
+
+/** `kind:id,text`, as in `note=node:113654158,carries the insertion`. */
+export function parseNote(raw: string): Note | string {
+	const m = /^\s*(node|del|call):([^,]+?)\s*(?:,(.*))?$/.exec(raw);
+	if (!m) return `note "${raw}" isn't node:id, del:from>to or call:contig:position, then an optional ,text`;
+	return { kind: m[1] as Note['kind'], id: m[2].trim(), text: (m[3] ?? '').trim() };
+}
+export const formatNote = (n: Note) => `${n.kind}:${n.id}${n.text ? `,${n.text}` : ''}`;
+
 export function parseMark(text: string): Mark | string {
 	const m = /^\s*([^:\s]+:\s*[\d,]*\d\s*-\s*[\d,]*\d)\s*(?:,(.*))?$/.exec(text);
 	if (!m) return `mark "${text}" isn't contig:start-end,label`;
@@ -397,6 +445,14 @@ export interface GraphViewParams {
 	details?: boolean;
 	/** Which calls the bar steps through. */
 	callfilter?: 'all' | 'indel' | 'sv' | 'differ';
+	/** Annotations: arrows with a few words, on nodes, deletion arcs and calls. */
+	notes?: Note[];
+	/** The legends drawn inside the graph view and the pileup. */
+	legend?: boolean;
+	depthlegend?: boolean;
+	pileuplegend?: boolean;
+	/** The pileup's faint column through the selection. */
+	spotlight?: boolean;
 	/** Zoom buttons on the pileup's rail. */
 	zoombuttons?: boolean;
 	marks: Mark[];
@@ -462,7 +518,7 @@ export function parseParams(p: URLSearchParams, page: ParamPage): ParsedParams {
 		if (c) graph.color = c;
 		else bad('color', v, doc('color'));
 	}
-	for (const name of ['genes', 'bases', 'exits', 'msa', 'depth', 'pileup', 'squish', 'graph', 'details', 'zoombuttons', 'depthnumbers', 'chrome'] as const) {
+	for (const name of ['genes', 'bases', 'exits', 'msa', 'depth', 'pileup', 'squish', 'graph', 'details', 'zoombuttons', 'depthnumbers', 'spotlight', 'legend', 'depthlegend', 'pileuplegend', 'chrome'] as const) {
 		if (!known.has(name) || (v = one(name)) == null) continue;
 		const b = parseBool(v);
 		if (b == null) bad(name, v, '1 or 0');
@@ -520,6 +576,11 @@ export function parseParams(p: URLSearchParams, page: ParamPage): ParsedParams {
 	if ((v = one('select'))) graph.select = v;
 	const pins = p.getAll('pin').map((s) => s.trim()).filter(Boolean);
 	if (pins.length) graph.pin = pins;
+	for (const raw of p.getAll('note')) {
+		const n = parseNote(raw);
+		if (typeof n === 'string') warnings.push(`Ignored ${n}.`);
+		else (graph.notes ??= []).push(n);
+	}
 	for (const raw of p.getAll('mark')) {
 		const m = parseMark(raw);
 		if (typeof m === 'string') warnings.push(`Ignored ${m}.`);

@@ -163,6 +163,14 @@ describe('parseParams', () => {
 		expect(views.graph.zoombuttons).toBe(true);
 		expect(views.warnings).toEqual([]);
 		expect(parse('callfilter=big', 'locus').warnings[0]).toMatch(/all, indel, sv or differ/);
+		// Annotations: an arrow on a node, a deletion arc or a call, with optional words.
+		const noted = parse('note=node:113654158,carries%20it,%20twice&note=call:chr20:63626230&note=del:5%3E9,gone', 'locus');
+		expect(noted.graph.notes).toEqual([
+			{ kind: 'node', id: '113654158', text: 'carries it, twice' },
+			{ kind: 'call', id: 'chr20:63626230', text: '' },
+			{ kind: 'del', id: '5>9', text: 'gone' }
+		]);
+		expect(parse('note=gene:C4A', 'locus').warnings[0]).toMatch(/node:id, del:from>to or call:contig:position/);
 		// Walks are selected in the walks-only pileup too.
 		expect(parse('haps=HG00438%231%23chr2', 'gfa').graph.haps).toEqual(['HG00438#1#chr2']);
 		expect(parse('callview=best', 'locus').warnings[0]).toMatch(/record or graph/);

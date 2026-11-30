@@ -1,6 +1,6 @@
 <script lang="ts" generics="T extends string | number | boolean">
-	// A choice of two to four in a settings menu: a segmented control, with a line
-	// under it saying what the one chosen does.
+	// A choice of two to four in a settings menu: radio buttons, one option to a
+	// line, each with what it does beside it, so every option reads at once.
 	let {
 		options,
 		value = $bindable(),
@@ -14,69 +14,83 @@
 		onchange?: (v: T) => void;
 	} = $props();
 
-	const current = $derived(options.find((o) => o.value === value));
 </script>
 
-<div class="sc">
-	<div class="sc-seg" role="radiogroup" aria-label={label}>
-		{#each options as o (String(o.value))}
-			<button
-				type="button"
-				role="radio"
-				aria-checked={o.value === value}
-				class:active={o.value === value}
-				disabled={o.disabled}
-				title={o.title ?? o.sub}
-				onclick={() => {
-					value = o.value;
-					onchange?.(o.value);
-				}}>{o.label}</button
-			>
-		{/each}
-	</div>
-	{#if current?.sub}<span class="sm-sub">{current.sub}</span>{/if}
+<div class="sc" role="radiogroup" aria-label={label}>
+	{#each options as o (String(o.value))}
+		<button
+			type="button"
+			role="radio"
+			aria-checked={o.value === value}
+			class:active={o.value === value}
+			disabled={o.disabled}
+			title={o.title}
+			onclick={() => {
+				value = o.value;
+				onchange?.(o.value);
+			}}
+		>
+			<i class="sc-dot" aria-hidden="true"></i>
+			<span class="sc-text"><span class="sc-label">{o.label}</span>{#if o.sub}<span class="sm-sub">{o.sub}</span>{/if}</span>
+		</button>
+	{/each}
 </div>
 
 <style>
 	.sc {
 		display: flex;
 		flex-direction: column;
-		gap: 0.25rem;
+		gap: 1px;
 	}
-	.sc-seg {
+	.sc button {
 		display: flex;
-		gap: 2px;
-		background: #eef0f4;
-		border: 1px solid #e6e8ec;
-		border-radius: 8px;
-		padding: 2px;
-	}
-	.sc-seg button {
-		flex: 1;
+		align-items: flex-start;
+		gap: 0.45rem;
+		text-align: left;
 		font: inherit;
-		font-size: 0.72rem;
-		font-weight: 600;
-		cursor: pointer;
+		color: inherit;
 		background: transparent;
-		border: none;
-		color: #6b7280;
-		padding: 0.3rem 0.2rem;
+		border: 0;
 		border-radius: 6px;
-		white-space: nowrap;
+		padding: 0.16rem 0.25rem;
+		cursor: pointer;
 	}
-	.sc-seg button:hover:not(:disabled) {
-		color: #333;
+	.sc button:hover:not(:disabled) {
+		background: #f3f4f6;
 	}
-	.sc-seg button:disabled {
+	.sc button:disabled {
 		opacity: 0.45;
 		cursor: not-allowed;
 	}
-	.sc-seg button.active {
+	/* The radio's dot: a ring, filled when chosen. */
+	.sc-dot {
+		flex: 0 0 auto;
+		width: 13px;
+		height: 13px;
+		box-sizing: border-box;
+		margin-top: 0.12rem;
+		border-radius: 50%;
+		border: 1.5px solid #9ca3af;
 		background: #fff;
-		color: #0e7490;
-		box-shadow: 0 1px 2px rgba(16, 24, 40, 0.1);
 	}
-	.sc-seg button:focus-visible {
+	.sc button.active .sc-dot {
+		border: 4px solid #0e7490;
+	}
+	.sc-text {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+	}
+	.sc-label {
+		font-size: 0.78rem;
+		font-weight: 500;
+		color: #374151;
+	}
+	.sc button.active .sc-label {
+		font-weight: 700;
+		color: #111827;
+	}
+	.sc button:focus-visible {
 		outline: 2px solid #2563eb;
 		outline-offset: 1px;
 	}

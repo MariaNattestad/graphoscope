@@ -131,7 +131,7 @@ export const EXAMPLES: Example[] = [
 				diagram: 'nested-ins',
 				locus: 'chr20:2241100-2241500',
 				shows: 'nested',
-				note: 'An insertion that has another insertion inside it, on some haplotypes. Three heterozygous calls sit on sequence GRCh38 does not have, written on the insertion’s own gRef contig, chr20_3198_alt. Shift-click two walks in the pileup to sort the reads by which one each fits.'
+				note: 'An insertion that has another insertion inside it, on some haplotypes. Three heterozygous calls sit on sequence GRCh38 does not have, written on the insertion’s own gRef contig, chr20_3198_alt. Click two walks in the pileup to sort the reads by which one each fits.'
 			},
 			{
 				label: 'A tangle near the telomere',

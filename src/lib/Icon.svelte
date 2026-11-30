@@ -54,6 +54,13 @@
 		minus: ['M5 12h14'],
 		fit: ['M4 12h16', 'M8 8l-4 4 4 4', 'M16 8l4 4-4 4'],
 		clear: ['M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z', 'M15 9l-6 6', 'M9 9l6 6'],
+		// A walk leaving the reference line and coming back to it.
+		walks: ['M3 16h18', 'M4 16c4 0 4-9 8-9s4 9 8 9'],
+		play: ['M7 5l12 7-12 7z'],
+		stop: ['M7 7h10v10H7z'],
+		pen: ['M4 20l1-4L16 5l3 3L8 19z', 'M14 7l3 3'],
+		arrowUp: ['M12 19V5', 'M6 11l6-6 6 6'],
+		arrowDown: ['M12 5v14', 'M6 13l6 6 6-6'],
 		chevronLeft: ['M15 6l-6 6 6 6'],
 		chevronRight: ['M9 6l6 6-6 6'],
 		copy: ['M9 9h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1z', 'M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1']

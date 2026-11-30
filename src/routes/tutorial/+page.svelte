@@ -32,13 +32,12 @@
 			title: 'A pangenome graph',
 			src: graphOnly(FIRST),
 			look: [
-				'The straight line along the bottom is GRCh38, the reference. Everything off it is sequence that some of the 464 haplotype walks of the HPRC pangenome take instead.',
-				'Loops are insertions and the low arcs over the line are deletions: here a 106 bp repeat unit is gained or lost, and 49 of the walks carry 795 bp more. Color says how many walks go through a node (its legend is in the graph’s settings menu).'
+				'The straight line along the bottom is GRCh38, the reference. Everything off it is sequence that some of the 464 haplotype walks of the HPRC pangenome take instead.'
 			],
 			todo: [
-				{ id: 'node', text: 'Click a node: the bar under the graph says what it is' },
+				{ id: 'node', text: 'Click a node to see what it is' },
 				{ id: 'zoom', text: 'Zoom in with scroll or a pinch' },
-				{ id: 'disco', text: 'Play disco-walks (the mirror-ball button left of the graph)' }
+				{ id: 'disco', text: 'Open Walks (left of the graph) and play through every path' }
 			]
 		},
 		{
@@ -49,7 +48,7 @@
 			],
 			todo: [
 				{ id: 'msa', text: 'Turn the pileup on: the lower half of the paired button, far left' },
-				{ id: 'walk', text: 'Shift-click a walk row in the pileup to trace it in the graph' }
+				{ id: 'walk', text: 'Select a path in Walks, or click a walk row in the pileup' }
 			]
 		},
 		{
@@ -70,7 +69,7 @@
 			],
 			todo: [
 				{ id: 'pileup', text: 'Open the pileup (it opens by itself; its switch is far left)' },
-				{ id: 'call', text: 'Click a call: the bar says what it is, and Details opens the rest' }
+				{ id: 'call', text: 'Click a call, then Details for the rest' }
 			]
 		},
 		{
@@ -78,9 +77,9 @@
 			src: withSample(NESTED, '&bases=0'),
 			look: [
 				'A big insertion with another insertion inside it. The rows at the top of the pileup are the distinct walks here, most common first.',
-				'Shift-click two of them: the reads split into groups by which walk each is closest to.'
+				'Click two of them: the reads split into groups by which walk each is closest to.'
 			],
-			todo: [{ id: 'group', text: 'Shift-click two walk rows to group the reads' }]
+			todo: [{ id: 'group', text: 'Click two walk rows to group the reads' }]
 		},
 		{
 			title: 'Your turn',
@@ -136,10 +135,39 @@
 		if ((q.get('haps') ?? '').split(',').filter((k) => k && k !== '#ref').length >= 2) next.group = true;
 		if (Object.keys(next).some((k) => next[k as Check] !== done[k as Check])) done = next;
 	}
+	// Progress is kept in this browser, so a reload comes back to the same step with
+	// the same things ticked. (Private windows and blocked storage: it starts over.)
+	const STORE = 'graphoscope-tutorial';
+	let restored = $state(false);
 	onMount(() => {
+		try {
+			const saved = JSON.parse(localStorage.getItem(STORE) ?? 'null') as { step?: number; done?: Partial<Record<Check, boolean>> } | null;
+			if (saved) {
+				const next = { ...done };
+				for (const k of Object.keys(next) as Check[]) if (saved.done?.[k]) next[k] = true;
+				done = next;
+				if (Number.isInteger(saved.step) && saved.step! > 0) goto(saved.step!);
+			}
+		} catch {
+			// Nothing saved that can be read: start from the first step.
+		}
+		restored = true;
 		const t = setInterval(look, 700);
 		return () => clearInterval(t);
 	});
+	$effect(() => {
+		const state = JSON.stringify({ step: i, done });
+		if (!restored) return;
+		try {
+			localStorage.setItem(STORE, state);
+		} catch {
+			// Storage is full or blocked: progress lasts until the page is closed.
+		}
+	});
+	function startOver() {
+		done = { node: false, zoom: false, disco: false, walk: false, msa: false, example: false, pileup: false, call: false, group: false };
+		goto(0);
+	}
 
 	const todos = $derived(STEPS.flatMap((s) => s.todo ?? []));
 	const doneCount = $derived(todos.filter((t) => done[t.id]).length);
@@ -180,7 +208,7 @@
 				</ul>
 			{/if}
 			{#if i === STEPS.length - 1}
-				<p class="score">{doneCount} of {todos.length} tried.</p>
+				<p class="score">{doneCount} of {todos.length} tried. <button class="again" onclick={startOver}>Start over</button></p>
 				<p class="links">
 					<a href="{base}/documentation" target="_blank" rel="noopener">Documentation →</a>
 				</p>
@@ -271,6 +299,12 @@
 		cursor: pointer;
 		color: #6b7280;
 		padding: 0 0.2rem;
+	}
+	.again {
+		all: unset;
+		cursor: pointer;
+		color: #4338ca;
+		text-decoration: underline;
 	}
 	.todo {
 		list-style: none;

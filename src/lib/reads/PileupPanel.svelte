@@ -1,5 +1,15 @@
 <script lang="ts" module>
 	/** What the pileup shows, told to the bar above it. */
+	/** The colors of the selected walks, in the order they were selected (the
+	 * reference has none). The graph view traces each selected walk in the same one.
+	 * No yellow: gold is an allele the read's group does not have. */
+	export const WALK_PICK_COLORS = ['#22d3ee', '#e879f9', '#4ade80', '#fb7185'];
+	/** Each selected walk's color, by key. */
+	export function walkPickColors(picked: readonly string[]): Map<string, string> {
+		const m = new Map<string, string>();
+		picked.filter((k) => k !== '#ref').forEach((k, i) => m.set(k, WALK_PICK_COLORS[i % WALK_PICK_COLORS.length]));
+		return m;
+	}
 	export interface PileupStatus {
 		/** Nothing is drawn, and why (or what to do). */
 		message?: string;
@@ -70,9 +80,13 @@
 		callDraw = $bindable('graph'),
 		picked = $bindable([]),
 		zoomButtons = $bindable(false),
+		spotlight = $bindable(true),
+		legend = $bindable(true),
+		notes = null,
+		spotRef = null,
 		onStatus,
-		onPickColors,
 		onClearWalks,
+		onHoverWalk,
 		onNodeFlash,
 		onReadSelect,
 		onCallSelect,
@@ -84,7 +98,6 @@
 		onHoverCall,
 		onReady,
 		onVisible,
-		onMatchGraph,
 		simplifyOff = null,
 		walksOnly = false,
 		rowHighlights = null,
@@ -158,11 +171,20 @@
 		picked?: string[];
 		/** Show the zoom buttons (+, fit, −) on the panel's rail. Off: pinch or ⌘/ctrl + scroll. */
 		zoomButtons?: boolean;
+		/** A faint column, top to bottom, through what is selected: the selected call,
+		 * the selected nodes, or `spotRef`. */
+		spotlight?: boolean;
+		/** Annotations: an arrow over the columns of a call (any of `callKeys`), of
+		 * nodes, or of a stretch of the reference, with a few words beside it. */
+		notes?: { callKeys?: string[]; segIds?: string[]; ref?: { start: number; end: number }; text: string }[] | null;
+		/** The key to the colors, drawn in a corner of the panel (so a PNG has it). */
+		legend?: boolean;
+		/** A selected stretch of the reference with no call or node of its own here (a deletion). */
+		spotRef?: { start: number; end: number } | null;
 		/** What the panel shows, for the bar above it: its counts, or why it shows nothing. */
 		onStatus?: (status: PileupStatus | null) => void;
-		/** The selected walk rows (shift-click) and the color of each: the graph view
-		 * traces them in the same colors. */
-		onPickColors?: (colors: Map<string, string>) => void;
+		/** The walk row under the pointer (by key), or null: the graph view traces it while it is there. */
+		onHoverWalk?: (walkKey: string | null) => void;
 		/** The clear button was pressed: drop the walks traced from outside too (`rowHighlights`). */
 		onClearWalks?: () => void;
 		/** A node column was clicked; flash it in the graph. */
@@ -186,9 +208,8 @@
 		/** The panel's drawing for a PNG export, once its canvas is there. */
 		onReady?: (api: { renderImage: (scale: number) => HTMLCanvasElement | null }) => void;
 		/** What is on screen, and what the window holds off screen. */
-		onVisible?: (v: { segs: Set<string>; calls: Set<string>; windowSegs: Set<string>; windowCalls: Set<string> }) => void;
-		/** Move the window to what the graph view shows. */
-		onMatchGraph?: () => void;
+		/** `ref`: the stretch of the reference on screen (0-based, half-open), or null. */
+		onVisible?: (v: { segs: Set<string>; calls: Set<string>; windowSegs: Set<string>; windowCalls: Set<string>; ref: { start: number; end: number } | null }) => void;
 	} = $props();
 
 	const theme = $derived(lightMode ? baseThemeLight : baseThemeDark);
@@ -259,7 +280,11 @@
 	const fullReversed = $derived(fullGrid && fullOk && gfa ? reversedOf(fullGrid, fullSeqs) : new Set<string>());
 	// Reference-centric columns: alleles this short, replacing this little of the
 	// reference, are marks on the reference columns. Longer ones keep their columns.
-	const FOLD_MAX_BP = 10;
+	// Reference-centric columns hide every allele off the reference, whatever its
+	// length: only marks are left on the reference columns, as in a linear genome
+	// browser. (An allele that cannot be placed between two reference nodes, an
+	// inversion, or the selected node keeps columns of its own.)
+	const FOLD_MAX_BP = Infinity;
 	const folded = $derived(
 		columns === 'reference' && fullGrid && fullOk && gfa
 			? foldSmallAlleles(fullGrid, fullSeqs, gfa.links, { maxBp: FOLD_MAX_BP, reversed: fullReversed })
@@ -304,7 +329,11 @@
 	/** Which bases a read (and a haplotype row) shows in base colors: only where it
 	 * differs from the graph (`novel`), also on alt nodes (`alt`), or every base. */
 	// The MSA spells out the alleles off the reference from the start.
-	let readBases = $state<'novel' | 'alt' | 'all'>(untrack(() => (walksOnly ? 'alt' : 'novel')));
+	// Until one is chosen it follows what the panel shows: with reads, only the
+	// differences (a panel that opened before its reads arrived must not keep the
+	// walks' setting, and spell out every base off the reference on a zoom).
+	let readBasesChoice = $state<'novel' | 'alt' | 'all' | null>(null);
+	const readBases = $derived(readBasesChoice ?? (walksOnly ? 'alt' : 'novel'));
 	const shownReads = $derived(minMapq > 0 ? placed.filter((r) => r.aln.mapq >= minMapq) : placed);
 	const selSet = $derived(new Set(selectedSegIds ?? []));
 	// The pangenome's haplotypes over this window, most carried first: which of the
@@ -348,20 +377,28 @@
 	const refName = $derived(referenceSample || 'reference');
 	// The row the reads are compared to: the reference, until another is picked
 	// (right-click a row). A window without the picked row falls back to it.
-	// Shift-click picks several: the reads are then split between the picked rows,
+	// A click picks one, more clicks several: the reads are then split between the picked rows,
 	// each read with the one it fits best.
-	const pickedRows = $derived(hapRows.filter((r) => picked.includes(r.key)));
+	// A row is picked when any walk in it is: a walk selected in the graph view's
+	// list may not be the one this window's row is named after.
+	const inRow = (r: (typeof hapRows)[number], k: string) => r.key === k || r.members.includes(k);
+	const pickedRows = $derived(hapRows.filter((r) => picked.some((k) => inRow(r, k))));
 	// Picking a haplotype groups the reads at once: with one picked, between it and
 	// the reference. There is no state of one row picked alone.
 	const splitRows = $derived(
 		walksOnly ? [] : pickedRows.length >= 2 ? pickedRows : pickedRows.length === 1 && !pickedRows[0].isReference ? (refRow ? [refRow, pickedRows[0]] : pickedRows) : []
 	);
 	const compareRow = $derived(refRow);
-	// No yellow: gold is an allele the read's group does not have.
-	const SPLIT_COLORS = ['#22d3ee', '#e879f9', '#4ade80', '#fb7185'];
+	const SPLIT_COLORS = WALK_PICK_COLORS;
+	const pickColorOf = $derived(walkPickColors(picked));
+	/** A picked row's color: that of the first selected walk in it. */
+	const rowColor = (r: (typeof hapRows)[number]) => {
+		for (const [k, c] of pickColorOf) if (inRow(r, k)) return c;
+		return SPLIT_COLORS[0];
+	};
 	const SPLIT_TIE = '#64748b';
 	/** A picked row's color: the reference stays gray, the others are colorful. */
-	const splitColor = (i: number) => (splitRows[i]?.isReference ? '#cbd5e1' : SPLIT_COLORS[i % SPLIT_COLORS.length]);
+	const splitColor = (i: number) => (!splitRows[i] || splitRows[i].isReference ? '#cbd5e1' : rowColor(splitRows[i]));
 	/** A walk row's name: how many walks take that path, as the Walks tab counts them. */
 	const walksName = (n: number) => `${n.toLocaleString()} walk${n === 1 ? '' : 's'}`;
 	/** Per column, whether a row has the column's own base there: it passes
@@ -429,7 +466,7 @@
 	function togglePick(row: (typeof hapRows)[number]) {
 		// The first pick joins the row the reads are already compared to.
 		const base = picked.length ? picked : compareRow ? [compareRow.key] : [];
-		picked = base.includes(row.key) ? base.filter((k) => k !== row.key) : [...base, row.key].slice(-SPLIT_COLORS.length);
+		picked = base.some((k) => inRow(row, k)) ? base.filter((k) => !inRow(row, k)) : [...base, row.key].slice(-SPLIT_COLORS.length - 1);
 		readColor = 'ref';
 		scrollY = 0;
 	}
@@ -459,36 +496,28 @@
 	}
 	/** Whether a walk row is selected. */
 	const isPicked = (row: (typeof hapRows)[number]) =>
-		walksOnly ? picked.includes(row.key) : splitRows.includes(row);
-	/** Select a walk row, or take it out (shift-click): the one way to select a walk.
+		walksOnly ? picked.some((k) => inRow(row, k)) : splitRows.includes(row);
+	/** Select a walk row, or take it out (a click): the one way to select a walk.
 	 * With reads, they are grouped by the selected walks; either way the graph view
 	 * traces each selected walk in its color. */
 	function selectWalk(row: (typeof hapRows)[number]) {
 		menu = null;
 		if (walksOnly) {
 			if (row.isReference) return;
-			picked = picked.includes(row.key)
-				? picked.filter((k) => k !== row.key)
+			picked = picked.some((k) => inRow(row, k))
+				? picked.filter((k) => !inRow(row, k))
 				: [...picked, row.key].slice(-SPLIT_COLORS.length);
 			return;
 		}
 		if (picked.length || row.isReference) togglePick(row);
 		else compareTo(row);
 	}
-	/** Each selected walk's color (the reference has none: it is the gray group). */
+	/** The selected rows' colors, by row key (the reference has none: it is the gray group). */
 	const pickColors = $derived.by(() => {
 		const m = new Map<string, string>();
-		if (walksOnly) pickedRows.filter((r) => !r.isReference).forEach((r, i) => m.set(r.key, SPLIT_COLORS[i % SPLIT_COLORS.length]));
-		else
-			splitRows.forEach((r, i) => {
-				if (!r.isReference) m.set(r.key, splitColor(i));
-			});
+		for (const r of walksOnly ? pickedRows : splitRows) if (!r.isReference) m.set(r.key, rowColor(r));
 		return m;
 	});
-	$effect(() => {
-		onPickColors?.(pickColors);
-	});
-	$effect(() => () => onPickColors?.(new Map()));
 	/** Places the reads agree on a difference from the node under them. */
 	const diffs = $derived(grid && ok && pile ? findDifferences(pile, grid.blocks) : []);
 	const diffLabel = (d: (typeof diffs)[number]) =>
@@ -1075,10 +1104,15 @@
 	const GROUP_H = 18;
 	const GROUP_GAP = 6;
 	const groupHeads = $derived(splitRows.length ? (splitRows.length + 1) * (GROUP_H + GROUP_GAP) : 0);
+	/** The row height at which the last row ends at the bottom edge. */
+	const fillRowH = $derived(pile?.rows ? (height - READS_TOP - 8 - groupHeads) / pile.rows : 0);
+	// Stacked rows are thin when zoomed out, so many reads fit. When every row
+	// fits with room to spare, the rows take that room instead (up to the full
+	// 9 px), so a window with few rows of reads does not sit thin over empty space.
 	const rowH = $derived(
 		squish && pile?.rows
-			? Math.min(stackRowH, Math.max(0.2, (height - READS_TOP - 8 - groupHeads) / pile.rows))
-			: stackRowH
+			? Math.min(stackRowH, Math.max(0.2, fillRowH))
+			: Math.max(stackRowH, Math.min(9, Math.floor(fillRowH)))
 	);
 	const totalBp = $derived(grid?.totalBp ?? 0);
 	/** Columns on screen end to end, inserted ones included. */
@@ -1119,6 +1153,63 @@
 		}
 		return lo === Infinity ? null : [lo, Math.max(hi, lo + 1)];
 	}
+	// The key to the colors, drawn in the panel's corner. Plain while nothing is
+	// selected (gray is the reference, gold the alt nodes); with walks selected it
+	// says what each group of reads is.
+	const LEGEND_W = 216;
+	const legendKey = $derived.by((): { title: string | null; items: { color: string; text: string }[] } | null => {
+		if (!legend || !ok || !grid) return null;
+		const gray = lightMode ? '#cbd5e1' : '#596170';
+		if (!walksOnly && readColor === 'strand')
+			return {
+				title: null,
+				items: [
+					{ color: strand.fwd, text: 'forward read' },
+					{ color: strand.rev, text: 'reverse read' },
+					{ color: strand.alt, text: 'alt nodes' }
+				]
+			};
+		if (!walksOnly && splitRows.length)
+			return {
+				title: 'Reads, by the selected walk each fits best',
+				items: [
+					...splitRows.map((r, i) => ({
+						color: splitColor(i),
+						text: r.isReference ? `fits ${refName}` : `fits the selected ${walksName(r.multiplicity)}`
+					})),
+					{ color: SPLIT_TIE, text: 'fits several equally' },
+					{ color: strand.alt, text: 'an allele its own walk does not have' }
+				]
+			};
+		return {
+			title: null,
+			items: [
+				{ color: gray, text: 'reference' },
+				{ color: strand.alt, text: 'alt nodes' }
+			]
+		};
+	});
+	const legendH = $derived(legendKey ? 10 + (legendKey.title ? 15 : 0) + legendKey.items.length * 14 : 0);
+	/** The columns of what is selected, for the spotlight. */
+	const spotCols = $derived.by((): [number, number] | null => {
+		if (!grid || !ok) return null;
+		const band = activeCallKey ? callBands.find((b) => b.key === activeCallKey) : null;
+		if (band) return [band.c0, Math.max(band.c1, band.c0 + 1)];
+		if (spotRef) return refCols(spotRef);
+		let lo = Infinity;
+		let hi = -Infinity;
+		for (const b of grid.blocks)
+			if (selSet.has(b.segId)) {
+				lo = Math.min(lo, b.colStart);
+				hi = Math.max(hi, b.colStart + b.bpLen);
+			}
+		for (const f of folded?.folds.values() ?? [])
+			if (selSet.has(f.segId)) {
+				lo = Math.min(lo, f.c0);
+				hi = Math.max(hi, f.c1, f.c0 + 1);
+			}
+		return lo === Infinity ? null : [lo, hi];
+	});
 	function fit() {
 		userAdjusted = false;
 		if (!grid || !ok) return;
@@ -1210,7 +1301,19 @@
 			windowCalls.add(b.key);
 			if (b.c0 < v1 && b.c1 > v0) calls.add(b.key);
 		}
-		untrack(() => onVisible?.({ segs, calls, windowSegs, windowCalls }));
+		// The reference on screen: the reference blocks' own positions, clipped to the view.
+		let r0 = Infinity;
+		let r1 = -Infinity;
+		for (const b of grid.blocks) {
+			if (!b.isBackbone || b.refStart == null) continue;
+			const a = Math.max(v0, b.colStart);
+			const z = Math.min(v1, b.colStart + b.bpLen);
+			if (z <= a) continue;
+			r0 = Math.min(r0, b.refStart + (a - b.colStart));
+			r1 = Math.max(r1, b.refStart + (z - b.colStart));
+		}
+		const ref = r0 < r1 ? { start: Math.floor(r0), end: Math.ceil(r1) } : null;
+		untrack(() => onVisible?.({ segs, calls, windowSegs, windowCalls, ref }));
 	});
 	// Asked to show a node or a call: pan to it when it is in the window and off
 	// screen. On screen already, nothing moves.
@@ -1320,6 +1423,10 @@
 		grid;
 		theme;
 		selSet;
+		spotlight;
+		spotCols;
+		legendKey;
+		notes;
 		diffs;
 		callBands;
 		setRows;
@@ -1438,6 +1545,9 @@
 			// skips too (a deletion it shares, drawn in `shared`); 2: an allele's node
 			// it goes round.
 			const kind = (c: number) => (!on || on[c] ? 0 : shared && bbCols[c] ? 1 : 2);
+			// A deletion's line is a quarter of the row at most, so a deleted stretch
+			// never reads as a thin read.
+			const delH = Math.max(0.6, Math.min(2, h / 4));
 			for (let c = a; c < b; ) {
 				const kd = kind(c);
 				let e = c + 1;
@@ -1448,11 +1558,11 @@
 					ctx.fillStyle = theme.background;
 					ctx.fillRect(x0, y, w, h);
 					ctx.fillStyle = strand.del;
-					ctx.fillRect(x0, y + h / 2 - 1, w, 2);
+					ctx.fillRect(x0, y + h / 2 - delH / 2, w, delH);
 				} else if (kd === 1) {
 					ctx.fillStyle = shared!;
 					ctx.globalAlpha = alpha;
-					ctx.fillRect(x0, y + h / 2 - 1, w, 2);
+					ctx.fillRect(x0, y + h / 2 - delH / 2, w, delH);
 					ctx.globalAlpha = 1;
 				} else {
 					ctx.fillStyle = fill;
@@ -1597,6 +1707,69 @@
 			const w = f.c1 > f.c0 ? Math.max(2, (XE(f.c1) - X(f.c0))) : 3;
 			ctx.fillStyle = link ? hoverColor : selColor;
 			ctx.fillRect(x0, RULER_H - 3, w, 3);
+		}
+
+		// Annotations: an amber arrow down onto the node track over each one's
+		// columns, its words beside the arrow.
+		const notePlaced: { x0: number; x1: number; y: number }[] = [];
+		for (const n of notes ?? []) {
+			let lo = Infinity;
+			let hi = -Infinity;
+			const band = n.callKeys ? callBands.find((b) => n.callKeys!.includes(b.key)) : null;
+			if (band) [lo, hi] = [band.c0, Math.max(band.c1, band.c0 + 1)];
+			else if (n.ref) {
+				const rc = refCols(n.ref);
+				if (rc) [lo, hi] = rc;
+			} else if (n.segIds) {
+				for (const b of grid.blocks)
+					if (n.segIds.includes(b.segId)) {
+						lo = Math.min(lo, b.colStart);
+						hi = Math.max(hi, b.colStart + b.bpLen);
+					}
+				for (const f of folded?.folds.values() ?? [])
+					if (n.segIds.includes(f.segId)) {
+						lo = Math.min(lo, f.c0);
+						hi = Math.max(hi, f.c1, f.c0 + 1);
+					}
+			}
+			if (lo === Infinity) continue;
+			const x = Math.round((X(lo) + XE(hi)) / 2);
+			if (x < GUTTER || x > GUTTER + matrixW) continue;
+			const tip = MARK_Y - 9;
+			ctx.save();
+			ctx.fillStyle = '#f59e0b';
+			ctx.strokeStyle = '#f59e0b';
+			ctx.lineWidth = 2.5;
+			ctx.lineCap = 'round';
+			ctx.beginPath();
+			ctx.moveTo(x, 3);
+			ctx.lineTo(x, tip - 7);
+			ctx.stroke();
+			ctx.beginPath();
+			ctx.moveTo(x, tip);
+			ctx.lineTo(x - 6, tip - 9);
+			ctx.lineTo(x + 6, tip - 9);
+			ctx.closePath();
+			ctx.fill();
+			if (n.text) {
+				ctx.font = '600 11px ui-sans-serif, system-ui, sans-serif';
+				ctx.textBaseline = 'middle';
+				const tw = ctx.measureText(n.text).width;
+				const left = x + 8 + tw + 6 > width;
+				const tx = left ? x - 8 - tw : x + 8;
+				// A label that would cover an earlier one steps down a line.
+				let ty = 10;
+				while (notePlaced.some((r) => Math.abs(r.y - ty) < 15 && tx - 3 < r.x1 && tx + tw + 3 > r.x0)) ty += 15;
+				notePlaced.push({ x0: tx - 3, x1: tx + tw + 3, y: ty });
+				ctx.globalAlpha = 0.9;
+				ctx.fillStyle = lightMode ? '#ffffff' : '#12151c';
+				ctx.fillRect(tx - 3, ty - 8, tw + 6, 15);
+				ctx.globalAlpha = 1;
+				ctx.fillStyle = lightMode ? '#92400e' : '#fcd34d';
+				ctx.textAlign = 'left';
+				ctx.fillText(n.text, tx, ty);
+			}
+			ctx.restore();
 		}
 
 		// The variant a link points at: an arrow down onto its marker, and a
@@ -1768,8 +1941,11 @@
 			}
 			for (const q of mk.ins) {
 				if (q.col < c0 - 1 || q.col > c1 + 1) continue;
+				// An insertion: an I-beam between two columns, as IGV draws one.
 				ctx.fillStyle = strand.ins;
 				ctx.fillRect(X(q.col) - 1, y, 2, HAP_H);
+				ctx.fillRect(X(q.col) - 3, y, 6, 1.5);
+				ctx.fillRect(X(q.col) - 3, y + HAP_H - 1.5, 6, 1.5);
 			}
 		});
 		if (hapBreak >= 0) {
@@ -2146,7 +2322,7 @@
 				if (s.col < c0 - 1 || s.col > c1 + 1 || (!s.clip && slots.has(s.col)) || (s.clip && !showClips)) continue;
 				ctx.fillStyle = s.clip ? strand.clip : strand.ins;
 				ctx.fillRect(X(s.col) - 1, y - pad, 2, H + 2 * pad);
-				if (!s.clip && k >= 4 && H >= 4) {
+				if (!s.clip && H >= 4) {
 					ctx.fillRect(X(s.col) - 3, y - 1, 6, 1.5);
 					ctx.fillRect(X(s.col) - 3, y + H - 0.5, 6, 1.5);
 				}
@@ -2252,6 +2428,22 @@
 		}
 		ctx.restore();
 
+		// The spotlight: a faint column through what is selected, over every track, so
+		// the eye finds it after a pan.
+		if (spotlight && spotCols) {
+			const x0 = Math.max(GUTTER, X(spotCols[0]));
+			const x1 = Math.min(width, Math.max(XE(spotCols[1]), X(spotCols[0]) + 3));
+			if (x1 > x0) {
+				ctx.save();
+				ctx.fillStyle = lightMode ? 'rgba(2, 132, 199, 0.09)' : 'rgba(125, 211, 252, 0.13)';
+				ctx.fillRect(x0, 0, x1 - x0, height);
+				ctx.fillStyle = lightMode ? 'rgba(2, 132, 199, 0.45)' : 'rgba(125, 211, 252, 0.5)';
+				ctx.fillRect(x0 - 1, 0, 1, height);
+				ctx.fillRect(x1, 0, 1, height);
+				ctx.restore();
+			}
+		}
+
 		// Gutter labels.
 		ctx.fillStyle = theme.gutter;
 		ctx.fillRect(0, 0, GUTTER, height);
@@ -2271,7 +2463,7 @@
 			const pick = splitRows.indexOf(row);
 			// In the MSA nothing is compared, so the reference row is not marked.
 			const on = !walksOnly && byRef && (pick >= 0 || (!splitRows.length && row === compareRow));
-			const lit = rowHighlights?.get(row.key);
+			const lit = rowHighlights?.get(row.key) ?? (walksOnly ? pickColors.get(row.key) : undefined);
 			ctx.font = `${on || lit ? '700 ' : ''}9px ui-sans-serif, system-ui, sans-serif`;
 			ctx.fillStyle = lit ?? (on ? (lightMode ? '#111827' : '#ffffff') : theme.gutterText);
 			const text = row.isReference ? refName.slice(0, 10) : walksName(row.multiplicity);
@@ -2317,10 +2509,7 @@
 			}
 		}
 		ctx.restore();
-		if (walksOnly) {
-			drawnKey = wantKey;
-			return;
-		}
+		if (!walksOnly) {
 		ctx.fillStyle = theme.gutterText;
 		ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
 		ctx.fillText(`${pile.maxDepth}×`, GUTTER - 6, yCov + 8);
@@ -2372,7 +2561,42 @@
 				}
 			});
 			ctx.restore();
-		} else 		ctx.fillText('reads', GUTTER - 6, READS_TOP + 8);
+		} else ctx.fillText('reads', GUTTER - 6, READS_TOP + 8);
+		}
+
+		// The legend, in the bottom right corner, on a plate of the background.
+		if (legendKey) {
+			const lx = width - LEGEND_W - 8;
+			const ly = height - legendH - 8;
+			ctx.save();
+			ctx.globalAlpha = 0.92;
+			ctx.fillStyle = lightMode ? '#ffffff' : '#12151c';
+			ctx.beginPath();
+			ctx.roundRect(lx, ly, LEGEND_W, legendH, 6);
+			ctx.fill();
+			ctx.globalAlpha = 1;
+			ctx.strokeStyle = lightMode ? '#d1d5db' : 'rgba(148, 163, 184, 0.4)';
+			ctx.lineWidth = 1;
+			ctx.stroke();
+			ctx.textAlign = 'left';
+			ctx.textBaseline = 'middle';
+			let y = ly + 12;
+			if (legendKey.title) {
+				ctx.font = '600 10px ui-sans-serif, system-ui, sans-serif';
+				ctx.fillStyle = lightMode ? '#111827' : '#f1f5f9';
+				ctx.fillText(legendKey.title, lx + 8, y);
+				y += 15;
+			}
+			ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
+			for (const it of legendKey.items) {
+				ctx.fillStyle = it.color;
+				ctx.fillRect(lx + 8, y - 4, 14, 8);
+				ctx.fillStyle = lightMode ? '#374151' : '#cbd5e1';
+				ctx.fillText(it.text, lx + 28, y + 0.5);
+				y += 14;
+			}
+			ctx.restore();
+		}
 		drawnKey = wantKey;
 	}
 
@@ -2519,6 +2743,7 @@
 		drag = { x: e.clientX, y: e.clientY, moved: 0 };
 		canvasEl?.setPointerCapture(e.pointerId);
 	}
+	let lastHoverWalk: string | null = null;
 	function onMove(e: PointerEvent) {
 		const rect = canvasEl!.getBoundingClientRect();
 		const px = e.clientX - rect.left;
@@ -2558,31 +2783,7 @@
 							? `${hap.label}: one pangenome walk`
 						: `${hap.multiplicity.toLocaleString()} of ${hapTotal.toLocaleString()} pangenome walks take this path`
 			);
-			if (!walksOnly && hapPick?.fit.has(hap.key))
-				lines.push(
-					hapPick.best.includes(hap.key)
-						? '● Shown because the reads here fit this path, though few walks take it.'
-						: '● One of the paths the reads here fit best.'
-				);
-			if (walksOnly) {
-				if (!hap.isReference)
-					lines.push(
-						isPicked(hap)
-							? 'Selected: traced in the graph in this color. Shift-click to take it out.'
-							: 'Shift-click to select it: it is traced in the graph.'
-					);
-			} else
-				lines.push(
-					isPicked(hap)
-						? hap.isReference
-							? 'Selected: the reads that fit it best are grouped below. Shift-click to take it out.'
-							: 'Selected: the reads that fit it best are grouped below, and it is traced in the graph in this color. Shift-click to take it out.'
-						: hap.isReference
-							? 'The reads are compared to it.'
-							: 'Shift-click to select it: the reads are grouped by the selected walks, and it is traced in the graph.'
-				);
-			// What the row's color says, where the legend used to be.
-			if (!hap.isReference && !isPicked(hap)) lines.push(walksOnly || readColor !== 'ref' ? 'Gray on the reference, gold off it.' : `Gray where it matches ${compareLabel}, gold on another allele.`);
+			if (!hap.isReference || !walksOnly) lines.push(isPicked(hap) ? 'Selected. Click to take it out.' : 'Click to select it.');
 		} else if (r) {
 			const a = r.read.aln;
 			lines.push(a.name);
@@ -2590,11 +2791,6 @@
 				`${r.reverse ? 'reverse' : 'forward'} strand · MAPQ ${a.mapq} · ${a.len} bp${a.edits ? ` · ${a.edits} base${a.edits === 1 ? '' : 's'} differ from the graph` : ' · matches the graph exactly'}`
 			);
 			if (r.offRef) lines.push('follows an allele that is not on the reference');
-			lines.push(
-				readColor === 'ref'
-					? `Gray where it matches ${compareLabel}; a colored base or gold where it has another allele.`
-					: `${r.reverse ? 'Pink: reverse strand' : 'Blue: forward strand'}; gold on an allele off the reference.`
-			);
 			if (a.clipStart || a.clipEnd) lines.push(`soft-clipped: ${a.clipStart + a.clipEnd} bp`);
 		} else if (b && px >= GUTTER && (onNodes || onDepth)) {
 			const col = Math.floor(ucol((px - GUTTER - panX) / pxPerBp));
@@ -2621,6 +2817,11 @@
 		if (overSlot != null) lines.push(...slotLines(overSlot));
 		slotHover = overSlot != null && onNodes ? overSlot : null;
 		hover = lines.length ? { x: px, y: py, lines } : null;
+		const hoverWalk = hap && !hap.isReference ? hap.key : null;
+		if (hoverWalk !== lastHoverWalk) {
+			lastHoverWalk = hoverWalk;
+			onHoverWalk?.(hoverWalk);
+		}
 		const overNode = px >= GUTTER && b && !call && onNodes ? b : null;
 		ownHoverSeg = overNode?.segId ?? null;
 		setOwnHover(overNode ? (overNode.group ?? overNode.segId) : null, call ? call.band.key : null);
@@ -2640,8 +2841,8 @@
 		}
 		const hap = hapRowAt(py);
 		if (hap) {
-			// Shift-click selects the walk (or takes it out). A plain click does nothing.
-			if (e.shiftKey) selectWalk(hap);
+			// A click selects the walk, or takes it out.
+			selectWalk(hap);
 			return;
 		}
 		if (py >= RULER_H - NODE_H - GRAPH_H && py < RULER_H + REF_H) {
@@ -2719,18 +2920,9 @@
 			aria-pressed={columns === 'reference'}
 			aria-label="Reference-centric columns"
 			onclick={() => (columns = columns === 'reference' ? 'graph' : 'reference')}
-			title="Reference-centric columns: alleles of up to {FOLD_MAX_BP} bp are drawn as marks on the reference columns (a colored base, a deletion line, an insertion tick), as in a genome browser. Longer alleles keep columns of their own. Off: every node of the graph has columns."
+			title="Reference-centric columns: only the reference has columns. Every allele off it is hidden and left as a mark (a colored base, a deletion line, a purple I-beam for an insertion), as in a linear genome browser. Off: every node of the graph has columns."
 			><Icon name="columns" /></button
 		>
-		{#if onMatchGraph && !fullscreen}
-			<button
-				class="pt-btn"
-				onclick={onMatchGraph}
-				aria-label="Match the graph view"
-				title="Match the graph view: move the pileup to the stretch the graph view shows. It stays put when the graph is panned or zoomed."
-				><Icon name="target" /></button
-			>
-		{/if}
 		{#if picked.length || rowHighlights?.size}
 			<button
 				class="pt-btn"
@@ -2760,7 +2952,8 @@
 				>
 				{#if settingsOpen}
 					<div class="settings-pop">
-						<SettingsMenu title="Pileup settings" wide style="max-height:{Math.max(220, height - 8)}px">
+						<SettingsMenu title="Pileup settings" wide={3} style="max-height:{Math.max(220, height - 8)}px">
+							<div class="sm-col">
 							{#if !walksOnly}
 								<SettingsSection title="Read rows">
 									<SettingsChoice
@@ -2791,14 +2984,17 @@
 									bind:value={columns}
 									options={[
 										{ value: 'graph', label: 'Graph nodes', sub: 'Every node has columns, so the alleles of a site sit side by side.' },
-										{ value: 'reference', label: 'Reference-centric', sub: `Alleles up to ${FOLD_MAX_BP} bp are marks on the reference columns.` }
+										{ value: 'reference', label: 'Reference-centric', sub: 'Only the reference has columns; every other allele is a mark on them, as in IGV.' }
 									]}
 								/>
 							</SettingsSection>
+							</div>
+							<div class="sm-col">
 							<SettingsSection title={walksOnly ? 'Bases on the walk rows' : 'Bases on reads and walks'}>
 								<SettingsChoice
 									label="Bases shown"
-									bind:value={readBases}
+									value={readBases}
+									onchange={(v) => (readBasesChoice = v)}
 									options={walksOnly
 										? [
 												{ value: 'alt', label: 'Off the reference', sub: "Every base on a node off the reference; the reference's gray." },
@@ -2818,11 +3014,15 @@
 										label="Read color"
 										bind:value={readColor}
 										options={[
-											{ value: 'ref', label: 'By haplotype', sub: `Gray where a read matches ${compareLabel}; shift-click a walk row to group by it.` },
+											{ value: 'ref', label: 'By haplotype', sub: `Gray where a read matches ${compareLabel}; click a walk row to group by it.` },
 											{ value: 'strand', label: 'By strand', sub: 'Blue forward, pink reverse, gold on a pangenome allele.' }
 										]}
 									/>
 								</SettingsSection>
+							{/if}
+							</div>
+							<div class="sm-col">
+							{#if !walksOnly}
 								<SettingsSection title="Calls">
 									<SettingsChoice
 										label="Calls"
@@ -2864,9 +3064,12 @@
 									</SettingsSection>
 								{/if}
 							{/if}
-							<SettingsSection title="Buttons">
+							<SettingsSection title="Marks and buttons">
+								<SettingsSwitch label="Legend" sub="The key to the colors, in the corner; it is in the PNG too." bind:checked={legend} />
+								<SettingsSwitch label="Spotlight on the selection" sub="A faint column through the selected call, node or deletion." bind:checked={spotlight} />
 								<SettingsSwitch label="Zoom buttons" sub="Pinch or ⌘/ctrl + scroll zooms without them." bind:checked={zoomButtons} />
 							</SettingsSection>
+							</div>
 						</SettingsMenu>
 					</div>
 				{/if}
@@ -2898,6 +3101,10 @@
 			onpointerup={onUp}
 			onpointerleave={() => {
 				hover = null;
+				if (lastHoverWalk !== null) {
+					lastHoverWalk = null;
+					onHoverWalk?.(null);
+				}
 				ownHoverSeg = null;
 				slotHover = null;
 				setOwnHover(null, null);
@@ -2937,6 +3144,16 @@
 		{/if}
 		{#if emptyMessage}
 			<div class="empty" role="status">{emptyMessage}</div>
+		{/if}
+		{#if legendKey}
+			<!-- The legend is drawn on the canvas (a PNG has it); its close button is not. -->
+			<button
+				class="legend-x"
+				style="right:10px; bottom:{legendH - 6}px"
+				onclick={() => (legend = false)}
+				aria-label="Hide the legend"
+				title="Hide the legend (back on in the pileup's settings)"><Icon name="close" size={10} /></button
+			>
 		{/if}
 		{#if readsLoading && ok}
 			<div class="loading" style="top:{READS_TOP + 10}px" role="status">Reads loading…</div>
@@ -3023,6 +3240,18 @@
 		overflow: hidden;
 		clip-path: inset(50%);
 		white-space: nowrap;
+	}
+	.canvas-wrap .legend-x {
+		position: absolute;
+		width: 16px;
+		height: 16px;
+		padding: 0;
+		justify-content: center;
+		border-radius: 50%;
+		background: rgba(148, 163, 184, 0.25);
+		border: 0;
+		cursor: pointer;
+		z-index: 3;
 	}
 	/* Why the panel shows nothing, where the drawing would be. */
 	.empty {

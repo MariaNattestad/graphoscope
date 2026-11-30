@@ -53,6 +53,8 @@ export interface MsaRow {
 	isReference: boolean;
 	/** Identical rows are collapsed; this many walks share this trace. */
 	multiplicity: number;
+	/** Every walk in the row, by key (`key` is the first). */
+	members: string[];
 	/** At least one walk in this (deduped) row passes through the selected node. Rows
 	 * through the selected node are ordered first (just under the reference); the rest
 	 * of the window's walks follow. */
@@ -579,6 +581,7 @@ export function buildMsaGrid(gfa: Gfa, opts: BuildOptions): MsaGrid {
 		sample: ref.sample,
 		isReference: true,
 		multiplicity: 1,
+		members: ['#ref'],
 		throughSelected: false,
 		hasInversion: refRes.inversion,
 		cells: refRes.cells
@@ -598,6 +601,7 @@ export function buildMsaGrid(gfa: Gfa, opts: BuildOptions): MsaGrid {
 		const existing = bySig.get(sig);
 		if (existing) {
 			existing.multiplicity++;
+			existing.members.push(`${w.sample}#${w.hapIndex}#${w.seqId}`);
 			existing.throughSelected ||= through;
 			continue;
 		}
@@ -608,6 +612,7 @@ export function buildMsaGrid(gfa: Gfa, opts: BuildOptions): MsaGrid {
 			sample: w.sample,
 			isReference: false,
 			multiplicity: 1,
+			members: [`${w.sample}#${w.hapIndex}#${w.seqId}`],
 			throughSelected: through,
 			hasInversion: inversion,
 			cells

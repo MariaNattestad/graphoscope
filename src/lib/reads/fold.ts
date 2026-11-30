@@ -248,6 +248,41 @@ export function foldSmallAlleles(
 		}
 	}
 
+	// An insertion spelled by several nodes in a row (a node, a bubble inside it,
+	// another node): only its first node follows the reference and only its last
+	// leads back to it, so the ones between know neither end. Where the chain
+	// leaves the reference and rejoins it at the very next base, every node of it
+	// is a bare insertion at that place.
+	const chainStart = new Map(start);
+	const chainEnd = new Map(end);
+	for (let round = 0, moved = true; moved && round < 64; round++) {
+		moved = false;
+		for (const i of alts) {
+			if (!chainStart.has(i))
+				for (const j of before[i])
+					if (!bbPos.has(j) && chainStart.has(j)) {
+						chainStart.set(i, chainStart.get(j)!);
+						moved = true;
+						break;
+					}
+			if (!chainEnd.has(i))
+				for (const j of after[i])
+					if (!bbPos.has(j) && chainEnd.has(j)) {
+						chainEnd.set(i, chainEnd.get(j)!);
+						moved = true;
+						break;
+					}
+		}
+	}
+	for (const i of alts) {
+		if (start.has(i) && end.has(i)) continue;
+		const cs = chainStart.get(i);
+		const ce = chainEnd.get(i);
+		if (cs == null || ce == null || ce !== cs - 1) continue;
+		start.set(i, cs);
+		end.set(i, ce);
+	}
+
 	const replaced = (i: number) => bbOrder.slice(start.get(i)!, end.get(i)! + 1);
 	const fits = (i: number): boolean => {
 		if (bad.has(i) || turned.has(i) || !start.has(i) || !end.has(i) || opts.reversed?.has(blocks[i].segId)) return false;

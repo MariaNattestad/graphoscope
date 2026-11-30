@@ -113,7 +113,6 @@
 			{/if}
 		{/if}
 	{/if}
-	<p class="hint">Step through the calls, filter them and hide a call set in the bar under the graph.</p>
 </section>
 
 <style>
@@ -160,12 +159,6 @@
 	.line.mismatch a {
 		color: inherit;
 		font-weight: 600;
-	}
-	.hint {
-		margin: 0;
-		font-size: 0.68rem;
-		line-height: 1.35;
-		color: #6b7280;
 	}
 	.sets {
 		list-style: none;

@@ -12,8 +12,8 @@
 		wide = false,
 		children
 	}: {
-		/** Two columns of sections side by side, so a long menu shows whole with no scrolling. */
-		wide?: boolean;
+		/** Columns of sections side by side (true: two), so a long menu shows whole with no scrolling. */
+		wide?: boolean | number;
 		title: string;
 		style?: string;
 		el?: HTMLElement;
@@ -21,7 +21,7 @@
 	} = $props();
 </script>
 
-<div class="sm" class:wide role="dialog" aria-label={title} {style} bind:this={el}>
+<div class="sm" class:wide={!!wide} class:three={wide === 3} role="dialog" aria-label={title} {style} bind:this={el}>
 	<div class="sm-title">{title}</div>
 	{@render children()}
 </div>
@@ -44,24 +44,39 @@
 		display: flex;
 		flex-direction: column;
 	}
-	/* Two columns: the sections flow down the first, then the second, none split. */
+	/* Columns side by side. The caller says which sections go in which column
+	   (a .sm-col each), so nothing changes column when a setting changes. */
 	.sm.wide {
-		display: block;
+		display: grid;
 		width: 640px;
-		column-count: 2;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
 		column-gap: 1.4rem;
-		column-rule: 1px solid #eef0f3;
+		align-items: start;
+	}
+	.sm.wide.three {
+		width: 900px;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
 	}
 	.sm.wide .sm-title {
-		column-span: all;
+		grid-column: 1 / -1;
 	}
-	.sm.wide :global(.ss) {
-		break-inside: avoid;
+	.sm.wide :global(.sm-col) {
+		min-width: 0;
+	}
+	.sm.wide :global(.sm-col + .sm-col) {
+		box-shadow: -0.7rem 0 0 -0.65rem #e5e7eb;
+	}
+	@media (max-width: 1040px) {
+		.sm.wide.three {
+			width: 640px;
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
 	}
 	@media (max-width: 720px) {
-		.sm.wide {
+		.sm.wide,
+		.sm.wide.three {
 			width: 320px;
-			column-count: 1;
+			grid-template-columns: minmax(0, 1fr);
 		}
 	}
 	.sm-title {

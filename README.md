@@ -81,9 +81,9 @@ Nothing is surjected onto the linear reference first, so what the graph knows is
   [walks, not haplotypes](https://graphoscope.omgenomics.com/documentation/reads-and-variants#walks)).
 - **The pileup shows reads base by base on the graph's node columns**, under the
   reference and the pangenome's haplotype groups, with one row per caller above the reads.
-  Shift-click a walk row to select it: the reads are split between it and the reference,
+  Click a walk row to select it (hovering it previews its trace in the graph): the reads are split between it and the reference,
   and the walk is traced in the graph view in the same color. The
-  **reference-centric** button on the pileup's rail (`columns=reference`) folds alleles of up to 10 bp onto the
+  **reference-centric** button on the pileup's rail (`columns=reference`) hides every allele off the reference and leaves it as a mark on the
   reference columns, as a genome browser draws them. Try it on
   [the HG003 example](https://graphoscope.omgenomics.com/?dataset=https://graphoscope-data.s3.us-west-2.amazonaws.com/hprc-v2.1/hg003/dataset.json&sample=HG003&ref=grch38&locus=chr20:43643100-43646100&pileup=1)
   with the pileup open. What every pileup control does is in `llms.txt` (`pileup`,
@@ -94,7 +94,7 @@ Nothing is surjected onto the linear reference first, so what the graph knows is
 
 *HG003 (Illumina, 40×) at a big insertion in a big insertion on chr20, on the HPRC v2.1
 graph. Above, the graph view, with each caller's calls in its own row. Below, the read
-pileup: two walks are picked (shift-click, or `haps=` in the link), and the reads are
+pileup: two walks are picked (a click on each, or `haps=` in the link), and the reads are
 split by which one each is closest to: 60 reads with one, 88 with the other.
 [Open this view](https://graphoscope.omgenomics.com/?dataset=https://graphoscope-data.s3.us-west-2.amazonaws.com/hprc-v2.1/hg003/dataset.json&sample=HG003&ref=grch38&locus=chr20:2241100-2241500&pileup=1&bases=0&haps=unknown%2318%23chr20,unknown%2312%23chr20).*
 
@@ -230,7 +230,7 @@ is parsed in your browser and never uploaded.
 - A gRef graph's `gref_` paths give nodes inside insertions their gRef coordinates
 - Pick the reference: any walk or path can be the straight axis
 - Every layout, including a force-directed assembly graph view
-- Shift-click a walk row in the pileup to trace it, or straighten it under the reference
+- Click a walk row in the pileup to trace it, or straighten it under the reference
 - Graph report: N50, depth, dead ends, components
 
 | Fruit fly, 16 strains | Assembly graph, no reference |
@@ -313,8 +313,8 @@ The parsed `Gfa` (from `src/lib/gfa.ts`) drives several views:
   read from UCSC bigBed over HTTP range requests) sits under the backbone on the
   same reference axis.
 
-  A **hover mode** menu on the graph's rail (the node / its bubble / the walks through
-  it) turns the graph itself into the quantitative view — the default, *the node*, is a
+  A **hover mode** menu on the graph's rail (the node / its bubble; the walks through it
+  are a switch in the Walks panel) turns the graph itself into the quantitative view — the default, *the node*, is a
   plain tooltip, with the node's facts in the bar under the graph (a click keeps them
   there), and two richer modes are one switch away:
   - **Bubbles** — a *bubble* is anything that departs from the reference and
@@ -383,12 +383,16 @@ The parsed `Gfa` (from `src/lib/gfa.ts`) drives several views:
   their controls are icon buttons in columns (SVG icons, `src/lib/Icon.svelte`), never
   over a drawing:
   - the **global rail**, left of both views, for what belongs to the whole picture: the
-    node / link / walk counts (click for the query report), GFA, the sample's popover, a
+    node / link / walk counts (click for the query report), GFA, a
     paired switch that turns each view on or off (`graph=0` leaves the pileup alone, at
-    full height), copy link, the one PNG button (the views that are on) and the theme;
-  - the **graph's rail**, inside its box: disco-walks, reset view, hover mode, settings, keys;
-  - the **pileup's rail**, inside its box: reference-centric columns, match the graph
-    view, clear the selected walks, full screen, settings, and zoom buttons when switched
+    full height), copy link, the one PNG button (the views that are on), the annotation pen (arrows with a
+    few words on nodes, deletion arcs and calls; `note=` in the link, and in the PNG) and the theme;
+  - the **graph's rail**, inside its box: Walks, reset view, hover mode, settings, keys.
+    **Walks** opens a panel listing every distinct path through the locus with its walk
+    count; a click selects a path (the same selection as a clicked walk row of the
+    pileup, `haps` in the link), a switch traces the walks through a hovered node, and a
+    button plays through every path (disco-walks);
+  - the **pileup's rail**, inside its box: reference-centric columns, clear the selected walks, full screen, settings, and zoom buttons when switched
     on (`zoombuttons=1`). The pileup has no header row.
   - the **bar between the views** is the inspector: one line for what is hovered or
     selected (a node, call, gene, deletion or read; the pileup's stretch and counts
