@@ -111,6 +111,7 @@
 		backboneOptions = [],
 		backboneNote = null,
 		hasTraversals = true,
+		simplifyNote = null,
 		windowedSubgraph = false,
 		initialView = { marks: [] },
 		hiddenSets = $bindable(new Set<number>()),
@@ -141,6 +142,9 @@
 		 * shows a note and the default coloring avoids coverage. Defaults to true (the
 		 * hosted locus browser, whose walks load on demand). */
 		hasTraversals?: boolean;
+		/** Why this graph cannot be simplified, said under a switched-off Simplify
+		 * choice (a GFA with no walks to tell alleles apart). Null where it can. */
+		simplifyNote?: string | null;
 		/** Layout mode to open on (before the user touches the control). The /gfa page
 		 * uses this to start a no-reference graph in a reference-free mode. Omitted →
 		 * the default anchored mode. */
@@ -3392,7 +3396,9 @@
 					onclick={togglePileup}
 					title={pileupOpen
 						? 'Hide the pileup'
-						: `Show the pileup: every walk's sequence${sample ? ', and the reads,' : ''} base by base along the graph's nodes`}
+						: hasTraversals
+							? `Show the pileup: every walk's sequence${sample ? ', and the reads,' : ''} base by base along the graph's nodes`
+							: "Show the pileup: the backbone's sequence base by base along the graph's nodes (no walks or paths in this GFA, so it is the only row)"}
 					><Icon name="viewPileup" /></button
 				>
 			</div>
@@ -3483,9 +3489,10 @@
 		{#if walksOpen && walksPos}
 			<!-- The Walks panel: beside the graph's rail, fixed to the window (the graph's box clips). -->
 			<div class="walks-pop" role="dialog" aria-label="Walks" bind:this={walksEl} style="top:{walksPos.top}px; left:{walksPos.left}px; max-height:{walksPos.maxH}px">
-				<div class="wp-title">Walks</div>
+				<div class="wp-title">Walks{#if traversalsArePaths && hasTraversals} · this GFA's paths{/if}</div>
 				{#if !hasTraversals}
-					<p class="wp-note">This graph has no walks or paths: its only backbone is the computed one.</p>
+					<p class="wp-note">No walks or paths in this GFA: it has no W or P lines, so there is nothing to list, trace or play through.</p>
+					{#if backboneNote}<p class="wp-sub">{backboneNote}.</p>{/if}
 				{:else if walkLoadBlocked}
 					<p class="wp-note">Too much memory to load these walks on this device: open it on a desktop.</p>
 				{:else if !walksGfa}
@@ -3593,6 +3600,16 @@
 							}
 						]}
 					/>
+				{:else if simplifyNote}
+					<SettingsChoice
+						label="Simplification"
+						value="off"
+						options={[
+							{ value: 'sites', label: 'On', disabled: true, title: simplifyNote },
+							{ value: 'off', label: 'Off', title: 'Every node, as loaded' }
+						]}
+					/>
+					<span class="sm-sub note">{simplifyNote}</span>
 				{/if}
 				<span class="sm-sub">
 					{#if simplifyMode === 'sites'}
@@ -3734,7 +3751,9 @@
 						onchange={() => trackEvent('widget_interact', { widget: 'graph_layout', action: 'color_mode' })}
 					>
 						{#each COLOR_MODES as m (m.mode)}
-							<option value={m.mode}>{m.label}</option>
+							<option value={m.mode} disabled={m.mode === 'coverage' && !hasTraversals}
+								>{m.label}{m.mode === 'coverage' && !hasTraversals ? ' (no walks or paths)' : ''}</option
+							>
 						{/each}
 					</select>
 				</label>
@@ -3772,11 +3791,23 @@
 			<SettingsSection title="View">
 				<SettingsSwitch
 					label="Gene track"
-					sub={referenceFree ? 'Needs a reference-based layout.' : 'Annotated transcripts under the graph.'}
-					bind:checked={showGeneTrack}
-					disabled={referenceFree}
+					sub={!refKey
+						? 'No gene annotations for this graph: they come with the hosted GRCh38 and CHM13 graphs.'
+						: referenceFree
+							? 'Needs a reference-based layout.'
+							: 'Annotated transcripts under the graph.'}
+					checked={showGeneTrack && !!refKey}
+					onchange={(on) => (showGeneTrack = on)}
+					disabled={referenceFree || !refKey}
 				/>
-				{#if windowedSubgraph}
+				{#if !windowedSubgraph}
+					<SettingsSwitch
+						label="Off-locus exits"
+						sub="Nothing is cut off here: this is the whole graph, not a window of a larger one."
+						checked={false}
+						disabled
+					/>
+				{:else}
 					<SettingsSwitch
 						label="Off-locus exits"
 						sub="Cue haplotypes cut off at the window edge."
@@ -3830,16 +3861,19 @@
 			{/snippet}
 			<div class="stage" class:msa-open={pileupOpen} class:off={!graphOpen}>
 				<div class="graph-tools" class:light={lightMode}>
-					{#if !bare && hasTraversals}
+					{#if !bare}
 						<button
 							bind:this={walksBtn}
 							class="gt-btn"
-							class:active={walksOpen || disco || hoverMode === 'walk'}
+							class:unavailable={!hasTraversals}
+							class:active={walksOpen || (hasTraversals && (disco || hoverMode === 'walk'))}
 							onclick={() => (walksOpen = !walksOpen)}
 							aria-haspopup="dialog"
 							aria-expanded={walksOpen}
-							aria-label="Walks"
-							title="Walks: every distinct path through this locus with its count, select some to trace them, trace the walks through a hovered node, or play through them all"
+							aria-label={hasTraversals ? 'Walks' : 'Walks (no walks or paths in this GFA)'}
+							title={hasTraversals
+								? 'Walks: every distinct path through this locus with its count, select some to trace them, trace the walks through a hovered node, or play through them all'
+								: 'Walks (no walks or paths in this GFA)'}
 							><Icon name="walks" />{#if disco}<span class="gt-txt">{(discoIndex % Math.max(1, discoWalks.length)) + 1}/{discoWalks.length}</span>{/if}</button
 						>
 					{/if}
@@ -5202,6 +5236,10 @@
 	}
 	:global(svg.cam) {
 		display: block;
+	}
+	/* There, but with nothing to act on in this graph: its title and panel say why. */
+	.gt-btn.unavailable {
+		opacity: 0.45;
 	}
 	.gt-btn:disabled {
 		opacity: 0.6;

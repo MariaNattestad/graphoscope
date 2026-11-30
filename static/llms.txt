@@ -130,6 +130,13 @@ To check what loaded without reading the picture, wait for `done` and read `wind
 
 - `example`: `mlph` (bundled), `fly` (bundled), `gref` (bundled: a made-up insertion carried by some haplotypes, with nested variants and vg's `gref_` paths), `drb1`, `mt`, `plasmids`, `tiny`.
 - `url`: an http(s) URL of a GFA file. The server must send CORS headers.
+- `simplify`: a number of bp turns Simplify on at that threshold (`simplify=50`), run in the browser on the file by the locus browser's own code. Default `off`: the file is drawn as loaded. It needs walks or paths (`W` or `P` lines; a path is read as the walk saying the same thing) and numeric segment ids; on any other file it is ignored with a warning. The walks of the whole file stay traceable (`pin`, the Walks panel, the pileup).
+- `view`: `graph` | `data` (the file as tables and GFA text, with a download; with Simplify on, the simplified graph and both downloads). Default `graph`.
+
+The page has the locus browser's rails and buttons. What a file of your own cannot have is said in place, not hidden:
+- A GFA with no walks or paths (no `W` or `P` lines: rGFA, an assembly graph): the Walks button stays, dimmed, named "Walks (no walks or paths in this GFA)", and its panel says the same; the pileup has the backbone's row only; `color=coverage` is not offered (the default there is `length`); Simplify is off with the reason under it. The backbone is the one from the rGFA tags, or a computed longest path.
+- No gene track (`genes` does nothing: annotations come with the hosted GRCh38 and CHM13 graphs) and no off-locus exits (the file is whole, not a window).
+- No reads or variant calls: a sample is laid over the hosted graphs or a dataset's own graph on the locus browser.
 
 ## gfaidx browser parameters (`/gfaidx`, experimental)
 

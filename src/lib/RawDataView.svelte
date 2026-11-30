@@ -10,6 +10,7 @@
 	let {
 		gfa,
 		rawText,
+		downloadName,
 		downloadRaw,
 		downloadingRaw = false,
 		allWalksGfa = null,
@@ -20,6 +21,9 @@
 	}: {
 		gfa: Gfa;
 		rawText: string;
+		/** The file name the download is saved under (a file of the user's own keeps
+		 * its name). Without one: `subgraph.gfa`, or `subgraph.simplified.gfa`. */
+		downloadName?: string;
 		/** Fetches and downloads the unsimplified subgraph (every haplotype walk). */
 		downloadRaw?: () => void;
 		downloadingRaw?: boolean;
@@ -84,7 +88,7 @@
 
 	function download() {
 		trackEvent('widget_interact', { widget: 'raw_data', action: 'download_gfa' });
-		save(rawText, isReduced ? 'subgraph.simplified.gfa' : 'subgraph.gfa');
+		save(rawText, downloadName || (isReduced ? 'subgraph.simplified.gfa' : 'subgraph.gfa'));
 	}
 
 	const rawLineCount = $derived(rawText ? rawText.split('\n').length : 0);
@@ -158,7 +162,7 @@
 				<tr><th>sample</th><th>hap</th><th>contig</th><th>start</th><th>end</th><th>steps</th><th>path (first steps)</th></tr>
 			</thead>
 			<tbody>
-				{#each walksToShow.slice(0, PREVIEW) as w (w.sample + w.hapIndex + w.seqId + w.start)}
+				{#each walksToShow.slice(0, PREVIEW) as w, i (i)}
 					<tr>
 						<td>{w.sample}</td><td>{w.hapIndex}</td><td>{w.seqId}</td>
 						<td>{w.start.toLocaleString()}</td><td>{w.end.toLocaleString()}</td>

@@ -232,6 +232,10 @@ is parsed in your browser and never uploaded.
 - Every layout, including a force-directed assembly graph view
 - Click a walk row in the pileup to trace it, or straighten it under the reference
 - Graph report: N50, depth, dead ends, components
+- The same rails and buttons as the locus browser: Simplify (run in your browser, for a file with walks or paths),
+  the Walks panel for walks and paths alike, the pileup, the GFA tables and download, link, PNG and annotations
+- What a file cannot have is said where the button is: a GFA with no walks or paths keeps a dimmed Walks button
+  named "no walks or paths in this GFA"; the gene track, off-locus exits, and reads and calls are for the hosted graphs
 
 | Fruit fly, 16 strains | Assembly graph, no reference |
 |---|---|

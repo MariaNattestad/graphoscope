@@ -203,6 +203,46 @@ test.describe('links for agents', () => {
 		expect(meta.Source).toContain('mark=chr2:238,000,000-238,001,000,test');
 	});
 
+	test('/gfa keeps the locus browser\'s buttons: Simplify and the GFA tab on a file with walks', async ({ page }) => {
+		await page.goto('/gfa?example=mlph&simplify=50');
+		await waitForDone(page);
+		const full = await page.evaluate(() => fetch('/examples/MLPH.chm13.subset.gfa').then((r) => r.text()));
+		const fullNodes = full.split('\n').filter((l) => l.startsWith('S\t')).length;
+		const drawn = await page.evaluate(
+			() => (window as unknown as { graphoscope: { complexity: { nodes: number } } }).graphoscope.complexity.nodes
+		);
+		expect(drawn).toBeLessThan(fullNodes);
+		expect(new URL(page.url()).searchParams.get('simplify')).toBe('50');
+		await expect(page.getByRole('button', { name: 'Walks', exact: true })).toBeVisible();
+		// Off again: the file as loaded, and the parameter leaves the link.
+		await page.getByRole('button', { name: 'Graph view settings' }).click();
+		await page.getByRole('radiogroup', { name: 'Simplification' }).getByRole('radio').nth(1).click();
+		await expect.poll(() => new URL(page.url()).searchParams.get('simplify')).toBeNull();
+		await page.keyboard.press('Escape');
+		await page.getByRole('button', { name: 'GFA', exact: true }).click();
+		await expect.poll(() => new URL(page.url()).searchParams.get('view')).toBe('data');
+		await expect(page.getByRole('button', { name: 'Download .gfa' })).toBeVisible();
+		await page.getByRole('button', { name: '← Back to the graph' }).click();
+		await expect.poll(() => new URL(page.url()).searchParams.get('view')).toBeNull();
+	});
+
+	test('/gfa says what a file with no walks or paths cannot do', async ({ page }) => {
+		await page.goto('/gfa');
+		const gfa = 'H\tVN:Z:1.0\nS\t1\tACGTACGT\nS\t2\tG\nS\t3\tT\nS\t4\tCCGGAACC\nL\t1\t+\t2\t+\t0M\nL\t1\t+\t3\t+\t0M\nL\t2\t+\t4\t+\t0M\nL\t3\t+\t4\t+\t0M\n';
+		await page.locator('input[type=file]').setInputFiles({ name: 'bare.gfa', mimeType: 'text/plain', buffer: Buffer.from(gfa) });
+		await waitForDone(page);
+		const walks = page.getByRole('button', { name: 'Walks (no walks or paths in this GFA)' });
+		await expect(walks).toBeVisible();
+		await walks.click();
+		await expect(page.getByRole('dialog', { name: 'Walks' })).toContainText('No walks or paths in this GFA');
+		await page.keyboard.press('Escape');
+		await page.getByRole('button', { name: 'Graph view settings' }).click();
+		const simplify = page.getByRole('radiogroup', { name: 'Simplification' });
+		await expect(simplify.getByRole('radio').first()).toBeDisabled();
+		await expect(page.getByText('this file has no walks or paths')).toBeVisible();
+		await expect(page.getByText('No gene annotations for this graph')).toBeVisible();
+	});
+
 	test('a link with no graph says so', async ({ page }) => {
 		await page.goto('/gfa?example=nope');
 		await waitForDone(page);

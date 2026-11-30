@@ -139,8 +139,14 @@ describe('parseParams', () => {
 
 	it('names the page a misplaced parameter belongs to', () => {
 		expect(parse('example=mlph').warnings[0]).toMatch(/only applies to the \/gfa viewer/);
-		expect(parse('simplify=100', 'gfa').warnings[0]).toMatch(/only applies to the locus browser/);
-		expect(parse('simplify=100', 'gfa').page.simplify).toBeUndefined();
+		expect(parse('context=100', 'gfa').warnings[0]).toMatch(/only applies to the locus browser/);
+	});
+
+	it('takes Simplify and the GFA tab on /gfa', () => {
+		const p = parse('simplify=100&view=data', 'gfa');
+		expect(p.warnings).toEqual([]);
+		expect(p.page.simplify).toBe(100);
+		expect(p.page.view).toBe('data');
 	});
 
 	it('takes sample parameters on the locus browser', () => {

@@ -56,9 +56,10 @@ export const PARAMS: ParamDoc[] = [
 	},
 	{
 		name: 'simplify',
-		pages: ['locus', 'gfaidx'],
+		pages: ['locus', 'gfa', 'gfaidx'],
 		values: 'bp | off',
-		description: 'Pop variants under this many bp (default 50). `off` shows the unsimplified graph.'
+		description:
+			'Pop variants under this many bp (default 50). `off` shows the unsimplified graph. On /gfa the default is `off` (the file as loaded) and a number turns Simplify on, for a GFA with walks or paths and numeric segment ids.'
 	},
 	{
 		name: 'index',
@@ -113,7 +114,7 @@ export const PARAMS: ParamDoc[] = [
 		values: '1 | 0',
 		description: 'Draw cues on haplotypes cut off at the window edge. Default 1.'
 	},
-	{ name: 'view', pages: ['locus'], values: 'graph | data', description: 'Which tab is open. Default graph.' },
+	{ name: 'view', pages: ['locus', 'gfa'], values: 'graph | data', description: 'Which tab is open. Default graph.' },
 	{
 		name: 'range',
 		pages: ['locus', 'gfa', 'gfaidx'],
