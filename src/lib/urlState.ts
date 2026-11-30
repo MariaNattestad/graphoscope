@@ -166,6 +166,12 @@ export const PARAMS: ParamDoc[] = [
 	{ name: 'sample', pages: ['locus'], values: 'name', description: 'What to call the sample whose reads and calls are loaded.' },
 	{ name: 'depth', pages: ['locus'], values: '1 | 0', description: 'Draw read depth on the graph when coverage or reads are loaded. Default 1.' },
 	{
+		name: 'depthnumbers',
+		pages: ['locus'],
+		values: '1',
+		description: 'Write the number of reads on deletion arcs and on links onto or off the reference. Default: no numbers; the bar gives a hovered or selected one.'
+	},
+	{
 		name: 'pileup',
 		pages: ['locus', 'gfa', 'gfaidx'],
 		values: '1 | 0',
@@ -208,10 +214,37 @@ export const PARAMS: ParamDoc[] = [
 	},
 	{
 		name: 'haps',
-		pages: ['locus'],
+		pages: ['locus', 'gfa', 'gfaidx'],
 		values: 'walk,walk,…',
 		description:
-			'The pileup\'s haplotype rows picked to compare the reads to, by walk name (`#ref` for the reference), comma-separated, up to four. One haplotype: the reads are split between it and the reference; several: between them, each read with the one it fits best. A row not in the window is skipped.'
+			'The walk rows selected in the pileup (shift-click a row), by walk name (`#ref` for the reference), comma-separated, up to four. Each selected walk is traced in the graph view in its color. With reads, they are grouped by the selected walks: one walk, between it and the reference; several, between them, each read with the one it fits best. A row not in the window is skipped.'
+	},
+	{
+		name: 'graph',
+		pages: ['locus', 'gfa', 'gfaidx'],
+		values: '1 | 0',
+		description:
+			'The graph view. `0` hides it and gives the pileup the whole height (the pileup opens if it was closed). Default 1.'
+	},
+	{
+		name: 'details',
+		pages: ['locus', 'gfa', 'gfaidx'],
+		values: '1',
+		description:
+			'Open the second row of the bar between the two views: everything about the selected call, node, gene or deletion. Default: one line only.'
+	},
+	{
+		name: 'callfilter',
+		pages: ['locus'],
+		values: 'all | indel | sv | differ',
+		description:
+			'Which calls the bar steps through; the rest are drawn faint on the call tracks. `all` (default); `indel`: changes longer than 1 bp; `sv`: 50 bp or longer; `differ`: sites that not every call set shown has.'
+	},
+	{
+		name: 'zoombuttons',
+		pages: ['locus', 'gfa', 'gfaidx'],
+		values: '1',
+		description: 'Show zoom buttons (+, fit, −) on the pileup\'s rail. Default: none; pinch or ⌘/ctrl + scroll zooms.'
 	},
 	{
 		name: 'call',
@@ -356,6 +389,16 @@ export interface GraphViewParams {
 	haps?: string[];
 	/** A variant call to point at, by its record's CHROM and POS. */
 	call?: { contig: string; pos: number };
+	/** Read counts written on the graph's links. */
+	depthnumbers?: boolean;
+	/** Show the graph view (false: the pileup alone). */
+	graph?: boolean;
+	/** The bar's second row, with everything about the selection, is open. */
+	details?: boolean;
+	/** Which calls the bar steps through. */
+	callfilter?: 'all' | 'indel' | 'sv' | 'differ';
+	/** Zoom buttons on the pileup's rail. */
+	zoombuttons?: boolean;
 	marks: Mark[];
 }
 
@@ -419,7 +462,7 @@ export function parseParams(p: URLSearchParams, page: ParamPage): ParsedParams {
 		if (c) graph.color = c;
 		else bad('color', v, doc('color'));
 	}
-	for (const name of ['genes', 'bases', 'exits', 'msa', 'depth', 'pileup', 'squish', 'chrome'] as const) {
+	for (const name of ['genes', 'bases', 'exits', 'msa', 'depth', 'pileup', 'squish', 'graph', 'details', 'zoombuttons', 'depthnumbers', 'chrome'] as const) {
 		if (!known.has(name) || (v = one(name)) == null) continue;
 		const b = parseBool(v);
 		if (b == null) bad(name, v, '1 or 0');
@@ -440,6 +483,11 @@ export function parseParams(p: URLSearchParams, page: ParamPage): ParsedParams {
 		const c = v.toLowerCase();
 		if (c === 'record' || c === 'graph') graph.callview = c;
 		else bad('callview', v, 'record or graph');
+	}
+	if (known.has('callfilter') && (v = one('callfilter'))) {
+		const c = v.toLowerCase();
+		if (c === 'all' || c === 'indel' || c === 'sv' || c === 'differ') graph.callfilter = c;
+		else bad('callfilter', v, 'all, indel, sv or differ');
 	}
 	if (known.has('haps') && (v = one('haps'))) {
 		const keys = v

@@ -126,6 +126,7 @@
 		onHoverSegment,
 		skipBubbles = [],
 		activeSkipKey = null,
+		markSkipKey = null,
 		onHoverSkip,
 		onSelectSkip,
 		exitHighlightSegments = null,
@@ -148,8 +149,10 @@
 		sampleDepth = null,
 		sampleLinks = null,
 		sampleBaseline = 0,
+		sampleLinkCounts = false,
 		calls = [],
 		activeCallKey = null,
+		dimCallKeys = null,
 		hoverCallKey = null,
 		onHoverCall,
 		callHint,
@@ -204,6 +207,8 @@
 		/** The skip bubble to draw emphasised (its key), or null. Everything else dims,
 		 * mirroring the node-bubble spotlight. */
 		activeSkipKey?: string | null;
+		/** The deletion arc under the pointer or selected: drawn bold, nothing else dimmed. */
+		markSkipKey?: string | null;
 		/** The skip bubble under the pointer changed (its key, or null). */
 		onHoverSkip?: (key: string | null) => void;
 		/** A skip bubble was clicked (or cleared); shown in the inspector. */
@@ -270,9 +275,14 @@
 		sampleLinks?: Map<string, number> | null;
 		/** The depth one full-thickness ribbon stands for (the sample's typical depth). */
 		sampleBaseline?: number;
+		/** Write the number of reads on each link that is a choice between alleles (a
+		 * deletion arc, a link onto or off the reference). Off: the ribbons alone. */
+		sampleLinkCounts?: boolean;
 		/** Variant calls to mark on their nodes. */
 		calls?: CanvasCall[];
 		activeCallKey?: string | null;
+		/** Calls and band variants (by key) a filter leaves out: drawn faint, still clickable. */
+		dimCallKeys?: ReadonlySet<string> | null;
 		/** A call to mark as under the pointer in another view. */
 		hoverCallKey?: string | null;
 		/** The call under the pointer here. */
@@ -590,8 +600,11 @@
 	}
 	let msaLabelHits: MsaLabelHit[] = [];
 	// Flip the tooltip above the cursor near the bottom of the stage (the gene
-	// track lives there, and a tooltip below would clip against the frame).
-	const tooltipAbove = $derived(hoverPos.y > 360);
+	// track and the call rows live there, and a tooltip below would clip against
+	// the frame), and to the left of it near the right edge. The stage can be
+	// short (the pileup takes most of the height), so this goes by its own size.
+	const tooltipAbove = $derived(hoverPos.y > Math.min(360, (canvasEl?.clientHeight ?? 400) - 44));
+	const tooltipLeft = $derived(hoverPos.x > (canvasEl?.clientWidth ?? 800) - 340);
 
 	function setHovered(segId: string | null) {
 		if (segId !== hoveredSegment) onHoverSegment?.(segId);
@@ -945,8 +958,9 @@
 				if (anyHighlight && !inBubble) ctx.globalAlpha = 0.15;
 			} else if (isDeletionSkip) {
 				const { dir, peakY, run, x1, x2 } = traceSkipBow(ctx, ax, ay, bx, by);
-				ctx.lineWidth = skipActive ? 3 : 1.5;
-				if (skipActive) ctx.strokeStyle = theme.bubbleHighlight;
+				const skipMarked = skip != null && skip.key === markSkipKey;
+				ctx.lineWidth = skipActive || skipMarked ? 3 : 1.5;
+				if (skipActive || skipMarked) ctx.strokeStyle = theme.bubbleHighlight;
 				else if (anyHighlight) ctx.globalAlpha = 0.15;
 				// Record a sampled polyline of the bow so the pointer can hit-test it:
 				// both shoulders sampled, the flat top left as one long segment (the hit
@@ -1005,9 +1019,9 @@
 				ctx.lineCap = 'butt';
 				ctx.setLineDash([]);
 				ctx.stroke();
-				// Count labels only where a link is a choice between alleles: a deletion
-				// arc, or a link onto or off the reference.
-				if (isDeletionSkip || !layout.backboneSegIds.has(link.from) || !layout.backboneSegIds.has(link.to)) {
+				// Count labels, when asked for, only where a link is a choice between
+				// alleles: a deletion arc, or a link onto or off the reference.
+				if (sampleLinkCounts && (isDeletionSkip || !layout.backboneSegIds.has(link.from) || !layout.backboneSegIds.has(link.to))) {
 					const m = layout.nodesById.get(link.bendNode);
 					const mx = isDeletionSkip || !m ? (ax + bx) / 2 : 0.25 * ax + 0.5 * toScreenX(m.x) + 0.25 * bx;
 					const my = isDeletionSkip
@@ -1342,7 +1356,7 @@
 			const isActive = c.key === activeCallKey;
 			const drop = 11;
 			ctx.strokeStyle = c.tint ?? CALL_PLAIN;
-			ctx.globalAlpha = isActive ? 1 : 0.75;
+			ctx.globalAlpha = (isActive ? 1 : 0.75) * (dimCallKeys?.has(c.key) ? 0.3 : 1);
 			ctx.lineWidth = isActive ? 3 : 2;
 			ctx.beginPath();
 			ctx.moveTo(p.x, p.y + R);
@@ -1391,6 +1405,7 @@
 					ctx.restore();
 					ctx.lineWidth = 1.5;
 				}
+				ctx.globalAlpha = dimCallKeys?.has(c.key) && !isActive ? 0.3 : 1;
 				ctx.beginPath();
 				ctx.arc(x, y, r, 0, Math.PI * 2);
 				ctx.fillStyle = lightMode ? '#ffffff' : '#0b0d12';
@@ -1409,6 +1424,7 @@
 				ctx.strokeStyle = isActive ? (lightMode ? '#111827' : '#ffffff') : color;
 				ctx.lineWidth = isActive ? 2.5 : 1.5;
 				ctx.stroke();
+				ctx.globalAlpha = 1;
 				callHits.push({ x, y, key: c.key, label: c.label });
 			} else {
 				const text = String(group.length);
@@ -2111,6 +2127,13 @@
 		const where = (v: VcfVariant) =>
 			`${contig}:${v.pos.toLocaleString()}`;
 		const points: { x: number; v: VcfVariant }[] = [];
+		// A variant a filter leaves out is faint; so is one that did not PASS.
+		const alphaOf = (v: VcfVariant, active: boolean) =>
+			(vcfPassed(v) ? 1 : 0.4) * (dimCallKeys?.has(v.key) && !active ? 0.3 : 1);
+		// The selected variant names itself beside its mark.
+		let activeLabel: { x: number; text: string } | null = null;
+		const nameOf = (v: VcfVariant) =>
+			`${v.alleles.map((a) => a.label).join(' / ')}${v.zygosity === 'het' ? ' · het' : hom(v) ? ' · hom' : ''}`;
 		for (const v of rowVariants) {
 			const VCF_COLOR = colorOf(v);
 			const s = Math.min(...v.alleles.map((a) => a.start));
@@ -2120,7 +2143,8 @@
 			if (x1 < -R || x0 > width + R) continue;
 			if (e > s && x1 - x0 >= R * 2) {
 				const active = v.key === activeRefVariantKey;
-				ctx.globalAlpha = vcfPassed(v) ? 1 : 0.4;
+				ctx.globalAlpha = alphaOf(v, active);
+				if (active) activeLabel = { x: x1 + 5, text: nameOf(v) };
 				const h = active ? 8 : 6;
 				ctx.fillStyle = VCF_COLOR;
 				if (hom(v)) ctx.fillRect(x0, y - h / 2, x1 - x0, h);
@@ -2159,7 +2183,8 @@
 				const active = v.key === activeRefVariantKey;
 				const r = active ? R + 1.5 : R;
 				const ins = v.alleles.every((a) => a.end === a.start);
-				ctx.globalAlpha = vcfPassed(v) ? 1 : 0.4;
+				ctx.globalAlpha = alphaOf(v, active);
+				if (active) activeLabel = { x: x + r + 5, text: nameOf(v) };
 				const shape = () => {
 					ctx.beginPath();
 					if (ins) {
@@ -2207,6 +2232,21 @@
 				});
 			}
 			i = j;
+		}
+
+		if (activeLabel) {
+			// On a plate of the background, so it reads over the marks beside it.
+			const { x: lx, text } = activeLabel as { x: number; text: string };
+			ctx.font = '600 10px ui-sans-serif, system-ui, sans-serif';
+			ctx.textAlign = 'left';
+			ctx.textBaseline = 'middle';
+			const tw = ctx.measureText(text).width;
+			ctx.fillStyle = bg;
+			ctx.globalAlpha = 0.85;
+			ctx.fillRect(lx - 2, top + 1, tw + 5, VCF_BAND - 2);
+			ctx.globalAlpha = 1;
+			ctx.fillStyle = lightMode ? '#111827' : '#f8fafc';
+			ctx.fillText(text, lx, y + 0.5);
 		}
 
 		// The band's name, at its left edge.
@@ -2671,6 +2711,7 @@
 		assemblyStyle?.carriage;
 		lengthLabelMinBp;
 		activeSkipKey;
+		markSkipKey;
 		exitHighlightSegments;
 		theme;
 		showExits;
@@ -2684,9 +2725,11 @@
 		glowGreenSegments;
 		sampleDepth;
 		sampleLinks;
+		sampleLinkCounts;
 		sampleBaseline;
 		calls;
 		activeCallKey;
+		dimCallKeys;
 		hoverCallKey;
 		refVariants;
 		refVariantRows;
@@ -3043,7 +3086,8 @@
 		<div
 			class="tooltip"
 			class:above={tooltipAbove}
-			style="left: {hoverPos.x + 14}px; top: {tooltipAbove ? hoverPos.y - 10 : hoverPos.y + 14}px"
+			class:left={tooltipLeft}
+			style="left: {tooltipLeft ? hoverPos.x - 14 : hoverPos.x + 14}px; top: {tooltipAbove ? hoverPos.y - 10 : hoverPos.y + 14}px"
 		>
 			{hoverLabel}
 		</div>
@@ -3132,5 +3176,11 @@
 	}
 	.tooltip.above {
 		transform: translateY(-100%);
+	}
+	.tooltip.left {
+		transform: translateX(-100%);
+	}
+	.tooltip.above.left {
+		transform: translate(-100%, -100%);
 	}
 </style>

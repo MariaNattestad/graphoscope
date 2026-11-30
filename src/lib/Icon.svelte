@@ -42,7 +42,21 @@
 		close: ['M18 6 6 18', 'M6 6l12 12'],
 		straighten: ['M3 17 17 3l4 4L7 21z', 'M7.5 12.5l2 2', 'M10.5 9.5l2 2', 'M13.5 6.5l2 2'],
 		target: ['M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z', 'M12 2v4', 'M12 18v4', 'M2 12h4', 'M18 12h4'],
-		rows: ['M4 6h16', 'M4 12h16', 'M4 18h16']
+		rows: ['M4 6h16', 'M4 12h16', 'M4 18h16'],
+		pointer: ['M5 3l14 8-6 2-2 6z'],
+		download: ['M12 4v11', 'M7 11l5 5 5-5', 'M5 20h14'],
+		reads: ['M4 7h10', 'M8 12h12', 'M4 17h9'],
+		columns: ['M6 4v16', 'M12 4v16', 'M18 4v16'],
+		// A window with its upper half filled (the graph view), and its lower half (the pileup).
+		viewGraph: ['M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z', 'M5 6.5h14', 'M5 8.5h14', 'M5 10.5h14'],
+		viewPileup: ['M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z', 'M5 13.5h14', 'M5 15.5h14', 'M5 17.5h14'],
+		plus: ['M12 5v14', 'M5 12h14'],
+		minus: ['M5 12h14'],
+		fit: ['M4 12h16', 'M8 8l-4 4 4 4', 'M16 8l4 4-4 4'],
+		clear: ['M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z', 'M15 9l-6 6', 'M9 9l6 6'],
+		chevronLeft: ['M15 6l-6 6 6 6'],
+		chevronRight: ['M9 6l6 6-6 6'],
+		copy: ['M9 9h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1z', 'M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1']
 	} as const;
 	export type IconName = keyof typeof PATHS;
 </script>

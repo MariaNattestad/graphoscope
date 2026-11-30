@@ -128,9 +128,10 @@ test.describe('/gfa viewer', () => {
 	test('a node inside an insertion gets its gRef coordinate', async ({ page }) => {
 		await page.goto('/gfa?example=gref&select=11');
 		await waitForDone(page);
-		const inspector = page.locator('.inspector');
-		await expect(inspector).toContainText('chr1_1_alt:112–171');
-		await expect(inspector).toContainText('off the reference');
+		// The bar under the graph names the selected node, with its gRef coordinate.
+		const bar = page.locator('.selbar');
+		await expect(bar).toContainText('chr1_1_alt:112–171');
+		await expect(bar).toContainText('off the reference');
 		// The gRef paths are coordinates, not haplotypes: 6 walks, not 9.
 		expect(await page.evaluate(() => window.graphoscope?.complexity?.walks)).toBe(6);
 	});
@@ -194,7 +195,7 @@ test.describe('links for agents', () => {
 
 		await page.keyboard.press('Escape');
 		const download = page.waitForEvent('download');
-		await page.locator('.graph-tools').getByRole('button', { name: 'Export PNG' }).click();
+		await page.getByRole('button', { name: 'Export PNG' }).click();
 		const png = readFileSync((await (await download).path())!);
 		const meta = readPngText(new Uint8Array(png));
 		expect(meta.Software).toBe('Graphoscope');
@@ -219,15 +220,17 @@ test.describe('reads over the graph', () => {
 	test('reads load, and the page is done only once they are in', async ({ page }) => {
 		await page.goto(link);
 		await waitForDone(page);
-		await expect(page.getByText(/[\d,]+ reads · \d+× typical depth/)).toBeVisible();
+		await page.getByRole('button', { name: 'Sample', exact: true }).click();
+		await expect(page.locator('.gr-pop')).toContainText(/\d+× typical depth/);
+		await page.keyboard.press('Escape');
 		expect(await page.evaluate(() => window.graphoscope?.warnings)).toEqual([]);
 	});
 
 	test('pileup=1 opens the pileup on the zoomed stretch', async ({ page }) => {
 		await page.goto(`${link}&range=chr6:31502000-31502600&pileup=1`);
 		await waitForDone(page);
-		await expect(page.locator('.pile header')).toContainText(/\d+ reads/);
-		await expect(page.locator('.pile header')).toContainText('HG003');
+		await expect(page.locator('.pile .pile-status')).toContainText(/\d+ reads/);
+		await expect(page.locator('.pile .pile-status')).toContainText('HG003');
 	});
 
 	test('depth=0 hides the ribbons and stays in the link', async ({ page }) => {
@@ -247,9 +250,9 @@ test('a graph caller\'s VCF is drawn on the graph', async ({ page }) => {
 		'/?ref=grch38&db=/examples/micb-kir3dl1.gbz.db&coverage=/examples/micb-kir3dl1_HG003.cov.db&calls=/examples/micb-kir3dl1_HG003.vcf.bgz&sample=HG003&locus=chr6:31500000-31506000'
 	);
 	await waitForDone(page);
-	await page.getByRole('tab', { name: 'Sample' }).click();
+	await page.getByRole('button', { name: 'Sample', exact: true }).click();
 	// Three records; the third's only ALT is `*`, which the VCF reader leaves out.
-	await expect(page.locator('.calls-head', { hasText: /2\s+calls\s+here,\s+placed\s+on\s+the\s+graph/ })).toBeVisible();
+	await expect(page.locator('.gr-pop .line', { hasText: /2\s+calls\s+here,\s+placed\s+on\s+the\s+graph/ })).toBeVisible();
 	expect(await page.evaluate(() => window.graphoscope?.sample?.vcf?.variants)).toBe(2);
 	expect(await page.evaluate(() => window.graphoscope?.calls)).toEqual({ onGraph: 0, inBand: 2 });
 });
@@ -288,10 +291,13 @@ test.describe('your own graph, reads and calls', () => {
 		expect(sample?.coverage).toBe('ready');
 		expect(sample?.vcf?.variants).toBe(2);
 		expect(sample?.graphMismatch).toBeNull();
-		await expect(page.getByText(/\d+× typical depth in this window/)).toBeVisible();
+		await page.getByRole('button', { name: 'Sample', exact: true }).click();
+		await expect(page.locator('.gr-pop')).toContainText(/\d+× typical depth/);
+		await page.keyboard.press('Escape');
 		// The pileup reads the reads file in place.
-		await page.getByRole('button', { name: /Open the pileup/ }).first().click();
-		await expect(page.locator('.pile header')).toContainText(/\d+ reads/, { timeout: 60_000 });
+		const pileup = page.getByRole('button', { name: 'Pileup', exact: true });
+		if ((await pileup.getAttribute('aria-pressed')) !== 'true') await pileup.click();
+		await expect(page.locator('.pile .pile-status')).toContainText(/\d+ reads/, { timeout: 60_000 });
 		// The menu says the files are the user's own, and offers to clear them.
 		await openMenu(page);
 		await expect(page.getByText(/Your own files are loaded/)).toBeVisible();
@@ -354,7 +360,9 @@ test.describe('a dataset from static files', () => {
 	test('depth comes from the coverage track, with no reads loaded', async ({ page }) => {
 		await page.goto(link);
 		await waitForDone(page);
-		await expect(page.getByText(/\d+× typical depth in this window/)).toBeVisible();
+		await page.getByRole('button', { name: 'Sample', exact: true }).click();
+		await expect(page.locator('.gr-pop')).toContainText(/\d+× typical depth/);
+		await page.keyboard.press('Escape');
 		await page.getByRole('button', { name: 'Graph view settings' }).click();
 		await expect(page.getByLabel('Read depth on the graph')).toBeChecked();
 		await page.keyboard.press('Escape');
@@ -375,12 +383,11 @@ test.describe('a dataset from static files', () => {
 	test('the pileup fetches the reads for the stretch it shows', async ({ page }) => {
 		await page.goto(`${link}&range=chr6:31502000-31502600&pileup=1`);
 		await waitForDone(page);
-		await expect(page.locator('.pile header')).toContainText(/\d+ reads/);
-		await expect(page.getByText(/reads\s+in the pileup/)).toBeVisible();
+		await expect(page.locator('.pile .pile-status')).toContainText(/\d+ reads/);
 		const cost = await fetchCost(page);
 		expect(cost.reads.requests).toBeGreaterThan(0);
 		// A 600 bp stretch at 40x is a few hundred reads, not the window's thousands.
-		const shown = Number((await page.locator('.pile header').innerText()).match(/([\d,]+) reads/)![1].replace(/,/g, ''));
+		const shown = Number((await page.locator('.pile .pile-status').innerText()).match(/([\d,]+) reads/)![1].replace(/,/g, ''));
 		expect(shown).toBeGreaterThan(50);
 		expect(shown).toBeLessThan(2000);
 	});
@@ -390,7 +397,7 @@ test.describe('a dataset from static files', () => {
 		// the pileup: it shows the 2 kb.
 		await page.goto('/?dataset=/examples/micb-kir3dl1.json&locus=chr6:31502000-31504000&context=10000&pileup=1');
 		await waitForDone(page);
-		await expect(page.locator('.pile header')).toContainText(/chr6:31,50[12],\d+–31,50[34],\d+ · [\d,]+ reads/);
+		await expect(page.locator('.pile .pile-status')).toContainText(/chr6:31,50[12],\d+–31,50[34],\d+ · [\d,]+ reads/);
 	});
 
 	test('zoomed out, a selected node gets its reads', async ({ page }) => {
@@ -400,7 +407,7 @@ test.describe('a dataset from static files', () => {
 			'/?dataset=/examples/micb-kir3dl1.json&locus=chr6:31502000-31504000&context=10000&pileup=1&select=u59'
 		);
 		await waitForDone(page);
-		const header = await page.locator('.pile header').innerText();
+		const header = await page.locator('.pile .pile-status').innerText();
 		expect(Number(header.match(/([\d,]+) reads/)![1].replace(/,/g, ''))).toBeGreaterThan(50);
 	});
 
@@ -450,7 +457,7 @@ test.describe('a gfaidx index', () => {
 		expect(state.complexity.namedWalks).toBeGreaterThan(30);
 		// Simplified for drawing, from the full region gfaidx returned.
 		expect(state.complexity.nodes).toBeLessThan(state.complexity.nodesBeforeSimplification);
-		// The walks have real sample names, and the link's pin traced one's two haplotypes (listed over the graph).
+		// The walks have real sample names, and the link's pin traced one's two haplotypes (named in the bar under the graph).
 		await expect(page.getByText(/HG00621 · hap 1/)).toBeVisible();
 		await expect(page.getByText(/HG00621 · hap 2/)).toBeVisible();
 		// The address bar names the index, path and region that are on screen.

@@ -156,7 +156,14 @@ function pathExtremes(
 	return longest === -Infinity ? null : { shortest, longest };
 }
 
-export function computeBubbles(gfa: Gfa, referenceSample: string): BubbleModel | null {
+export function computeBubbles(
+	gfa: Gfa,
+	referenceSample: string,
+	/** `skipsOnly`: the deletions alone (reference-to-reference links), for a view
+	 * that only needs them selectable. No bubble is catalogued and no walk is
+	 * scanned: a deletion whose link carries no walk count gets -1 (unknown). */
+	opts: { skipsOnly?: boolean } = {}
+): BubbleModel | null {
 	const refWalk = gfa.walks.find((w) => w.sample === referenceSample) ?? gfa.walks[0];
 	if (!refWalk) return null;
 
@@ -240,7 +247,7 @@ export function computeBubbles(gfa: Gfa, referenceSample: string): BubbleModel |
 
 	// --- Non-reference components -------------------------------------------
 	const seen = new Set<string>();
-	for (const id of gfa.segments.keys()) {
+	for (const id of opts.skipsOnly ? [] : gfa.segments.keys()) {
 		if (refCoord.has(id) || seen.has(id)) continue;
 		const comp = new Set<string>();
 		const attaches: number[] = [];
@@ -318,7 +325,7 @@ export function computeBubbles(gfa: Gfa, referenceSample: string): BubbleModel |
 			longest: 0, // …so both path lengths are 0 on the value axis
 			nodeCount: 0,
 			nodeIds: [],
-			coverage: edgeCov(l.from, l.to, l.coverage),
+			coverage: opts.skipsOnly ? (l.coverage ?? -1) : edgeCov(l.from, l.to, l.coverage),
 			isSkip: true,
 			linkFrom: l.from,
 			linkTo: l.to

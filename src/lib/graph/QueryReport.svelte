@@ -24,8 +24,11 @@
 		computing = false,
 		layoutMs = 0,
 		walkNoun = 'haplotype walks',
-		onRawData
+		onRawData,
+		expanded = false
 	}: {
+		/** Always the full report (it is in a popover of its own): no one-line state. */
+		expanded?: boolean;
 		/** Open the graph as GFA text and tables. */
 		onRawData?: () => void;
 		locusLabel: string;
@@ -46,7 +49,7 @@
 	// a new query starts (and after it settles) so collapsed is the default render.
 	let open = $state(false);
 	const busy = $derived(querying || computing);
-	const showFull = $derived(busy || open);
+	const showFull = $derived(busy || open || expanded);
 	$effect(() => {
 		querying;
 		untrack(() => (open = false));
@@ -81,7 +84,7 @@
 		<div class="rep-full">
 			<div class="rep-head">
 				<span class="rep-name">{locusLabel}</span>
-				{#if !busy}
+				{#if !busy && !expanded}
 					<button class="rep-collapse" onclick={() => (open = false)} aria-label="Collapse report"
 						>▴</button
 					>
@@ -139,7 +142,7 @@
 					>
 				</div>
 
-				{#if open && !busy && stats}
+				{#if (open || expanded) && !busy && stats}
 					<div class="rep-sep"></div>
 					{#if reduced}
 						<div class="rep-row">

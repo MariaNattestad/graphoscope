@@ -1,5 +1,26 @@
+<script lang="ts" module>
+	/** What the pileup shows, told to the bar above it. */
+	export interface PileupStatus {
+		/** Nothing is drawn, and why (or what to do). */
+		message?: string;
+		/** The stretch of reference in the window, as `contig:start–end`. */
+		region?: string;
+		/** Why the window is less than the stretch asked for. */
+		regionNote?: string;
+		reads?: number;
+		readsLoading?: boolean;
+		/** Reads on alleles off the reference. */
+		offRef?: number;
+		/** Reads the row cap leaves out. */
+		hidden?: number;
+		walks?: number;
+		/** Distinct walks (the walks-only view). */
+		distinct?: number;
+		notes?: string[];
+	}
+</script>
+
 <script lang="ts">
-	import { base } from '$app/paths';
 	// The read pileup panel: a sample's reads laid out base by base on the graph's
 	// own nodes, under the reference and the haplotypes of the pangenome (pileup.ts
 	// places them; the node columns are the alignment view's, from graph/msa.ts).
@@ -48,7 +69,10 @@
 		columns = $bindable('graph'),
 		callDraw = $bindable('graph'),
 		picked = $bindable([]),
-		onClose,
+		zoomButtons = $bindable(false),
+		onStatus,
+		onPickColors,
+		onClearWalks,
 		onNodeFlash,
 		onReadSelect,
 		onCallSelect,
@@ -59,13 +83,11 @@
 		pointCallKeys = null,
 		onHoverCall,
 		onReady,
-		onExport,
 		onVisible,
 		onMatchGraph,
 		simplifyOff = null,
 		walksOnly = false,
 		rowHighlights = null,
-		onWalkClick,
 		onWalkStraighten,
 		straightenKey = null,
 		walkRows = $bindable('relevant')
@@ -82,8 +104,6 @@
 		straightenKey?: string | null;
 		/** Walk key → the color it is traced in on the graph: its row's label echoes it. */
 		rowHighlights?: ReadonlyMap<string, string> | null;
-		/** A walk row was clicked: trace that walk in the graph. */
-		onWalkClick?: (walkKey: string) => void;
 		/** The graph view's "simplify off where the reads are": a switch in the gear menu. */
 		simplifyOff?: { on: boolean; count: number; canForce: boolean; set: (on: boolean) => void; force: () => void } | null;
 		/** The full graph (every node and haplotype walk), or null while it loads. */
@@ -104,8 +124,10 @@
 		 * kept side by side here, and only the edges between drawn nodes are ruled. */
 		groupOf?: (segId: string) => string | null | undefined;
 		/** Bring these nodes or this call into view: panned to when they are in the
-		 * window and off screen. A new `nonce` asks again. */
-		focus?: { segIds?: readonly string[]; callKey?: string; nonce: number } | null;
+		 * window and off screen. A new `nonce` asks again.
+		 * `ref`: a stretch of the reference instead (a deletion, a variant with no place on
+		 * the graph). `center`: put it in the middle even when it is on screen already. */
+		focus?: { segIds?: readonly string[]; callKey?: string; ref?: { start: number; end: number }; center?: boolean; nonce: number } | null;
 		/** Nodes and the call under the pointer in the graph view: marked here. */
 		hoverSegIds?: readonly string[] | null;
 		hoverCallKey?: string | null;
@@ -134,7 +156,15 @@
 		callDraw?: 'record' | 'graph';
 		/** Haplotype rows (keys: walk names, `#ref`) picked to compare the reads to. */
 		picked?: string[];
-		onClose?: () => void;
+		/** Show the zoom buttons (+, fit, −) on the panel's rail. Off: pinch or ⌘/ctrl + scroll. */
+		zoomButtons?: boolean;
+		/** What the panel shows, for the bar above it: its counts, or why it shows nothing. */
+		onStatus?: (status: PileupStatus | null) => void;
+		/** The selected walk rows (shift-click) and the color of each: the graph view
+		 * traces them in the same colors. */
+		onPickColors?: (colors: Map<string, string>) => void;
+		/** The clear button was pressed: drop the walks traced from outside too (`rowHighlights`). */
+		onClearWalks?: () => void;
 		/** A node column was clicked; flash it in the graph. */
 		onNodeFlash?: (segId: string) => void;
 		/** A read was clicked (or cleared); trace it on the graph. */
@@ -153,8 +183,6 @@
 		/** Calls a link points at: each gets an arrow over its marker. */
 		pointCallKeys?: ReadonlySet<string> | null;
 		onHoverCall?: (key: string | null) => void;
-		/** Export a PNG of the graph view and this panel (the header's button). */
-		onExport?: (opts: { pileupOnly: boolean }) => void;
 		/** The panel's drawing for a PNG export, once its canvas is there. */
 		onReady?: (api: { renderImage: (scale: number) => HTMLCanvasElement | null }) => void;
 		/** What is on screen, and what the window holds off screen. */
@@ -326,7 +354,7 @@
 	// Picking a haplotype groups the reads at once: with one picked, between it and
 	// the reference. There is no state of one row picked alone.
 	const splitRows = $derived(
-		pickedRows.length >= 2 ? pickedRows : pickedRows.length === 1 && !pickedRows[0].isReference ? (refRow ? [refRow, pickedRows[0]] : pickedRows) : []
+		walksOnly ? [] : pickedRows.length >= 2 ? pickedRows : pickedRows.length === 1 && !pickedRows[0].isReference ? (refRow ? [refRow, pickedRows[0]] : pickedRows) : []
 	);
 	const compareRow = $derived(refRow);
 	// No yellow: gold is an allele the read's group does not have.
@@ -429,35 +457,40 @@
 		readColor = 'ref';
 		menu = null;
 	}
+	/** Whether a walk row is selected. */
+	const isPicked = (row: (typeof hapRows)[number]) =>
+		walksOnly ? picked.includes(row.key) : splitRows.includes(row);
+	/** Select a walk row, or take it out (shift-click): the one way to select a walk.
+	 * With reads, they are grouped by the selected walks; either way the graph view
+	 * traces each selected walk in its color. */
+	function selectWalk(row: (typeof hapRows)[number]) {
+		menu = null;
+		if (walksOnly) {
+			if (row.isReference) return;
+			picked = picked.includes(row.key)
+				? picked.filter((k) => k !== row.key)
+				: [...picked, row.key].slice(-SPLIT_COLORS.length);
+			return;
+		}
+		if (picked.length || row.isReference) togglePick(row);
+		else compareTo(row);
+	}
+	/** Each selected walk's color (the reference has none: it is the gray group). */
+	const pickColors = $derived.by(() => {
+		const m = new Map<string, string>();
+		if (walksOnly) pickedRows.filter((r) => !r.isReference).forEach((r, i) => m.set(r.key, SPLIT_COLORS[i % SPLIT_COLORS.length]));
+		else
+			splitRows.forEach((r, i) => {
+				if (!r.isReference) m.set(r.key, splitColor(i));
+			});
+		return m;
+	});
+	$effect(() => {
+		onPickColors?.(pickColors);
+	});
+	$effect(() => () => onPickColors?.(new Map()));
 	/** Places the reads agree on a difference from the node under them. */
 	const diffs = $derived(grid && ok && pile ? findDifferences(pile, grid.blocks) : []);
-	const altDiffs = $derived(diffs.filter((d) => d.alt).length);
-	let altOnly = $state(false);
-	let diffAt = $state<number | null>(null);
-	const steppable = $derived(altOnly && altDiffs ? diffs.filter((d) => d.alt) : diffs);
-	/** Bring the next (or previous) difference to the middle, at base level. */
-	function stepDiff(dir: 1 | -1) {
-		if (!steppable.length) return;
-		const mid = ucol((matrixW / 2 - panX) / pxPerBp);
-		const at = diffAt != null ? steppable.findIndex((d) => d.c0 === diffAt) : -1;
-		let i: number;
-		if (at >= 0) i = (at + dir + steppable.length) % steppable.length;
-		else if (dir > 0) i = Math.max(0, steppable.findIndex((d) => d.c0 >= mid));
-		else {
-			i = steppable.length - 1;
-			for (let j = steppable.length - 1; j >= 0; j--)
-				if (steppable[j].c0 < mid) {
-					i = j;
-					break;
-				}
-		}
-		const d = steppable[i];
-		diffAt = d.c0;
-		userAdjusted = true;
-		pxPerBp = Math.max(pxPerBp, 10);
-		panX = matrixW / 2 - ((dcol(d.c0) + dend(d.c1)) / 2) * pxPerBp;
-		clamp();
-	}
 	const diffLabel = (d: (typeof diffs)[number]) =>
 		`${d.count} of ${d.depth} reads ${d.kind === 'sub' ? `have ${d.base}` : d.kind === 'del' ? `delete ${d.c1 - d.c0} bp` : 'insert bases'} here${d.alt ? ', on a node off the reference' : ''}`;
 
@@ -1072,6 +1105,20 @@
 		panX = Math.min(30, Math.max(Math.min(30, minPan), panX));
 		scrollY = Math.min(maxScrollY, Math.max(0, scrollY));
 	}
+	/** The columns a stretch of the reference has in this window, or null. */
+	function refCols(r: { start: number; end: number }): [number, number] | null {
+		let lo = Infinity;
+		let hi = -Infinity;
+		for (const b of grid?.blocks ?? []) {
+			if (!b.isBackbone || b.refStart == null) continue;
+			const s = Math.max(r.start, b.refStart);
+			const e = Math.min(r.end, b.refStart + b.bpLen);
+			if (e < s) continue;
+			lo = Math.min(lo, b.colStart + (s - b.refStart));
+			hi = Math.max(hi, b.colStart + (e - b.refStart));
+		}
+		return lo === Infinity ? null : [lo, Math.max(hi, lo + 1)];
+	}
 	function fit() {
 		userAdjusted = false;
 		if (!grid || !ok) return;
@@ -1082,7 +1129,9 @@
 		const sel = grid.blocks.filter((b) => (want.size ? want.has(b.segId) : b.isSelected && !region));
 		let c0 = 0;
 		let c1 = totalBp;
+		const refAt = !band && focus?.ref ? refCols(focus.ref) : null;
 		if (band) [c0, c1] = [band.c0 - 50, band.c1 + 50];
+		else if (refAt) [c0, c1] = [refAt[0] - 50, refAt[1] + 50];
 		else if (sel.length && (want.size || !region))
 			[c0, c1] = [
 				Math.min(...sel.map((b) => b.colStart)) - 40,
@@ -1176,7 +1225,9 @@
 			let hi = -Infinity;
 			const band = f.callKey ? callBands.find((b) => b.key === f.callKey) : null;
 			if (band) [lo, hi] = [band.c0, band.c1];
-			const want = new Set(f.segIds ?? []);
+			const refAt = !band && f.ref ? refCols(f.ref) : null;
+			if (refAt) [lo, hi] = refAt;
+			const want = new Set(refAt ? [] : (f.segIds ?? []));
 			if (!band)
 				for (const b of grid.blocks)
 					if (want.has(b.segId)) {
@@ -1192,8 +1243,11 @@
 			if (lo === Infinity) return;
 			focusSeen = f.nonce;
 			const [v0, v1] = visibleCols;
-			if (lo < v1 && hi > v0) return;
+			if (!f.center && lo < v1 && hi > v0) return;
 			userAdjusted = true;
+			// Asked to center it: in the middle, zoomed out as far as it takes to show it whole.
+			const span = dend(hi) - dcol(lo);
+			if (f.center && span * pxPerBp > matrixW * 0.8) pxPerBp = Math.max(0.02, (matrixW * 0.8) / Math.max(1, span));
 			panX = matrixW / 2 - ((dcol(lo) + dend(hi)) / 2) * pxPerBp;
 			clamp();
 		});
@@ -1267,7 +1321,6 @@
 		theme;
 		selSet;
 		diffs;
-		diffAt;
 		callBands;
 		setRows;
 		genoBand;
@@ -1778,11 +1831,6 @@
 			const w = Math.max(3, (XE(d.c1) - X(d.c0)));
 			ctx.fillStyle = d.alt ? '#f43f5e' : lightMode ? '#fb7185' : '#9f1239';
 			ctx.fillRect(x0 + (k * (d.c1 - d.c0)) / 2 - w / 2, yCov - 1, w, d.alt ? 5 : 3);
-			if (d.c0 === diffAt) {
-				ctx.strokeStyle = lightMode ? '#111827' : '#ffffff';
-				ctx.lineWidth = 1;
-				ctx.strokeRect(x0 - 1.5, yCov - 2.5, Math.max(3, (XE(d.c1) - X(d.c0))) + 3, COV_H + 2);
-			}
 		}
 
 		// The calls, one row per caller, drawn like reads on the columns their
@@ -2510,30 +2558,31 @@
 							? `${hap.label}: one pangenome walk`
 						: `${hap.multiplicity.toLocaleString()} of ${hapTotal.toLocaleString()} pangenome walks take this path`
 			);
-			if (!hap.isReference)
-				lines.push(
-					rowHighlights?.has(hap.key)
-						? 'Traced in the graph. Click to stop tracing it.'
-						: `Click to trace ${hap.multiplicity === 1 ? 'it' : `one of them (${hap.label})`} in the graph.`
-				);
 			if (!walksOnly && hapPick?.fit.has(hap.key))
 				lines.push(
 					hapPick.best.includes(hap.key)
 						? '● Shown because the reads here fit this path, though few walks take it.'
 						: '● One of the paths the reads here fit best.'
 				);
-			if (!walksOnly)
+			if (walksOnly) {
+				if (!hap.isReference)
+					lines.push(
+						isPicked(hap)
+							? 'Selected: traced in the graph in this color. Shift-click to take it out.'
+							: 'Shift-click to select it: it is traced in the graph.'
+					);
+			} else
 				lines.push(
-					splitRows.includes(hap)
-						? 'The reads that fit it best are grouped below. Shift-click to take it out.'
-						: readColor === 'ref' && hap === compareRow
-							? picked.length
-								? 'The reads are compared to it. Shift-click another row to split the reads between the two.'
-								: 'The reads are compared to it.'
-							: picked.length
-								? 'Shift-click to split the reads between it and the compared row.'
-								: 'Shift-click to compare the reads to it.'
+					isPicked(hap)
+						? hap.isReference
+							? 'Selected: the reads that fit it best are grouped below. Shift-click to take it out.'
+							: 'Selected: the reads that fit it best are grouped below, and it is traced in the graph in this color. Shift-click to take it out.'
+						: hap.isReference
+							? 'The reads are compared to it.'
+							: 'Shift-click to select it: the reads are grouped by the selected walks, and it is traced in the graph.'
 				);
+			// What the row's color says, where the legend used to be.
+			if (!hap.isReference && !isPicked(hap)) lines.push(walksOnly || readColor !== 'ref' ? 'Gray on the reference, gold off it.' : `Gray where it matches ${compareLabel}, gold on another allele.`);
 		} else if (r) {
 			const a = r.read.aln;
 			lines.push(a.name);
@@ -2541,6 +2590,11 @@
 				`${r.reverse ? 'reverse' : 'forward'} strand · MAPQ ${a.mapq} · ${a.len} bp${a.edits ? ` · ${a.edits} base${a.edits === 1 ? '' : 's'} differ from the graph` : ' · matches the graph exactly'}`
 			);
 			if (r.offRef) lines.push('follows an allele that is not on the reference');
+			lines.push(
+				readColor === 'ref'
+					? `Gray where it matches ${compareLabel}; a colored base or gold where it has another allele.`
+					: `${r.reverse ? 'Pink: reverse strand' : 'Blue: forward strand'}; gold on an allele off the reference.`
+			);
 			if (a.clipStart || a.clipEnd) lines.push(`soft-clipped: ${a.clipStart + a.clipEnd} bp`);
 		} else if (b && px >= GUTTER && (onNodes || onDepth)) {
 			const col = Math.floor(ucol((px - GUTTER - panX) / pxPerBp));
@@ -2586,10 +2640,8 @@
 		}
 		const hap = hapRowAt(py);
 		if (hap) {
-			// Shift-click: compare the reads to a row; with one already compared, split between the two.
-			if (e.shiftKey && !walksOnly) picked.length || hap.isReference ? togglePick(hap) : compareTo(hap);
-			// A click: trace the walk in the graph.
-			else if (!hap.isReference) onWalkClick?.(hap.key);
+			// Shift-click selects the walk (or takes it out). A plain click does nothing.
+			if (e.shiftKey) selectWalk(hap);
 			return;
 		}
 		if (py >= RULER_H - NODE_H - GRAPH_H && py < RULER_H + REF_H) {
@@ -2616,151 +2668,99 @@
 	});
 
 	const offRefReads = $derived(pile ? pile.reads.filter((r) => r.offRef).length : 0);
+	/** Why nothing is drawn, when nothing is. */
+	const emptyMessage = $derived.by(() => {
+		if (ok && grid && (walksOnly || pile)) return null;
+		if (!usable)
+			return fullGraphBlocked
+				? 'The full graph is too heavy to load on this device.'
+				: loadingFullGraph
+					? 'Loading the full graph…'
+					: 'The pileup needs the full graph.';
+		if (grid?.note) return grid.note;
+		return walksOnly
+			? `The pileup shows the walks base by base on up to ${limits.maxMsaColumns.toLocaleString()} bp: zoom the graph in that far, or select a node.`
+			: `The pileup shows reads base by base on up to ${limits.maxMsaColumns.toLocaleString()} bp: zoom the graph in that far, or select a call or a node.`;
+	});
+	const status = $derived.by((): PileupStatus => {
+		if (emptyMessage || !grid) return { message: emptyMessage ?? '' };
+		const region =
+			grid.contig && grid.window
+				? `${grid.contig}:${(Math.round(grid.window.start) + 1).toLocaleString()}–${Math.round(grid.window.end).toLocaleString()}`
+				: undefined;
+		const notes: string[] = [];
+		if (grid.truncatedRows && walksOnly) notes.push(`${grid.truncatedRows.toLocaleString()} more walks not shown`);
+		if (grid.truncatedWindow && walksOnly) notes.push(`clipped to ${limits.maxMsaColumns.toLocaleString()} bp`);
+		if (!grid.hasSequence && walksOnly) notes.push('this graph has no sequences, so no bases');
+		if (walksOnly) return { region, walks: hapTotal, distinct: hapRows.length - (refRow ? 1 : 0), notes };
+		return {
+			region,
+			regionNote: regionNote || undefined,
+			reads: pile?.reads.length ?? 0,
+			readsLoading: readsLoading && (pile?.reads.length ?? 0) === 0,
+			offRef: offRefReads,
+			hidden: pile?.hidden ?? 0,
+			walks: hapTotal,
+			notes
+		};
+	});
+	$effect(() => {
+		onStatus?.(status);
+	});
+	$effect(() => () => onStatus?.(null));
 </script>
 
 <section class="pile" class:light={lightMode} class:fullscreen>
-	<header>
-		<div class="title">
-			<span class="badge">Pileup</span>
-			{#if !walksOnly}<span class="who">{sampleLabel}</span>{/if}
-			{#if walksOnly && ok && grid}
-				<span class="dim">
-					{#if grid.contig && grid.window}{grid.contig}:{(Math.round(grid.window.start) + 1).toLocaleString()}–{Math.round(
-							grid.window.end
-						).toLocaleString()} ·{/if}
-					{hapTotal.toLocaleString()} <a
-						class="walks-link"
-						href="{base}/documentation/reads-and-variants#walks"
-						target="_blank"
-						rel="noopener"
-						title="A walk is one stretch of a haplotype through the graph; one haplotype can be several walks.">walks</a
-					>, {(hapRows.length - (refRow ? 1 : 0)).toLocaleString()} distinct{#if grid.truncatedRows}
-						· {grid.truncatedRows.toLocaleString()} more not shown{/if}{#if grid.truncatedWindow}
-						· clipped to {limits.maxMsaColumns.toLocaleString()} bp{/if}{#if !grid.hasSequence}
-						· <span class="note">this graph has no sequences, so no bases</span>{/if}
-				</span>
-			{:else if ok && grid && pile}
-				<span class="dim">
-					{#if grid.contig && grid.window}{grid.contig}:{(Math.round(grid.window.start) + 1).toLocaleString()}–{Math.round(
-							grid.window.end
-						).toLocaleString()}{#if regionNote}
-							<span class="note">({regionNote})</span>{/if} ·{/if}
-					{#if readsLoading && pile.reads.length === 0}reads loading…{:else}{pile.reads.length.toLocaleString()} reads{/if}{#if offRefReads}, <b>{offRefReads.toLocaleString()}</b> on alleles off the
-						reference{/if}{#if pile.hidden}
-						· {pile.hidden.toLocaleString()} more not shown{/if}
-					{#if hapTotal}· {hapTotal.toLocaleString()} <a
-						class="walks-link"
-						href="{base}/documentation/reads-and-variants#walks"
-						target="_blank"
-						rel="noopener"
-						title="A walk is one stretch of a haplotype through the graph; one haplotype can be several walks.">walks</a
-					>{/if}
-				</span>
-			{:else if !usable}
-				<span class="dim">
-					{#if fullGraphBlocked}the full graph is too heavy to load on this device{:else if loadingFullGraph}loading
-						the full graph…{:else}needs the full graph{/if}
-				</span>
-			{:else if grid?.note}
-				<span class="dim">{grid.note}</span>
-			{:else if walksOnly}
-				<span class="dim"
-					>The pileup shows the walks base by base on up to {limits.maxMsaColumns.toLocaleString()} bp: zoom the graph in
-					that far, or select a node.</span
-				>
-			{:else}
-				<span class="dim"
-					>The pileup shows reads base by base on up to {limits.maxMsaColumns.toLocaleString()} bp: zoom the graph in
-					that far, or select a call or a node.</span
-				>
-			{/if}
-		</div>
-		<div class="controls">
-			{#if ok && walksOnly}
-				<span class="key"><i style="background:{lightMode ? '#cbd5e1' : '#475569'}"></i>on the reference</span>
-				<span class="key"><i style="background:{strand.alt}"></i>off the reference</span>
-				<button onclick={() => zoomBy(1 / 1.6)} title="Zoom out" aria-label="Zoom out">−</button>
-				<button onclick={() => zoomBy(1.6)} title="Zoom in" aria-label="Zoom in">+</button>
-				<button onclick={fit} title="Fit">Fit</button>
-				<button
-					class:active={columns === 'reference'}
-					aria-pressed={columns === 'reference'}
-					onclick={() => (columns = columns === 'reference' ? 'graph' : 'reference')}
-					title="Reference-centric view: alleles of up to {FOLD_MAX_BP} bp are drawn as marks on the reference columns (a colored base, a deletion line, an insertion tick), as in a genome browser. Longer alleles keep columns of their own."
-					>Reference-centric</button
-				>
-				{#if onMatchGraph && !fullscreen}
-					<button onclick={onMatchGraph} title="Move the pileup to the stretch the graph view shows. It stays put when the graph is panned or zoomed."><Icon name="target" size={13} />Graph view</button>
-				{/if}
-			{:else if ok}
-				{#if readColor === 'ref'}
-					<span class="key"><i style="background:{matchFill}"></i>matches {compareLabel}</span>
-					<span class="key"><i style="background:{strand.alt}"></i>another allele</span>
-				{:else}
-					<span class="key"><i style="background:{strand.fwd}"></i>forward</span>
-					<span class="key"><i style="background:{strand.rev}"></i>reverse</span>
-				{/if}
-				<span class="key"><i class="slot-key"></i>not in the graph</span>
-				{#if diffs.length}
-					<span class="diffs" title="Places where at least 4 reads, and a quarter of the reads there, carry the same difference from the node they lie on">
-						<button onclick={() => stepDiff(-1)} title="Previous difference" aria-label="Previous difference">‹</button>
-						<span
-							>{diffs.length.toLocaleString()} difference{diffs.length === 1 ? '' : 's'}{#if altDiffs}, <b
-									>{altDiffs.toLocaleString()}</b
-								> off the reference{/if}</span
-						>
-						<button onclick={() => stepDiff(1)} title="Next difference" aria-label="Next difference">›</button>
-						{#if altDiffs && altDiffs < diffs.length}
-							<label title="Step only through differences on nodes that are not on the reference"
-								><input type="checkbox" bind:checked={altOnly} />off-reference only</label
-							>
-						{/if}
-					</span>
-				{/if}
-				<button onclick={() => zoomBy(1 / 1.6)} title="Zoom out" aria-label="Zoom out">−</button>
-				<button onclick={() => zoomBy(1.6)} title="Zoom in" aria-label="Zoom in">+</button>
-				<button onclick={fit} title="Fit">Fit</button>
-				<button
-					class:active={columns === 'reference'}
-					aria-pressed={columns === 'reference'}
-					onclick={() => (columns = columns === 'reference' ? 'graph' : 'reference')}
-					title="Reference-centric view: alleles of up to {FOLD_MAX_BP} bp are drawn as marks on the reference columns (a colored base, a deletion line, an insertion tick), as in a genome browser. Longer alleles keep columns of their own."
-					>Reference-centric</button
-				>
-				{#if splitRows.length || !comparesRef}
-					<button onclick={() => (picked = [])} title="Compare the reads to the reference again, in one group">Clear haplotype picks</button>
-				{/if}
-				{#if onMatchGraph && !fullscreen}
-					<button onclick={onMatchGraph} title="Move the pileup to the stretch the graph view shows. It stays put when the graph is panned or zoomed."><Icon name="target" size={13} />Graph view</button>
-				{/if}
-			{/if}
-			{#if onExport}
-				<button
-					class="cam-btn"
-					onclick={() => onExport?.({ pileupOnly: fullscreen })}
-					title={fullscreen
-						? 'Download this pileup as a high-resolution PNG (the link to this view is embedded in the file)'
-						: 'Download the graph view and this pileup as one high-resolution PNG (the link to this view is embedded in the file)'}
-					aria-label="Export PNG"><Icon name="camera" size={14} /></button
-				>
-			{/if}
+	<!-- The panel's buttons: a column of their own left of the drawing, as the graph view's. -->
+	<div class="pile-tools" role="toolbar" aria-label="Pileup tools">
+		<button
+			class="pt-btn"
+			class:active={columns === 'reference'}
+			aria-pressed={columns === 'reference'}
+			aria-label="Reference-centric columns"
+			onclick={() => (columns = columns === 'reference' ? 'graph' : 'reference')}
+			title="Reference-centric columns: alleles of up to {FOLD_MAX_BP} bp are drawn as marks on the reference columns (a colored base, a deletion line, an insertion tick), as in a genome browser. Longer alleles keep columns of their own. Off: every node of the graph has columns."
+			><Icon name="columns" /></button
+		>
+		{#if onMatchGraph && !fullscreen}
 			<button
-				onclick={() => (fullscreen = !fullscreen)}
-				title={fullscreen ? 'Leave full screen (Esc)' : 'Full screen'}
-				aria-label={fullscreen ? 'Leave full screen' : 'Full screen'}><Icon name={fullscreen ? 'minimize' : 'maximize'} size={14} /></button
+				class="pt-btn"
+				onclick={onMatchGraph}
+				aria-label="Match the graph view"
+				title="Match the graph view: move the pileup to the stretch the graph view shows. It stays put when the graph is panned or zoomed."
+				><Icon name="target" /></button
 			>
+		{/if}
+		{#if picked.length || rowHighlights?.size}
+			<button
+				class="pt-btn"
+				onclick={() => {
+					picked = [];
+					onClearWalks?.();
+				}}
+				aria-label="Clear the selected walks"
+				title={walksOnly ? 'Clear the selected walks' : 'Clear the selected walks: the reads are compared to the reference again, in one group'}
+				><Icon name="clear" /></button
+			>
+		{/if}
+		<button
+			class="pt-btn"
+			onclick={() => (fullscreen = !fullscreen)}
+			title={fullscreen ? 'Leave full screen (Esc)' : 'Full screen'}
+			aria-label={fullscreen ? 'Leave full screen' : 'Full screen'}><Icon name={fullscreen ? 'minimize' : 'maximize'} /></button
+		>
 			<div class="gear-wrap" bind:this={gearWrap}>
 				<button
-					class="gear"
+					class="pt-btn"
 					class:active={settingsOpen}
 					title="Pileup settings"
 					aria-label="Pileup settings"
 					aria-expanded={settingsOpen}
-					onclick={() => (settingsOpen = !settingsOpen)}><Icon name="gear" size={15} /></button
+					onclick={() => (settingsOpen = !settingsOpen)}><Icon name="gear" /></button
 				>
 				{#if settingsOpen}
 					<div class="settings-pop">
-						<SettingsMenu title="Pileup settings" style="max-height:{Math.max(220, height - 8)}px">
+						<SettingsMenu title="Pileup settings" wide style="max-height:{Math.max(220, height - 8)}px">
 							{#if !walksOnly}
 								<SettingsSection title="Read rows">
 									<SettingsChoice
@@ -2864,13 +2864,31 @@
 									</SettingsSection>
 								{/if}
 							{/if}
+							<SettingsSection title="Buttons">
+								<SettingsSwitch label="Zoom buttons" sub="Pinch or ⌘/ctrl + scroll zooms without them." bind:checked={zoomButtons} />
+							</SettingsSection>
 						</SettingsMenu>
 					</div>
 				{/if}
 			</div>
-			{#if onClose}<button class="close" title="Close the pileup" aria-label="Close the pileup" onclick={onClose}><Icon name="close" size={14} /></button>{/if}
-		</div>
-	</header>
+		{#if zoomButtons && ok}
+			<button class="pt-btn" onclick={() => zoomBy(1.6)} title="Zoom in" aria-label="Zoom in"><Icon name="plus" /></button>
+			<button class="pt-btn" onclick={fit} title="Fit the window" aria-label="Fit"><Icon name="fit" /></button>
+			<button class="pt-btn" onclick={() => zoomBy(1 / 1.6)} title="Zoom out" aria-label="Zoom out"><Icon name="minus" /></button>
+		{/if}
+	</div>
+	<!-- What the panel shows, in words: for screen readers, and for tests. The bar
+	     above the panel shows the same counts. -->
+	<span class="pile-status" role="status">
+		{#if !walksOnly}{sampleLabel}{/if}
+		{#if status.message}{status.message}{:else}
+			{status.region ?? ''}{#if status.regionNote} ({status.regionNote}){/if}
+			{#if status.reads != null}· {status.readsLoading ? 'reads loading…' : `${status.reads.toLocaleString()} reads`}{#if status.offRef}, {status.offRef.toLocaleString()} on alleles off the reference{/if}{#if status.hidden}
+					· {status.hidden.toLocaleString()} more not shown{/if}{/if}
+			{#if status.walks}· {status.walks.toLocaleString()} walks{#if status.distinct != null}, {status.distinct.toLocaleString()} distinct{/if}{/if}
+			{#each status.notes ?? [] as n (n)}· {n}{/each}
+		{/if}
+	</span>
 	<div class="canvas-wrap" bind:this={wrapEl}>
 		<canvas
 			bind:this={canvasEl}
@@ -2893,19 +2911,18 @@
 				bind:this={menuEl}
 				style="left:{Math.min(width - 250, menu.x)}px; top:{menu.y + 4}px"
 			>
-				{#if !walksOnly}
-					<button role="menuitem" onclick={() => menu && compareTo(menu.row)}>
-						Compare reads to this {menu.row.isReference ? 'reference' : 'haplotype'}
+				{#if !(walksOnly && menu.row.isReference)}
+					<button role="menuitem" onclick={() => menu && selectWalk(menu.row)}>
+						{isPicked(menu.row)
+							? 'Take this walk out of the selection'
+							: walksOnly
+								? 'Select this walk: trace it in the graph'
+								: menu.row.isReference
+									? 'Group the reads that fit the reference'
+									: 'Select this walk: group its reads, trace it in the graph'}
 					</button>
 				{/if}
 				{#if !menu.row.isReference}
-					<button
-						role="menuitem"
-						onclick={() => {
-							if (menu) onWalkClick?.(menu.row.key);
-							menu = null;
-						}}>{rowHighlights?.has(menu.row.key) ? 'Stop tracing this walk' : 'Trace this walk in the graph'}</button
-					>
 					{#if onWalkStraighten}
 						<button
 							role="menuitem"
@@ -2917,6 +2934,9 @@
 					{/if}
 				{/if}
 			</div>
+		{/if}
+		{#if emptyMessage}
+			<div class="empty" role="status">{emptyMessage}</div>
 		{/if}
 		{#if readsLoading && ok}
 			<div class="loading" style="top:{READS_TOP + 10}px" role="status">Reads loading…</div>
@@ -2935,7 +2955,8 @@
 <style>
 	.pile {
 		display: flex;
-		flex-direction: column;
+		flex-direction: row;
+		position: relative;
 		height: 100%;
 		min-height: 0;
 		background: #0b0d12;
@@ -2952,104 +2973,69 @@
 		z-index: 1000;
 		height: 100vh;
 	}
-	header {
+	/* The panel's buttons, in a column left of the drawing (the graph view's look). */
+	.pile-tools {
+		flex: 0 0 36px;
 		display: flex;
+		flex-direction: column;
 		align-items: center;
-		justify-content: space-between;
-		gap: 0.75rem;
-		padding: 0.3rem 0.6rem;
-		border-bottom: 1px solid rgba(148, 163, 184, 0.25);
-		flex: 0 0 auto;
+		gap: 4px;
+		padding: 6px 0;
+		background: #12151c;
+		border-right: 1px solid rgba(140, 155, 180, 0.25);
+		position: relative;
+		z-index: 6;
 	}
-	.title {
-		display: flex;
-		align-items: baseline;
-		gap: 0.5rem;
-		min-width: 0;
+	.pile.light .pile-tools {
+		background: #f3f4f6;
+		border-right-color: #e5e7eb;
+	}
+	.pile-tools .pt-btn {
+		width: 28px;
+		height: 26px;
+		justify-content: center;
+		padding: 0;
+		cursor: pointer;
+		background: rgba(18, 21, 28, 0.85);
+		color: #e6ebf5;
+		border: 1px solid rgba(140, 155, 180, 0.35);
+		border-radius: 6px;
+	}
+	.pile.light .pile-tools .pt-btn {
+		background: #fff;
+		color: #1f2937;
+		border-color: #d1d5db;
+	}
+	.pile-tools .pt-btn:hover,
+	.pile-tools .pt-btn.active {
+		background: rgba(56, 189, 248, 0.25);
+		border-color: rgba(56, 189, 248, 0.7);
+	}
+	.pile.light .pile-tools .pt-btn:hover,
+	.pile.light .pile-tools .pt-btn.active {
+		background: #e0f2fe;
+		border-color: #38bdf8;
+	}
+	.pile-status {
+		position: absolute;
+		width: 1px;
+		height: 1px;
 		overflow: hidden;
+		clip-path: inset(50%);
 		white-space: nowrap;
 	}
-	.badge {
-		background: #0e7490;
-		color: #fff;
-		font-weight: 700;
-		font-size: 0.68rem;
-		padding: 0.1rem 0.4rem;
-		border-radius: 4px;
-		letter-spacing: 0.03em;
-	}
-	.who {
-		font-weight: 600;
-	}
-	.note {
-		color: #fbbf24;
-	}
-	.dim {
-		opacity: 0.72;
-		overflow: hidden;
-		text-overflow: ellipsis;
-	}
-	.controls {
+	/* Why the panel shows nothing, where the drawing would be. */
+	.empty {
+		position: absolute;
+		inset: 0;
 		display: flex;
 		align-items: center;
-		gap: 0.45rem;
-		flex: 0 0 auto;
-	}
-	/* Narrow screens: the header wraps, the controls on a row of their own. */
-	@media (max-width: 700px) {
-		header {
-			flex-wrap: wrap;
-			row-gap: 0.3rem;
-		}
-		.controls {
-			flex: 1 1 100%;
-			flex-wrap: wrap;
-			gap: 0.3rem;
-		}
-	}
-	.key {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.25rem;
-		font-size: 0.68rem;
-		opacity: 0.8;
-		white-space: nowrap;
-	}
-	.diffs {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.3rem;
-		font-size: 0.7rem;
-		white-space: nowrap;
-		padding: 0 0.3rem;
-		border-left: 1px solid rgba(148, 163, 184, 0.3);
-		border-right: 1px solid rgba(148, 163, 184, 0.3);
-	}
-	.diffs b {
-		color: #fb7185;
-	}
-	.diffs label {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.2rem;
-		opacity: 0.85;
-	}
-	.diffs input {
-		margin: 0;
-	}
-	.key i {
-		width: 9px;
-		height: 9px;
-		border-radius: 2px;
-		display: inline-block;
-	}
-	.key i.slot-key {
-		background: #1d2431;
-		border: 1px dotted rgba(226, 232, 240, 0.5);
-	}
-	:global(.light) .key i.slot-key {
-		background: #e9edf3;
-		border-color: rgba(15, 23, 42, 0.4);
+		justify-content: center;
+		text-align: center;
+		padding: 0 2rem;
+		font-size: 0.82rem;
+		opacity: 0.75;
+		pointer-events: none;
 	}
 	button {
 		display: inline-flex;
@@ -3093,26 +3079,13 @@
 		background: rgba(148, 163, 184, 0.25);
 	}
 	.gear-wrap {
-		position: relative;
+		display: flex;
 	}
-	.cam-btn {
-		display: inline-flex;
-		align-items: center;
-	}
-	.gear {
-		padding: 0.1rem 0.3rem;
-	}
-	.gear.active {
-		background: rgba(148, 163, 184, 0.3);
-	}
-	.controls > button.active {
-		background: rgba(56, 189, 248, 0.25);
-		border-color: rgba(56, 189, 248, 0.7);
-	}
+	/* The settings open beside the rail, over the drawing's left edge. */
 	.settings-pop {
 		position: absolute;
-		top: calc(100% + 6px);
-		right: 0;
+		left: 40px;
+		top: 4px;
 		z-index: 20;
 		display: flex;
 	}
@@ -3142,6 +3115,7 @@
 	.canvas-wrap {
 		position: relative;
 		flex: 1 1 auto;
+		min-width: 0;
 		min-height: 0;
 		overflow: hidden;
 	}
@@ -3167,15 +3141,5 @@
 	.tip .first {
 		font-weight: 600;
 		overflow-wrap: break-word;
-	}
-	@media (max-width: 900px) {
-		.key {
-			display: none;
-		}
-	}
-	.walks-link {
-		color: inherit;
-		text-decoration: underline dotted;
-		text-underline-offset: 2px;
 	}
 </style>

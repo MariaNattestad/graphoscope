@@ -36,7 +36,7 @@
 				'Loops are insertions and the low arcs over the line are deletions: here a 106 bp repeat unit is gained or lost, and 49 of the walks carry 795 bp more. Color says how many walks go through a node (its legend is in the graph’s settings menu).'
 			],
 			todo: [
-				{ id: 'node', text: 'Click a node to inspect it' },
+				{ id: 'node', text: 'Click a node: the bar under the graph says what it is' },
 				{ id: 'zoom', text: 'Zoom in with scroll or a pinch' },
 				{ id: 'disco', text: 'Play disco-walks (the mirror-ball button left of the graph)' }
 			]
@@ -48,8 +48,8 @@
 				'The pileup lays them out base by base under the graph: one row per distinct path, named by how many walks take it. Hover a node in either view to find it in the other.'
 			],
 			todo: [
-				{ id: 'msa', text: 'Click a node, then “Show the pileup” in its box' },
-				{ id: 'walk', text: 'Click a walk row in the pileup to trace it' }
+				{ id: 'msa', text: 'Turn the pileup on: the lower half of the paired button, far left' },
+				{ id: 'walk', text: 'Shift-click a walk row in the pileup to trace it in the graph' }
 			]
 		},
 		{
@@ -69,8 +69,8 @@
 				'Each caller has its own row under the graph and in the pileup. A whole dot means both copies; a half dot, one.'
 			],
 			todo: [
-				{ id: 'pileup', text: 'Open the pileup (Sample tab, or it opens by itself)' },
-				{ id: 'call', text: 'Click a call to read it' }
+				{ id: 'pileup', text: 'Open the pileup (it opens by itself; its switch is far left)' },
+				{ id: 'call', text: 'Click a call: the bar says what it is, and Details opens the rest' }
 			]
 		},
 		{
@@ -127,12 +127,12 @@
 		const next = { ...done };
 		if (q.get('select')) next.node = true;
 		if (q.get('range')) next.zoom = true;
-		if (q.get('pin')) next.walk = true;
+		if (q.get('pin') || (q.get('haps') ?? '').split(',').some((k) => k && k !== '#ref')) next.walk = true;
 		if (q.get('pileup') === '1' || q.get('msa') === '1') next.msa = true;
 		if (doc.querySelector('button[aria-label="Disco-walks"][aria-pressed="true"]')) next.disco = true;
 		if ((q.get('dataset') ?? '').includes('/hg003/')) next.example = true;
-		if ([...doc.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Close the pileup')) next.pileup = true;
-		if ([...doc.querySelectorAll('.insp-title')].some((t) => /^Variant/.test(t.textContent ?? ''))) next.call = true;
+		if (doc.querySelector('button[aria-label="Pileup"][aria-pressed="true"]')) next.pileup = true;
+		if ([...doc.querySelectorAll('.sb-k')].some((t) => t.textContent?.trim() === 'call')) next.call = true;
 		if ((q.get('haps') ?? '').split(',').filter((k) => k && k !== '#ref').length >= 2) next.group = true;
 		if (Object.keys(next).some((k) => next[k as Check] !== done[k as Check])) done = next;
 	}
@@ -155,7 +155,7 @@
 
 <svelte:window onkeydown={onkey} />
 
-<div class="tour">
+<div class="tour" class:collapsed>
 	<iframe bind:this={frame} title="Graphoscope: {step.title}" {src}></iframe>
 
 	<aside class="card" aria-live="polite">
@@ -221,11 +221,23 @@
 		border: 0;
 		display: block;
 	}
+	/* The card sits in the top right corner, over the graph view's right end: clear
+	   of every rail of buttons and of the bar and pileup below. Folded (▾), it is
+	   one line. */
+	.tour.collapsed .card nav {
+		display: none;
+	}
+	.tour.collapsed .card {
+		width: auto;
+		max-width: 330px;
+		padding: 0.3rem 0.6rem;
+	}
 	.card {
 		position: absolute;
-		left: 16px;
-		bottom: 16px;
-		width: min(360px, calc(100vw - 32px));
+		right: 12px;
+		top: 54px;
+		width: 340px;
+		box-sizing: border-box;
 		background: #ffffff;
 		color: #1f2430;
 		border-radius: 12px;
@@ -365,12 +377,16 @@
 		outline: 2px solid #4338ca;
 		outline-offset: 2px;
 	}
-	@media (max-width: 640px) {
-		.card {
+	/* No room for a column beside the app: the card lies over its foot, as before. */
+	@media (max-width: 760px) {
+		.card,
+		.tour.collapsed .card {
+			top: auto;
 			left: 8px;
 			right: 8px;
 			bottom: 8px;
 			width: auto;
+			max-width: none;
 		}
 	}
 </style>

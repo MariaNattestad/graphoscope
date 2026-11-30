@@ -75,17 +75,20 @@ Nothing is surjected onto the linear reference first, so what the graph knows is
 - **Read depth is a ribbon along every node**, and every link is as thick as the reads
   that cross it. A read that carries an allele the graph has lies on that allele's node.
 - **Each call is a dot on the node it sits on**, in its call set's color (each caller its
-  own color). A half disc is one copy, a whole disc both. Clicking a call gives the count
+  own color). A half disc is one copy, a whole disc both. Clicking a call names it in the
+  bar between the two views; its **Details** row gives the count
   of walks in the graph that spell each allele ("N of M walks"; counts are of
   [walks, not haplotypes](https://graphoscope.omgenomics.com/documentation/reads-and-variants#walks)).
 - **The pileup shows reads base by base on the graph's node columns**, under the
   reference and the pangenome's haplotype groups, with one row per caller above the reads.
-  Shift-click a haplotype row to split the reads between it and the reference. The
-  **Reference-centric** button (`columns=reference`) folds alleles of up to 10 bp onto the
+  Shift-click a walk row to select it: the reads are split between it and the reference,
+  and the walk is traced in the graph view in the same color. The
+  **reference-centric** button on the pileup's rail (`columns=reference`) folds alleles of up to 10 bp onto the
   reference columns, as a genome browser draws them. Try it on
   [the HG003 example](https://graphoscope.omgenomics.com/?dataset=https://graphoscope-data.s3.us-west-2.amazonaws.com/hprc-v2.1/hg003/dataset.json&sample=HG003&ref=grch38&locus=chr20:43643100-43646100&pileup=1)
   with the pileup open. What every pileup control does is in `llms.txt` (`pileup`,
-  `readcolor`, `columns`, `callview`, `haps`).
+  `readcolor`, `columns`, `callview`, `haps`). The bar steps through the calls and filters
+  them (`callfilter`: longer than 1 bp, 50 bp or longer, or where the callers differ).
 
 ![HG003 at chr20:2,241,100-2,241,500: a big insertion with more insertions inside it in the graph view, vg call and DeepVariant rows under it, and the read pileup with reads split between two picked walks](docs/images/hg003-nested-insertion.jpg)
 
@@ -106,7 +109,7 @@ A base inside an insertion has no reference coordinate. vg's [Graph Reference (g
 coordinates](https://github.com/vgteam/vg/wiki/Graph-Coordinates-(gRef)) give it one, on an
 `_alt` contig per stretch of inserted sequence (`chr20_278_alt:26`);
 [the HG003 page draws it](https://graphoscope.omgenomics.com/documentation/hg003#gref).
-The node inspector gives a node off the reference its gRef span, from the graph's own `gref_`
+The bar under the graph (its Details row) gives a node off the reference its gRef span, from the graph's own `gref_`
 paths (try [`/gfa?example=gref&select=11`](https://graphoscope.omgenomics.com/gfa?example=gref&select=11))
 or from a nested gRef VCF on the hosted graphs. Given a nested gRef VCF (`vg deconstruct -a`,
 `vg call -A`, or HPRC's own `*.gref.vcf.gz`) as `calls=`, Graphoscope reads HPRC's gRef
@@ -188,7 +191,7 @@ node, and the browser fetches only the 64 KiB blocks a window's nodes fall in:
 | What the view needs | Read from | When | Cost of a 100 kb window of a 40× Illumina sample (HG002) |
 | --- | --- | --- | --- |
 | Depth ribbons, reads on links | coverage track | every query, at any width | 2 to 7 requests, 0.1 to 1 MB |
-| Call dots and the call list | VCF, through its tabix index | every query | a few requests, tens of kB |
+| Call dots and the calls stepper | VCF, through its tabix index | every query | a few requests, tens of kB |
 | The pileup | GAF-base | only when the pileup opens, for the stretch it shows | about 1,100 reads for 1.8 kb |
 
 For scale, on the same 40× sample: coverage of chr20 to chr22 is 25 MB where the reads themselves are 1.6 GB. A
@@ -227,7 +230,7 @@ is parsed in your browser and never uploaded.
 - A gRef graph's `gref_` paths give nodes inside insertions their gRef coordinates
 - Pick the reference: any walk or path can be the straight axis
 - Every layout, including a force-directed assembly graph view
-- Click a walk to trace it, or straighten it under the reference
+- Shift-click a walk row in the pileup to trace it, or straighten it under the reference
 - Graph report: N50, depth, dead ends, components
 
 | Fruit fly, 16 strains | Assembly graph, no reference |
@@ -310,16 +313,17 @@ The parsed `Gfa` (from `src/lib/gfa.ts`) drives several views:
   read from UCSC bigBed over HTTP range requests) sits under the backbone on the
   same reference axis.
 
-  A **node inspector** control (Info / Bubbles / Walks) turns the graph
-  itself into the quantitative view — the default, *Info*, is a plain tooltip
-  with click-to-inspect, and two richer modes are one switch away:
+  A **hover mode** menu on the graph's rail (the node / its bubble / the walks through
+  it) turns the graph itself into the quantitative view — the default, *the node*, is a
+  plain tooltip, with the node's facts in the bar under the graph (a click keeps them
+  there), and two richer modes are one switch away:
   - **Bubbles** — a *bubble* is anything that departs from the reference and
     survives simplification: a connected component of non-reference segments, or a
     skip edge (a deletion with no alternate node). They're catalogued straight from
     the reduced graph the viewer draws (`src/lib/graph/bubbles.ts`,
     `bubbles.test.ts`), anchored purely at the reference coordinates where they
     attach ("cut sites"). Hovering any node lights up every node of its bubble, and
-    the inspector reads out that bubble's **shortest and longest path** (in bases, as DAG
+    the bar under the graph reads out that bubble's **shortest and longest path** (in bases, as DAG
     paths over the bubble's links; a bubble whose subgraph contains a cycle, e.g.
     a self-looping tandem repeat, reports its total non-reference length for both),
     reference span, segment count and walk coverage. Deletion-only skip bubbles
@@ -364,8 +368,8 @@ The parsed `Gfa` (from `src/lib/gfa.ts`) drives several views:
   simplification (below), with its threshold picked under the control; *Off* is the
   full graph. Each shows how many nodes it went from and to underneath the control.
   A whole uploaded GFA is shown as loaded.
-- **Pileup** — one panel under the graph, opened from the node inspector ("Show the
-  pileup"), the Sample tab, or `pileup=1`. It lays out the sequence of every walk base
+- **Pileup** — one panel under the graph, switched on and off from the global rail (the
+  lower half of the paired view switch) or with `pileup=1`. It lays out the sequence of every walk base
   by base along the graph's own nodes (no alignment is computed: the graph already says
   which bases correspond), across the stretch of reference in view when the
   reference-based graph is zoomed in to 6 kb or less (3 kb on a phone), otherwise
@@ -375,10 +379,28 @@ The parsed `Gfa` (from `src/lib/gfa.ts`) drives several views:
   row (most common first, named by how many walks take it); with a sample, the reads and
   calls go under the walks that matter (the most common and those the reads fit), or
   under every walk with **Walk rows: All** in its settings menu.
-- **The side panel** has two tabs: **Inspect** (the node inspector) and **Sample** (the
-  sample's reads, call sets and calls; a clicked call opens under the list). The view's
-  own buttons sit in a column left of the graph, never over it: disco-walks, reset view, keys, copy link,
-  light mode, export and settings (SVG icons, `src/lib/Icon.svelte`). The graph's settings menu and the pileup's are the same
+- **Three rails and one bar, no side panel.** The two views have the full width, and
+  their controls are icon buttons in columns (SVG icons, `src/lib/Icon.svelte`), never
+  over a drawing:
+  - the **global rail**, left of both views, for what belongs to the whole picture: the
+    node / link / walk counts (click for the query report), GFA, the sample's popover, a
+    paired switch that turns each view on or off (`graph=0` leaves the pileup alone, at
+    full height), copy link, the one PNG button (the views that are on) and the theme;
+  - the **graph's rail**, inside its box: disco-walks, reset view, hover mode, settings, keys;
+  - the **pileup's rail**, inside its box: reference-centric columns, match the graph
+    view, clear the selected walks, full screen, settings, and zoom buttons when switched
+    on (`zoombuttons=1`). The pileup has no header row.
+  - the **bar between the views** is the inspector: one line for what is hovered or
+    selected (a node, call, gene, deletion or read; the pileup's stretch and counts
+    otherwise), a **Details** button for a second row with everything about it
+    (`details=1`; it never opens by itself), the calls stepper with its filter and the
+    call sets' switches (`callfilter`). Stepping selects a call and moves the pileup to
+    it; the graph view stays where it is. A node or a deletion arc shows the sample's
+    read depth there as a small ribbon, drawn as on the graph. A call the
+    filter leaves out is drawn faint on its track; the selected call carries its own
+    short label there, so a PNG shows it.
+
+  The graph's settings menu and the pileup's are the same
   component (`src/lib/settings/`): sections of segmented choices and switches, a line
   under each.
 - **Assembly graph** layout (`src/lib/graph/assemblyLayout.ts`, under
@@ -391,7 +413,7 @@ The parsed `Gfa` (from `src/lib/gfa.ts`) drives several views:
   it left to right; and, for drawing, Catmull-Rom smoothed flat-ended strands with
   tangent edges, a rainbow reference, width by haplotype carriage, and length
   labels. Best with Simplify on.
-- **Raw data** (`src/lib/RawDataView.svelte`) — walks / segments / links / raw GFA. Opened from the GFA button on the locus card at the top of the side panel; "← Back to the graph" returns.
+- **Raw data** (`src/lib/RawDataView.svelte`) — walks / segments / links / raw GFA. Opened from the GFA button on the global rail; "← Back to the graph" returns.
 
 ### Simplification playground
 

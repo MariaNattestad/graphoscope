@@ -26,13 +26,13 @@
 	} from './layoutModes';
 	import GraphCanvas, { type CanvasSkip, type CanvasApi } from './GraphCanvas.svelte';
 	import LayoutModePicker from './LayoutModePicker.svelte';
-	import PileupPanel from '../reads/PileupPanel.svelte';
+	import PileupPanel, { type PileupStatus } from '../reads/PileupPanel.svelte';
 	import SampleBox from '../reads/SampleBox.svelte';
 	import { base } from '$app/paths';
 	import CallCard from '../reads/CallCard.svelte';
 	import VcfVariantCard from '../reads/VcfVariantCard.svelte';
 	import { buildNodePlaces, buildReadTrack, complement, LOW_MAPQ, revcomp, type PlacedRead } from '../reads/model';
-	import { placeCalls, vcfExactCall, vcfGraphCall, vcfPositionCall, type GraphCall, type RefBase } from '../reads/calls';
+	import { callPosition, placeCalls, vcfExactCall, vcfGraphCall, vcfPositionCall, type GraphCall, type RefBase } from '../reads/calls';
 	import {
 		addGrefWalks,
 		addVcfRecord,
@@ -221,7 +221,7 @@
 		 * give a node inside an insertion its gRef coordinate (gref.ts). */
 		grefWalks?: Walk[];
 		/** Where a sample is loaded (the locus browser's query menu): shows the
-		 * Sample tab even before there is one, with a button that opens the menu. */
+		 * sample's popover even before there is one, with a button that opens the menu. */
 		onAddSample?: () => void;
 		/** With a coverage track, reads are fetched only for the stretch the pileup
 		 * shows: called with that stretch when it opens or moves, null when it closes. */
@@ -413,10 +413,58 @@
 	// The skip-edge bubble under the pointer (reported by the canvas).
 	let hoveredSkip = $state<string | null>(null);
 
-	// The sidebar's two tabs: Inspect (the node inspector) and Sample (its reads,
-	// call sets and calls). The graph's settings are in its ⚙ menu, the walks in the
-	// pileup, and the view's buttons over the graph.
-	let sideTab = $state<'inspect' | 'sample'>('inspect');
+	// The page has three rails of buttons and one bar. The global rail, left of both
+	// views, holds what belongs to the whole picture (counts, GFA, the sample, which
+	// views are on, the link, the PNG, the theme). Each view has a rail of its own
+	// inside its box. The bar between the two views is the inspector: what is
+	// hovered or selected, the calls, and the key to the depth ribbons.
+	/** The graph view is shown. Off: the pileup has the whole height. */
+	let graphOpen = $state(untrack(() => initialView.graph ?? true));
+	/** The popover open off the global rail. */
+	let railPop = $state<'report' | 'sample' | null>(null);
+	let railEl = $state<HTMLElement>();
+	/** The graph rail's hover-mode menu. */
+	let hoverMenuOpen = $state(false);
+	let hoverMenuEl = $state<HTMLElement>();
+	let hoverBtn = $state<HTMLElement>();
+	// Fixed to the window, beside its button: the graph's box clips what is inside it.
+	const hoverMenuPos = $derived.by(() => {
+		if (!hoverMenuOpen || !hoverBtn) return null;
+		const r = hoverBtn.getBoundingClientRect();
+		return { top: Math.max(8, Math.min(r.top - 4, window.innerHeight - 250)), left: r.right + 8 };
+	});
+	/** The bar's second row: everything about the selection. It opens and shuts by
+	 * its button only, never because something was clicked. */
+	let detailsOpen = $state(untrack(() => initialView.details ?? false));
+	/** Which calls the bar steps through; the rest are drawn faint. */
+	let callFilter = $state<CallFilter>(untrack(() => initialView.callfilter ?? 'all'));
+	let callMenuOpen = $state(false);
+	let callMenuEl = $state<HTMLElement>();
+	/** The pileup's zoom buttons, off unless switched on in its settings. */
+	let pileupZoomButtons = $state(untrack(() => initialView.zoombuttons ?? false));
+	/** What the pileup shows, for the bar. */
+	let pileStatus = $state<PileupStatus | null>(null);
+	$effect(() => {
+		if (!railPop && !hoverMenuOpen && !callMenuOpen) return;
+		const onDoc = (e: PointerEvent) => {
+			const t = e.target as Node;
+			if (railPop && !railEl?.contains(t)) railPop = null;
+			if (hoverMenuOpen && !hoverMenuEl?.contains(t) && !hoverBtn?.contains(t)) hoverMenuOpen = false;
+			if (callMenuOpen && !callMenuEl?.contains(t)) callMenuOpen = false;
+		};
+		const onKey = (e: KeyboardEvent) => {
+			if (e.key !== 'Escape') return;
+			railPop = null;
+			hoverMenuOpen = false;
+			callMenuOpen = false;
+		};
+		window.addEventListener('pointerdown', onDoc);
+		window.addEventListener('keydown', onKey);
+		return () => {
+			window.removeEventListener('pointerdown', onDoc);
+			window.removeEventListener('keydown', onKey);
+		};
+	});
 	// The graph view's own settings (its ⚙ menu): what applies to the graph view only.
 	let graphSettingsOpen = $state(false);
 	let graphGearBtn = $state<HTMLElement>();
@@ -445,24 +493,9 @@
 			window.removeEventListener('keydown', onKey);
 		};
 	});
-	// A sample that arrives (a dataset loaded, an example picked) brings its tab forward.
-	let hadSample = false;
+	// A sample aligned to another graph is said at once: its popover opens.
 	$effect(() => {
-		const has = !!sample;
-		if (has && !hadSample) sideTab = 'sample';
-		hadSample = has;
-	});
-	// The inspectors live in the Inspect tab: selecting something brings it forward.
-	// A call or a variant opens in the Sample tab's list, under its row, when that
-	// tab is the one showing.
-	$effect(() => {
-		const call = selectedCallKey ?? selectedVariantKey;
-		const subject = call ?? selected ?? selectedFeature ?? selectedSkip ?? selectedExit;
-		if (subject == null || untrack(() => inspectorDismissed)) return;
-		untrack(() => {
-			if (call != null && sideTab === 'sample') return;
-			sideTab = 'inspect';
-		});
+		if (sample?.graphMismatch) untrack(() => (railPop = 'sample'));
 	});
 
 	// Label nodes on screen with their length (e.g. "6 kb"): those at least the
@@ -529,6 +562,8 @@
 	// each link), so Simplify on or off both show them; the base-level pileup
 	// reads the full graph, like the MSA view.
 	let showDepth = $state(untrack(() => initialView.depth) ?? true);
+	/** Read counts written on the links of the graph (off: read them in the bar). */
+	let showDepthNumbers = $state(untrack(() => initialView.depthnumbers) ?? false);
 	// The pileup's own settings (its gear menu).
 	let pileupSquish = $state(untrack(() => initialView.squish) ?? false);
 	let pileupReadColor = $state<'strand' | 'ref'>(untrack(() => initialView.readcolor) ?? 'ref');
@@ -893,6 +928,104 @@
 		if (selectedCall && !msaGfa && discoAvailable && !discoLoading) untrack(() => onRequestDiscoGraph?.());
 	});
 
+	// --- The calls, site by site: what the bar steps through and filters -------
+	// One site is every record at one position with one change, whichever callers
+	// made it. A record is a call placed on the graph (a SiteCall, by its key) or,
+	// when it has no place there, a variant of the band under the graph.
+	type CallFilter = 'all' | 'indel' | 'sv' | 'differ';
+	interface CallSite {
+		id: string;
+		pos: number;
+		label: string;
+		/** The longest change at the site, in bp (1 for an SNV). */
+		size: number;
+		sets: Set<number>;
+		records: { kind: 'site' | 'variant'; key: string; set: number; het: boolean }[];
+	}
+	const callSites = $derived.by((): CallSite[] => {
+		const by = new Map<string, CallSite>();
+		const add = (pos: number, label: string, size: number, rec: CallSite['records'][number]) => {
+			const id = `${pos}:${label}`;
+			let site = by.get(id);
+			if (!site) by.set(id, (site = { id, pos, label, size, sets: new Set(), records: [] }));
+			site.size = Math.max(site.size, size);
+			site.sets.add(rec.set);
+			site.records.push(rec);
+		};
+		const placed = new Set<string>();
+		for (const c of siteCalls) {
+			placed.add(c.call.key);
+			const alts = c.alleles.filter((a) => a.change.kind !== 'ref');
+			const label = [...new Set(alts.map((a) => a.change.label))].join(' / ') || 'reference';
+			const size = Math.max(0, ...alts.map((a) => Math.max(a.change.ref.length, a.change.alt.length)));
+			const pos = c.call.vcf?.pos ?? callPosition(c) ?? (c.refStart != null ? c.refStart + 1 : 0);
+			add(pos, label, size, { kind: 'site', key: c.call.key, set: c.call.set ?? 0, het: !c.hom });
+		}
+		for (const v of refVariants ?? []) {
+			if (placed.has(`vcf:${v.key}`)) continue;
+			const size = Math.max(0, ...v.alleles.map((a) => Math.max(a.end - a.start, a.inserted)));
+			add(v.pos, v.alleles.map((a) => a.label).join(' / ') || 'reference', size, {
+				kind: 'variant',
+				key: v.key,
+				set: v.set ?? 0,
+				het: v.zygosity === 'het'
+			});
+		}
+		return [...by.values()].sort((a, b) => a.pos - b.pos);
+	});
+	const CALL_FILTERS: { value: CallFilter; label: string; title: string }[] = [
+		{ value: 'all', label: 'All calls', title: 'Every call in this window' },
+		{ value: 'indel', label: 'Longer than 1 bp', title: 'Skip the single-base changes' },
+		{ value: 'sv', label: '50 bp or longer', title: 'Structural variants only' },
+		{ value: 'differ', label: 'Callers differ', title: 'Sites that not every call set shown has' }
+	];
+	const siteMatches = (site: CallSite, f: CallFilter) =>
+		f === 'indel' ? site.size > 1 : f === 'sv' ? site.size >= 50 : f === 'differ' ? callSets.length > 1 && site.sets.size < callSets.length : true;
+	const shownSites = $derived(callSites.filter((x) => siteMatches(x, callFilter)));
+	/** Records the filter leaves out, by the keys the two views draw them under. */
+	const dimCallKeys = $derived.by(() => {
+		const keys = new Set<string>();
+		if (callFilter === 'all') return keys;
+		for (const site of callSites)
+			if (!siteMatches(site, callFilter))
+				for (const r of site.records) {
+					keys.add(r.key);
+					// A placed record of the reference is also a mark in the band, under its own key.
+					if (r.kind === 'site' && r.key.startsWith('vcf:')) keys.add(r.key.slice(4));
+				}
+		return keys;
+	});
+	/** The site of the selected call, among all of them. */
+	const selectedSite = $derived.by(() => {
+		const key = selectedCallKey ?? (selectedVariantKey ? selectedVariantKey : null);
+		if (!key) return null;
+		return callSites.find((x) => x.records.some((r) => r.key === key || r.key === `vcf:${key}`)) ?? null;
+	});
+	const siteIndex = $derived(selectedSite ? shownSites.indexOf(selectedSite) : -1);
+	/** Select the next (or previous) site the filter keeps. */
+	function stepCall(dir: 1 | -1) {
+		const n = shownSites.length;
+		if (!n) return;
+		let i: number;
+		if (siteIndex >= 0) i = (siteIndex + dir + n) % n;
+		else if (selectedSite) {
+			// The selected call is filtered out: the nearest kept one on that side.
+			const after = shownSites.findIndex((x) => x.pos > selectedSite.pos);
+			i = dir > 0 ? (after < 0 ? 0 : after) : ((after < 0 ? n : after) - 1 + n) % n;
+		} else i = dir > 0 ? 0 : n - 1;
+		// The graph view stays put (it is the overview): the call is marked there,
+		// and the pileup goes to it.
+		const rec = shownSites[i].records[0];
+		if (rec.kind === 'site') focusCall(rec.key, false);
+		else focusVariant(rec.key, false);
+		trackEvent('widget_interact', { widget: 'graph_layout', action: 'step_call' });
+	}
+	function toggleCallSet(i: number) {
+		const next = new Set(hiddenSets);
+		if (!next.delete(i)) next.add(i);
+		hiddenSets = next;
+	}
+
 	// The pileup shares the split under the graph with the MSA view. It follows the
 	// graph: the stretch of reference in view when that is a few kb or less,
 	// otherwise a window around the selected call or node, otherwise the stretch
@@ -916,7 +1049,9 @@
 	type PileAnchor = { kind: 'range'; start: number; end: number } | { kind: 'node'; seg: string };
 	let pileupAnchor = $state<PileAnchor | null>(null);
 	/** A node or a call the pileup is asked to bring on screen. */
-	let pileFocus = $state<{ segIds?: string[]; callKey?: string; nonce: number } | null>(null);
+	let pileFocus = $state<{ segIds?: string[]; callKey?: string; ref?: { start: number; end: number }; center?: boolean; nonce: number } | null>(null);
+	/** The selection about to change was made in the pileup itself: it stays where it is. */
+	let selectingInPileup = false;
 	let pileNonce = 0;
 	/** What the pileup has on screen, and in its window off screen. */
 	let pileVisible = $state.raw<{
@@ -971,31 +1106,54 @@
 	}
 	/** The selection changed: move the pileup only when what was picked is not on
 	 * screen there. In its window but off screen, it is panned to. */
-	function pileupGoTo() {
+	function pileupGoTo(fromPileup = false) {
 		const vis = pileVisible;
+		// While the pileup is on its way to a new stretch, what counts is where it is
+		// going, not what it still shows (or two quick steps leave it on the first).
+		const anchor = pileupAnchor;
+		const inRegion = (start: number, end: number) =>
+			pileupPending
+				? anchor?.kind === 'range' && start >= anchor.start && end <= anchor.end
+				: !!pileupRegion && start >= pileupRegion.start && end <= pileupRegion.end;
 		if (selectedCall) {
 			const key = selectedCall.call.key;
-			if (vis?.calls.has(key)) return;
-			pileFocus = { callKey: key, nonce: ++pileNonce };
-			if (!vis?.windowCalls.has(key)) pileupAnchor = callAnchor(selectedCall);
+			// Picked in the pileup itself: it is under the pointer, nothing moves.
+			if (fromPileup && vis?.calls.has(key)) return;
+			pileFocus = { callKey: key, center: !fromPileup, nonce: ++pileNonce };
+			const held =
+				pileupPending && selectedCall.refStart != null
+					? inRegion(selectedCall.refStart, selectedCall.refEnd ?? selectedCall.refStart + 1)
+					: !pileupPending && !!vis?.windowCalls.has(key);
+			if (!held) pileupAnchor = callAnchor(selectedCall);
 		} else if (selectedVariantSpan) {
 			const { start, end } = selectedVariantSpan;
-			if (!pileupRegion || start < pileupRegion.start || end > pileupRegion.end)
-				pileupAnchor = rangeAnchor(start - 200, end + 200);
+			pileFocus = { ref: { start, end }, center: true, nonce: ++pileNonce };
+			if (!inRegion(start, end)) pileupAnchor = rangeAnchor(start - 200, end + 200);
 		} else if (selected) {
 			const ids = fullIdsOf(selected);
-			if (ids.some((id) => vis?.segs.has(id))) return;
-			pileFocus = { segIds: [...ids], nonce: ++pileNonce };
+			pileFocus = { segIds: [...ids], center: true, nonce: ++pileNonce };
 			if (!ids.some((id) => vis?.windowSegs.has(id)) && msaSelected) pileupAnchor = { kind: 'node', seg: msaSelected };
+		} else if (selectedSkip) {
+			// A deletion: the stretch it skips, whole when the pileup can hold it, else
+			// its left end.
+			const { gStart, gEnd } = selectedSkip;
+			const max = limits.maxMsaColumns;
+			const whole = gEnd - gStart + 400 <= max;
+			const at = whole ? { start: gStart, end: gEnd } : { start: gStart - 1, end: gStart + 1 };
+			pileFocus = { ref: at, center: true, nonce: ++pileNonce };
+			if (!inRegion(at.start, at.end))
+				pileupAnchor = whole ? rangeAnchor(gStart - 200, gEnd + 200) : rangeAnchor(Math.round(gStart - max / 2), Math.round(gStart + max / 2));
 		}
 	}
 	let lastPileSel = '';
 	$effect(() => {
-		const sig = `${selectedCallKey}|${selected}|${selectedVariantKey}`;
+		const sig = `${selectedCallKey}|${selected}|${selectedVariantKey}|${selectedSkip?.key ?? ''}`;
 		untrack(() => {
+			const fromPileup = selectingInPileup;
+			selectingInPileup = false;
 			if (sig === lastPileSel) return;
 			lastPileSel = sig;
-			if (pileupOpen) pileupGoTo();
+			if (pileupOpen) pileupGoTo(fromPileup);
 		});
 	});
 	// A new locus: the pileup goes with it.
@@ -1098,6 +1256,19 @@
 		pileHoverSeg = null;
 		pileHoverExact = null;
 		pileHoverCall = null;
+		pileStatus = null;
+	}
+	// The two views, each on or off; one is always on.
+	function toggleGraph() {
+		if (graphOpen && !pileupOpen) openPileup();
+		graphOpen = !graphOpen;
+		trackEvent('widget_interact', { widget: 'graph_layout', action: graphOpen ? 'show_graph' : 'hide_graph' });
+	}
+	function togglePileup() {
+		if (pileupOpen) {
+			closePileup();
+			graphOpen = true;
+		} else openPileup();
 	}
 	/** Select a call, bring it into view and show its reads. */
 	function focusCall(key: string, zoom: boolean) {
@@ -1176,22 +1347,11 @@
 		flashSegment = shown;
 		flashNonce++;
 	}
-	// Walks the user clicked in the MSA rows: each is traced (disco-style) in the graph
-	// in its own color, and that color is echoed back onto the MSA row label. Cleared
-	// on a new graph (its walk keys won't carry over).
-	let msaWalkKeys = $state<string[]>([]);
-	function toggleMsaWalk(key: string) {
-		// A named walk is pinned, as the walk list did: it gets the graph's legend
-		// and goes into the link (pin=).
-		if (namedWalks.some((w) => w.key === key)) {
-			togglePin(key);
-			return;
-		}
-		msaWalkKeys = msaWalkKeys.includes(key)
-			? msaWalkKeys.filter((k) => k !== key)
-			: [...msaWalkKeys, key];
-	}
-	/** Find a walk by its `sample#hap#seq` key in the walk-bearing graph (the MSA rows
+	// The walks selected in the pileup (shift-click a walk row): each is traced in the
+	// graph in the color the pileup gives it. Selecting a walk is one thing in both
+	// views: with reads, they are grouped by the selected walks too.
+	let pickColors = $state<Map<string, string>>(new Map());
+	/** Find a walk by its `sample#hap#seq` key in the walk-bearing graph (the pileup's rows
 	 * use the same key format). Falls back to the displayed graph. */
 	function findWalkByKey(key: string): { steps: { id: string; orient: '+' | '-' }[] } | null {
 		const src = walksGfa ?? gfa;
@@ -1201,23 +1361,21 @@
 		}
 		return null;
 	}
-	const msaWalkColor = (key: string) => colorForSeed(Math.max(0, msaWalkKeys.indexOf(key)));
-	// The traces the MSA-clicked walks add to the graph overlay.
-	const msaWalkPaths = $derived.by((): { path: DiscoStep[]; color: string }[] => {
+	const pickPaths = $derived.by((): { path: DiscoStep[]; color: string }[] => {
 		const out: { path: DiscoStep[]; color: string }[] = [];
-		for (const key of msaWalkKeys) {
+		if (!pileupOpen) return out;
+		for (const [key, color] of pickColors) {
 			const w = findWalkByKey(key);
 			const p = w ? projectWalk(w.steps) : null;
-			if (p) out.push({ path: p, color: msaWalkColor(key) });
+			if (p) out.push({ path: p, color });
 		}
 		return out;
 	});
-	// Walk key → highlight color for every walk currently spotlit in the graph, so the
-	// MSA can echo the color on the matching row. Covers MSA-clicked walks plus any
-	// haplotype-panel pins/hover that happen to be lit.
+	// Walk key → highlight color for every walk spotlit in the graph, so the pileup
+	// echoes the color on the matching row: the selected walks, and walks pinned by
+	// a link (`pin=`).
 	const msaRowHighlights = $derived.by((): Map<string, string> => {
-		const m = new Map<string, string>();
-		for (const key of msaWalkKeys) m.set(key, msaWalkColor(key));
+		const m = new Map<string, string>(pickColors);
 		for (const w of pinnedWalks) m.set(w.key, colorForKey(w.key));
 		if (hoverWalk) m.set(hoverWalk.key, colorForKey(hoverWalk.key));
 		return m;
@@ -1289,8 +1447,6 @@
 			selectedExit = null;
 			// A new graph clears any pinned haplotype traces (its walk keys won't exist).
 			pinnedKeys = [];
-			// …and any walks spotlit from the MSA (same reason).
-			msaWalkKeys = [];
 			straightenKey = null;
 			// …and any node-restricted haplotype filter (node ids won't carry over).
 			nodeFilter = null;
@@ -1805,7 +1961,7 @@
 	// traces are always layered on, so a walk picked in the MSA view stays lit.
 	const overlayPaths = $derived([
 		...(hoverMode === 'walk' && walkHoverPaths.length > 0 ? walkHoverPaths : discoPaths),
-		...msaWalkPaths,
+		...pickPaths,
 		...tracedReadPath
 	]);
 	const traceActive = $derived(overlayPaths.length > 0);
@@ -2012,9 +2168,13 @@
 	// make their structural-link arc hoverable/clickable and inspectable like the rest.
 	// Available in bubble mode (to inspect) and walk mode (to trace the walks that take
 	// the deletion).
+	// The deletions (reference-to-reference links), for the canvas to make their arcs
+	// hoverable and clickable in every hover mode. The bubble catalogue has them
+	// when it is built; otherwise they are read off the links alone, which is cheap.
+	const skipModel = $derived(bubbleModel ?? computeBubbles(gfa, referenceSample, { skipsOnly: true }));
 	const skipBubbles = $derived.by((): CanvasSkip[] => {
-		if ((hoverMode !== 'bubble' && hoverMode !== 'walk') || !bubbleModel) return [];
-		const model = bubbleModel;
+		if (!skipModel) return [];
+		const model = skipModel;
 		return model.bubbles
 			.filter((b) => b.isSkip)
 			.map((b) => ({
@@ -2357,7 +2517,12 @@
 			columns: pileupColumns === 'graph' ? null : pileupColumns,
 			callview: callDraw === 'graph' ? null : callDraw,
 			haps: pileupPicks.length ? pileupPicks.join(',') : null,
+			graph: graphOpen ? null : '0',
+			details: detailsOpen ? '1' : null,
+			callfilter: callFilter === 'all' ? null : callFilter,
+			zoombuttons: pileupZoomButtons ? '1' : null,
 			depth: showDepth ? null : '0',
+			depthnumbers: showDepthNumbers ? '1' : null,
 			select: selected,
 			pin: pinsApplied ? (pinnedKeys.length ? pinnedKeys.map(pinName) : null) : (initialView.pin ?? null),
 			range: viewMoved && viewRange ? formatRange(viewRange) : null
@@ -2723,190 +2888,403 @@
 	async function copySelectedSeq() {
 		if (selectedSeq) await navigator.clipboard.writeText(selectedSeq);
 	}
+	function setHoverMode(mode: 'info' | 'bubble' | 'walk') {
+		hoverMode = mode;
+		hoverMenuOpen = false;
+	}
+	async function copySelectedId() {
+		if (selected) await navigator.clipboard.writeText(selected);
+	}
+
+	// --- The bar between the two views ------------------------------------------
+	/** Counts on the narrow global rail: 12,345 → 12k. */
+	const railCount = (n: number) =>
+		n < 10_000 ? n.toLocaleString() : n < 1_000_000 ? `${Math.round(n / 1000)}k` : `${(n / 1_000_000).toFixed(1)}M`;
+	/** Something about the sample needs saying: its button on the rail is marked. */
+	const sampleAlert = $derived(
+		!!sample &&
+			(!!sample.graphMismatch ||
+				sample.coverageStatus === 'error' ||
+				sample.readsStatus === 'error' ||
+				sample.vcf?.status === 'error' ||
+				!!sample.callsNote)
+	);
+	/** What is under the pointer in the graph, in one line: it follows the pointer,
+	 * and gives way to the selection when the pointer is on the selected node. */
+	const walksText = (n: number) => (n < 0 ? '' : ` · ${n.toLocaleString()} walk${n === 1 ? '' : 's'}`);
+	const barHover = $derived.by((): { text: string; depth: DepthViz | null } | null => {
+		if (hoveredSkip && hoveredSkip !== selectedSkip?.key) {
+			const sk = skipBubbles.find((x) => x.key === hoveredSkip);
+			if (sk)
+				return {
+					text: `deletion · ${sk.refSpan.toLocaleString()} bp of the reference skipped${
+						hoverMode === 'walk' && activeWalkCount > 0
+							? ` · ${activeWalkCount.toLocaleString()} walk${activeWalkCount === 1 ? '' : 's'} take it`
+							: walksText(sk.coverage)
+					}`,
+					depth: skipDepthViz(sk.key)
+				};
+		}
+		if (!hoveredNode || hoveredNode === selected) return null;
+		const parts = [`node ${nodeTooltip(hoveredNode)}`];
+		if (hoverMode === 'bubble') {
+			const nb = nodeToBubble.get(hoveredNode);
+			if (nb)
+				parts.push(
+					`bubble: ${nb.shortest === nb.longest ? nb.longest.toLocaleString() : `${nb.shortest.toLocaleString()}–${nb.longest.toLocaleString()}`} bp path, ${nb.nodeCount.toLocaleString()} node${nb.nodeCount === 1 ? '' : 's'}`
+				);
+		} else if (hoverMode === 'walk' && activeWalkCount > 0) {
+			parts.push(
+				`${activeWalkCount.toLocaleString()} walk${activeWalkCount === 1 ? '' : 's'} through it${
+					activeTraceCount > MAX_WALK_HOVER_PATHS
+						? `, ${MAX_WALK_HOVER_PATHS} paths shown`
+						: activeTraceCount < activeWalkCount
+							? `, ${activeTraceCount.toLocaleString()} distinct path${activeTraceCount === 1 ? '' : 's'}`
+							: ''
+				}`
+			);
+		}
+		return { text: parts.join(' · '), depth: nodeDepthViz(hoveredNode) };
+	});
+	/** Read depth as the graph draws it, in small: a ribbon as thick as the depth
+	 * is to the sample's typical depth, with the low-MAPQ part as its orange core. */
+	interface DepthViz {
+		/** Ribbon thickness in px (10 = the typical depth), and the orange core's. */
+		h: number;
+		low: number;
+		text: string;
+		title: string;
+	}
+	function depthViz(depth: number, low: number, text: string): DepthViz | null {
+		const base = readTrack?.baseline ?? 0;
+		if (!sample || !readTrack || base <= 0) return null;
+		const px = (d: number) => (d <= 0 ? 0 : Math.max(1.5, Math.min(18, (d / base) * 10)));
+		return {
+			h: px(depth),
+			low: Math.min(px(depth), px(low)),
+			text,
+			title: `${sample.label}: ${(depth / base).toFixed(2)} of the typical depth here (${Math.round(base).toLocaleString()}×). The ribbon is as thick as on the graph${low > 0.005 ? `; its orange core is the ${low.toFixed(1)}× from reads below MAPQ ${LOW_MAPQ}` : ''}.`
+		};
+	}
+	function nodeDepthViz(segId: string): DepthViz | null {
+		const d = readTrack?.depth.get(segId);
+		if (!d) return depthViz(0, 0, 'no reads');
+		return depthViz(d.mean, d.low, `${d.mean.toFixed(1)}×${d.reads != null ? ` · ${d.reads.toLocaleString()} read${d.reads === 1 ? '' : 's'}` : ''}`);
+	}
+	function skipDepthViz(key: string): DepthViz | null {
+		const n = readTrack?.linkReads.get(key) ?? 0;
+		return depthViz(n, 0, n > 0 ? `${n.toLocaleString()} read${n === 1 ? '' : 's'} cross it` : 'no reads cross it');
+	}
+	interface BarSelection {
+		kind: string;
+		depth?: DepthViz | null;
+		/** One genotype dot per call set shown: its color, half-filled for a het, hollow where the set has no call. */
+		dots?: { color: string; het: boolean; on: boolean; title: string }[];
+		/** The thing's name or position, in the monospace face. */
+		mono?: string;
+		strong?: string;
+		parts: string[];
+		/** Said in the warning color: one caller only. */
+		flag?: string;
+		details: boolean;
+	}
+	const callerNames = (site: CallSite) =>
+		callSets.length < 2
+			? null
+			: site.sets.size >= callSets.length
+				? callSets.length === 2
+					? 'both callers'
+					: 'every caller'
+				: null;
+	const siteDots = (site: CallSite | null) =>
+		site && callSets.length > 1
+			? callSets.map((cs) => {
+					const rec = site.records.find((r) => r.set === cs.index);
+					return {
+						color: callSetColor(cs.index),
+						het: rec?.het ?? false,
+						on: !!rec,
+						title: `${cs.name}: ${rec ? (rec.het ? 'heterozygous' : 'homozygous') : 'no call here'}`
+					};
+				})
+			: undefined;
+	const onlyCallers = (site: CallSite | null) =>
+		site && callSets.length > 1 && site.sets.size < callSets.length
+			? `${callSets
+					.filter((cs) => site.sets.has(cs.index))
+					.map((cs) => cs.name)
+					.join(', ')} only`
+			: undefined;
+	/** What is selected, in one line. */
+	const barSelection = $derived.by((): BarSelection | null => {
+		if (tracedRead) {
+			const a = tracedRead.aln;
+			return {
+				kind: 'read',
+				mono: a.name,
+				parts: [`MAPQ ${a.mapq}`, `${a.len.toLocaleString()} bp`, a.edits ? `${a.edits} base${a.edits === 1 ? '' : 's'} differ from the graph` : 'matches the graph exactly', 'traced in the graph'],
+				details: false
+			};
+		}
+		if (selectedCall) {
+			const c = selectedCall;
+			const same = c.alleles[0].seq === c.alleles[1].seq;
+			const zyg = c.call.vcf?.oneCopy ? 'on one copy' : !c.hom ? 'heterozygous' : same ? 'homozygous' : 'two different alleles';
+			const parts = [zyg];
+			const who = selectedSite ? callerNames(selectedSite) : null;
+			if (who) parts.push(who);
+			if (c.call.gq) parts.push(`GQ ${c.call.gq}`);
+			return {
+				kind: 'call',
+				dots: siteDots(selectedSite),
+				mono: (selectedSite?.pos ?? 0).toLocaleString(),
+				strong: selectedSite?.label ?? c.label,
+				parts,
+				flag: onlyCallers(selectedSite),
+				details: true
+			};
+		}
+		if (selectedVariant) {
+			const v = selectedVariant;
+			const zyg = v.zygosity === 'het' ? 'heterozygous' : v.zygosity === 'hom' ? 'homozygous' : v.zygosity === 'hemi' ? 'one copy' : '';
+			const parts = zyg ? [zyg] : [];
+			const who = selectedSite ? callerNames(selectedSite) : null;
+			if (who) parts.push(who);
+			if (v.gq != null) parts.push(`GQ ${v.gq}`);
+			return {
+				kind: 'call',
+				dots: siteDots(selectedSite),
+				mono: v.pos.toLocaleString(),
+				strong: v.alleles.map((a) => a.label).join(' / '),
+				parts,
+				flag: onlyCallers(selectedSite),
+				details: true
+			};
+		}
+		if (selected) {
+			const parts: string[] = [];
+			if (selectedLen != null) parts.push(`${selectedLen.toLocaleString()} bp`);
+			if (selectedSeq && selectedSeq.length <= 12) parts.push(selectedSeq);
+			if (!referenceFree) parts.push(selectedCoord ? fmtCoord(selectedCoord) : 'off the reference');
+			if (selectedGref) parts.push(`gRef ${fmtGref(selectedGref.contig, selectedGref.start, selectedGref.end)}`);
+			if (hoverMode === 'bubble' && selectedBubble)
+				parts.push(
+					`bubble: ${selectedBubble.shortest === selectedBubble.longest ? selectedBubble.longest.toLocaleString() : `${selectedBubble.shortest.toLocaleString()}–${selectedBubble.longest.toLocaleString()}`} bp path, ${selectedBubble.coverage.toLocaleString()} walk${selectedBubble.coverage === 1 ? '' : 's'}`
+				);
+			if (hoverMode === 'walk' && !walkModeNeedsLoad)
+				parts.push(`${selectedWalkCount.toLocaleString()} walk${selectedWalkCount === 1 ? '' : 's'} through it`);
+			return { kind: 'node', mono: selected, parts, depth: nodeDepthViz(selected), details: true };
+		}
+		if (selectedFeature) {
+			const f = selectedFeature;
+			return {
+				kind: 'gene',
+				strong: f.symbol,
+				parts: [`exon ${f.exonNum} of ${f.nExons}`, `${f.contig}:${(f.start + 1).toLocaleString()}–${f.end.toLocaleString()}`, `${(f.end - f.start).toLocaleString()} bp`],
+				details: true
+			};
+		}
+		if (selectedSkip)
+			return {
+				kind: 'deletion',
+				mono: `${selectedSkip.contig}:${(selectedSkip.gStart + (selectedSkip.gStart !== selectedSkip.gEnd ? 1 : 0)).toLocaleString()}${selectedSkip.gStart !== selectedSkip.gEnd ? `–${selectedSkip.gEnd.toLocaleString()}` : ''}`,
+				parts: [
+					`${selectedSkip.refSpan.toLocaleString()} bp of the reference skipped`,
+					...(selectedSkip.coverage >= 0 ? [`${selectedSkip.coverage.toLocaleString()} walk${selectedSkip.coverage === 1 ? '' : 's'}`] : [])
+				],
+				depth: skipDepthViz(selectedSkip.key),
+				details: true
+			};
+		if (selectedExit) return { kind: 'off-locus exit', parts: ['a walk leaves the fetched window here'], details: true };
+		return null;
+	});
+	/** Clear everything selected, in both views. */
+	function clearSelection() {
+		selected = null;
+		selectedCallKey = null;
+		selectedVariantKey = null;
+		selectedFeature = null;
+		selectedSkip = null;
+		selectedExit = null;
+		tracedRead = null;
+	}
 </script>
 
 <div class="wrap">
 	<div class="body">
 		{#if !bare}
-		<aside class="sidebar">
-			<!-- Query report: progressive while a query/layout runs, then a one-liner. -->
-			<QueryReport
-				{locusLabel}
-				stats={reportStats}
-				reduced={simplifyMode === 'sites' ? (inputGfa.reduced ?? null) : null}
-				{fetchInfo}
-				{querying}
-				computing={reportComputing}
-				layoutMs={ms}
-				{walkNoun}
-				onRawData={onShowRawData}
-			/>
-
-			{#if sample || onAddSample}
-				<div class="side-tabs" role="tablist" aria-label="Sidebar">
-					<button
-						role="tab"
-						aria-selected={sideTab === 'inspect'}
-						class:active={sideTab === 'inspect'}
-						onclick={() => (sideTab = 'inspect')}>Inspect</button
-					>
-					<button
-						role="tab"
-						aria-selected={sideTab === 'sample'}
-						class:active={sideTab === 'sample'}
-						onclick={() => (sideTab = 'sample')}>Sample</button
-					>
-				</div>
-			{/if}
-
-			<div class="ctl-wrap" class:dimmed={reportBusy}>
-			<!-- Live slowness tip: appears only after a layout that actually ran long,
-			     pointing at the cheapest lever available. Dismissible; one per graph. -->
-			{#if slowLayoutTip}
-				<div class="slow-tip" role="status">
-					<span class="slow-tip-text">{slowLayoutTip.text}</span>
-					<div class="slow-tip-actions">
-						{#if slowLayoutTip.action}
-							<button
-								class="slow-tip-cta"
-								onclick={() => {
-									slowLayoutTip.action?.();
-									slowTipDismissed = true;
-								}}>{slowLayoutTip.cta}</button
-							>
-						{/if}
-						<button
-							class="slow-tip-dismiss"
-							onclick={() => (slowTipDismissed = true)}
-							aria-label="Dismiss">Dismiss</button
-						>
-					</div>
-				</div>
-			{/if}
-			{#if sideTab === 'sample'}
-			{#if sample}
-				<SampleBox
-					{sample}
-					simplified={simplifyMode === 'sites'}
-					track={readTrack}
-					calls={siteCalls}
-					bind:hiddenSets
-					walksLoaded={!!msaGfa}
-					{showDepth}
-					{pileupOpen}
-					{selectedCallKey}
-					onPileup={() => (pileupOpen ? closePileup() : openPileup())}
-					onCall={(key) => focusCall(key, true)}
-					{selectedVariantKey}
-					onVariant={(key) => focusVariant(key, true)}
-				/>
-				<!-- The selected call's card, under the list (the Inspect tab shows it too). -->
-				<div class="insp-dock">{@render callInspectors()}</div>
-			{:else}
-				<section class="group sample-empty">
-					<span class="group-title">No sample loaded</span>
-					<p>
-						Lay a sequenced sample over this graph: a ribbon of read depth along every node, a pileup of
-						its reads base by base, and its variant calls as dots.
-					</p>
-					<p>
-						Load them in the query menu at the top, under <b>Reads and variants</b>: the HG003 example, a
-						<code>dataset.json</code> link, or any of the reads, coverage and calls files you have. Each is
-						optional. The reads must be aligned to this graph.
-					</p>
-					{#if onAddSample}
-						<button class="sample-add" onclick={onAddSample}>Open the query menu</button>
-					{/if}
-					<a href="{base}/documentation/reads-and-variants#files" target="_blank" rel="noopener">Supported formats, and how to build them →</a>
-				</section>
-			{/if}
-			{/if}
-			{#if sideTab === 'inspect'}
-			<!-- Hover mode: what pointing at a node does, over and above the tooltip.
-			     Info (default) keeps hover cheap; Bubbles and Walks each build an index
-			     over the graph, so they read as opt-in and warn on a large locus. -->
-			<section class="group hover-group">
-				<span class="group-title">Node inspector</span>
-				<div class="seg" role="radiogroup" aria-label="Node inspector mode">
-					<button
-						class:active={hoverMode === 'info'}
-						role="radio"
-						aria-checked={hoverMode === 'info'}
-						onclick={() => (hoverMode = 'info')}
-						title="Just show the node tooltip; click a node to inspect it.">Info</button
-					>
-					<button
-						class:active={hoverMode === 'bubble'}
-						role="radio"
-						aria-checked={hoverMode === 'bubble'}
-						onclick={() => (hoverMode = 'bubble')}
-						title="Light up every node of the bubble the hovered node belongs to, and show its shortest/longest path in the inspector."
-						>Bubbles</button
-					>
-					<button
-						class:active={hoverMode === 'walk'}
-						role="radio"
-						aria-checked={hoverMode === 'walk'}
-						onclick={() => (hoverMode = 'walk')}
-						title="Trace every walk that passes through the hovered node, each in its own color (needs the full-walk graph)."
-						>Walks</button
-					>
-				</div>
-				{#if hoverMode === 'info'}
-					<span class="switch-sub">{adapted.keptSegments.toLocaleString()} node{adapted.keptSegments === 1 ? '' : 's'}</span>
-				{:else if hoverMode === 'bubble'}
-					{#if bubbleModel}
-						<span class="switch-sub"
-							>{bubbleModel.bubbles.length.toLocaleString()} bubble{bubbleModel.bubbles.length === 1 ? '' : 's'}</span
-						>
-					{/if}
-					{#if hoverModeHeavy}
-						<span class="switch-sub note"
-							>{adapted.keptSegments.toLocaleString()} nodes — cataloguing bubbles may take a moment.</span
-						>
-					{/if}
-				{:else if hoverMode === 'walk'}
-					{#if !hasTraversals}
-						<span class="switch-sub note"
-							>⚠︎ This graph has no walks or paths to trace — its only backbone is the computed
-							one. Try <b>Bubbles</b> instead.</span
-						>
-					{:else if walkLoadBlocked}
-						<span class="switch-sub note"
-							>too much memory to load these walks on this device — open on a desktop</span
-						>
-					{:else if walkModeNeedsLoad}
-						<span class="switch-sub"
-							>{#if discoLoading || walkLoadRequested}loading the full-walk graph…{:else if discoAvailable}needs
-								the full-walk graph{:else}no walk data available for this graph{/if}</span
-						>
-					{:else}
-						<span class="switch-sub">{inspectorWalkCount.toLocaleString()} {inspectorWalkCount === 1 ? panelNoun.slice(0, -1) : panelNoun}</span>
-					{/if}
-					{#if hoverModeHeavy}
-						<span class="switch-sub note"
-							>{adapted.keptSegments.toLocaleString()} nodes — tracing every walk can be slow on a large
-							locus.</span
-						>
-					{/if}
+		<!-- The global rail: what belongs to the whole picture, left of both views. -->
+		<nav class="grail" aria-label="Whole view" bind:this={railEl}>
+			<button
+				class="gr-counts"
+				class:active={railPop === 'report'}
+				onclick={() => (railPop = railPop === 'report' ? null : 'report')}
+				aria-expanded={railPop === 'report' || reportBusy}
+				aria-label="Query report"
+				title={reportStats && !reportBusy
+					? `${reportStats.segments.toLocaleString()} nodes, ${reportStats.links.toLocaleString()} links${walkNoun ? `, ${reportStats.walks.toLocaleString()} ${walkNoun}` : ''}. Click for the query report.`
+					: 'The query report'}
+			>
+				{#if reportBusy || !reportStats}
+					<span class="spinner"></span>
+				{:else}
+					<span><b>{railCount(reportStats.segments)}</b> n</span>
+					<span><b>{railCount(reportStats.links)}</b> l</span>
+					{#if walkNoun}<span><b>{railCount(reportStats.walks)}</b> w</span>{/if}
 				{/if}
-			</section>
-			<!-- The inspector of what is selected, under its mode switch, in a box of its own. -->
-			<div class="insp-dock">{@render inspectors()}</div>
-
+			</button>
+			{#if onShowRawData}
+				<button class="gr-btn" onclick={onShowRawData} aria-label="GFA" title="The graph as GFA text and tables: segments, links and walks, with a download"
+					><Icon name="download" /></button
+				>
 			{/if}
+			{#if sample || onAddSample}
+				<button
+					class="gr-btn"
+					class:active={railPop === 'sample'}
+					class:alert={sampleAlert}
+					onclick={() => (railPop = railPop === 'sample' ? null : 'sample')}
+					aria-expanded={railPop === 'sample'}
+					aria-label="Sample"
+					title={sample ? `Sample ${sample.label}: its depth, calls and files` : 'No sample loaded: lay reads and variant calls over this graph'}
+					><Icon name="reads" /></button
+				>
+			{/if}
+			<span class="gr-sep"></span>
+			<div class="gr-pair" role="group" aria-label="Views shown">
+				<button
+					class:active={graphOpen}
+					aria-pressed={graphOpen}
+					aria-label="Graph view"
+					onclick={toggleGraph}
+					title={graphOpen ? 'Hide the graph view: the pileup gets the whole height' : 'Show the graph view'}
+					><Icon name="viewGraph" /></button
+				>
+				<button
+					class:active={pileupOpen}
+					aria-pressed={pileupOpen}
+					aria-label="Pileup"
+					onclick={togglePileup}
+					title={pileupOpen
+						? 'Hide the pileup'
+						: `Show the pileup: every walk's sequence${sample ? ', and the reads,' : ''} base by base along the graph's nodes`}
+					><Icon name="viewPileup" /></button
+				>
 			</div>
-		</aside>
+			<button
+				class="gr-btn"
+				onclick={copyLink}
+				title="Copy a link that reopens exactly this view: query, layout, theme, zoom, selection and marks"
+				aria-label="Copy link to this view"><Icon name={linkCopied ? 'check' : 'link'} /></button
+			>
+			<button
+				class="gr-btn"
+				onclick={() => exportImage({ pileupOnly: !graphOpen })}
+				title="Download the views that are on as one high-resolution PNG (the link to this view is embedded in the file)"
+				aria-label="Export PNG"><Icon name="camera" /></button
+			>
+			<button
+				class="gr-btn"
+				class:active={lightMode}
+				onclick={() => (lightMode = !lightMode)}
+				title={lightMode ? 'Dark background' : 'Light mode: a white background for figures'}
+				aria-label="Light mode"
+				aria-pressed={lightMode}><Icon name={lightMode ? 'moon' : 'sun'} /></button
+			>
+			<!-- The query report: open while a query or layout runs, then on request. -->
+			{#if railPop === 'report' || reportBusy}
+				<div class="gr-pop">
+					<QueryReport
+						{locusLabel}
+						stats={reportStats}
+						reduced={simplifyMode === 'sites' ? (inputGfa.reduced ?? null) : null}
+						{fetchInfo}
+						{querying}
+						computing={reportComputing}
+						layoutMs={ms}
+						{walkNoun}
+						expanded
+					/>
+				</div>
+			{:else if railPop === 'sample'}
+				<div class="gr-pop">
+					{#if sample}
+						<SampleBox {sample} simplified={simplifyMode === 'sites'} track={readTrack} calls={siteCalls} />
+					{:else}
+						<section class="sample-empty">
+							<span class="group-title">No sample loaded</span>
+							<p>
+								Lay a sequenced sample over this graph: a ribbon of read depth along every node, a pileup of
+								its reads base by base, and its variant calls as dots.
+							</p>
+							<p>
+								Load them in the query menu at the top, under <b>Reads and variants</b>: the HG003 example, a
+								<code>dataset.json</code> link, or any of the reads, coverage and calls files you have. Each is
+								optional. The reads must be aligned to this graph.
+							</p>
+							{#if onAddSample}
+								<button class="sample-add" onclick={onAddSample}>Open the query menu</button>
+							{/if}
+							<a href="{base}/documentation/reads-and-variants#files" target="_blank" rel="noopener">Supported formats, and how to build them →</a>
+						</section>
+					{/if}
+				</div>
+			{/if}
+		</nav>
 		{/if}
 
 	<div class="stage-col">
+		<!-- Live slowness tip: appears only after a layout that actually ran long,
+		     pointing at the cheapest lever available. Dismissible; one per graph. -->
+		{#if slowLayoutTip && !bare}
+			<div class="slow-tip" role="status">
+				<span class="slow-tip-text">{slowLayoutTip.text}</span>
+				<div class="slow-tip-actions">
+					{#if slowLayoutTip.action}
+						<button
+							class="slow-tip-cta"
+							onclick={() => {
+								slowLayoutTip.action?.();
+								slowTipDismissed = true;
+							}}>{slowLayoutTip.cta}</button
+						>
+					{/if}
+					<button class="slow-tip-dismiss" onclick={() => (slowTipDismissed = true)} aria-label="Dismiss">Dismiss</button>
+				</div>
+			</div>
+		{/if}
+							{#if hoverMenuOpen && hoverMenuPos}
+								<div class="gt-menu" role="menu" bind:this={hoverMenuEl} style="top:{hoverMenuPos.top}px; left:{hoverMenuPos.left}px">
+									<b>Hovering a node lights up</b>
+									<button role="menuitemradio" aria-checked={hoverMode === 'info'} class:active={hoverMode === 'info'} onclick={() => setHoverMode('info')}>
+										<span>The node</span><small>Its facts in the bar below; click to keep them there.</small>
+									</button>
+									<button role="menuitemradio" aria-checked={hoverMode === 'bubble'} class:active={hoverMode === 'bubble'} onclick={() => setHoverMode('bubble')}>
+										<span>Its bubble</span><small
+											>Every node of the bubble it belongs to.{#if bubbleModel && hoverMode === 'bubble'}
+												{bubbleModel.bubbles.length.toLocaleString()} bubble{bubbleModel.bubbles.length === 1 ? '' : 's'} here.{/if}{#if hoverModeHeavy}
+												{adapted.keptSegments.toLocaleString()} nodes: cataloguing bubbles may take a moment.{/if}</small
+										>
+									</button>
+									<button role="menuitemradio" aria-checked={hoverMode === 'walk'} class:active={hoverMode === 'walk'} onclick={() => setHoverMode('walk')}>
+										<span>The walks through it</span><small
+											>{#if !hasTraversals}This graph has no walks or paths to trace: its only backbone is the computed one.{:else if walkLoadBlocked}Too
+												much memory to load these walks on this device.{:else if hoverMode === 'walk' && walkModeNeedsLoad}{#if discoLoading || walkLoadRequested}Loading
+													the full-walk graph…{:else if discoAvailable}Needs the full-walk graph.{:else}No walk data available for this
+													graph.{/if}{:else}Each traced in its own color.{#if hoverMode === 'walk'}
+													{inspectorWalkCount.toLocaleString()} {inspectorWalkCount === 1 ? panelNoun.slice(0, -1) : panelNoun} here.{/if}{#if hoverModeHeavy}
+													{adapted.keptSegments.toLocaleString()} nodes: tracing every walk can be slow.{/if}{/if}</small
+										>
+									</button>
+								</div>
+							{/if}
 		{#if graphSettingsOpen && graphSettingsPos}
 			<div
 				class="graph-settings-pop"
 				bind:this={graphSettingsPop}
 				style="top:{graphSettingsPos.top}px; left:{graphSettingsPos.left}px"
 			>
-				<SettingsMenu title="Graph view settings" style="max-height:{graphSettingsPos.maxH}px">
+				<SettingsMenu title="Graph view settings" wide style="max-height:{graphSettingsPos.maxH}px">
 					{@render graphSettings()}
 				</SettingsMenu>
 			</div>
@@ -3111,6 +3489,12 @@
 						sub="Ribbons as thick as the depth; links as the reads across them."
 						bind:checked={showDepth}
 					/>
+					<SettingsSwitch
+						label="Read counts as numbers"
+						sub="On deletion arcs and links off the reference. Off: hover or click one to read it in the bar."
+						bind:checked={showDepthNumbers}
+						disabled={!showDepth}
+					/>
 				</SettingsSection>
 			{/if}
 
@@ -3153,8 +3537,19 @@
 					bind:checked={showNodeBases}
 				/>
 			</SettingsSection>
+			<SettingsSection title="Node readout">
+				<SettingsSwitch label="Node ID" sub="In the hover tooltip and the bar under the graph." bind:checked={showNodeId} />
+				<SettingsSwitch label="Length" bind:checked={showLength} />
+				<SettingsSwitch
+					label="Coordinates"
+					sub={referenceFree ? 'Needs a reference-based layout.' : ''}
+					bind:checked={showCoords}
+					disabled={referenceFree}
+				/>
+				<SettingsSwitch label="Sequence" sub="Can be long." bind:checked={showSequence} />
+			</SettingsSection>
 			{/snippet}
-			<div class="stage" class:msa-open={pileupOpen}>
+			<div class="stage" class:msa-open={pileupOpen} class:off={!graphOpen}>
 				<div class="graph-tools" class:light={lightMode}>
 					{#if showDiscoButton}
 						<button
@@ -3180,32 +3575,21 @@
 							title="Reset the view to the whole locus"
 							aria-label="Reset view"><Icon name="reset" /></button
 						>
-						<div class="gt-help-wrap">
-							<button class="gt-btn gt-help" aria-label="How to move about the graph" aria-describedby="graph-keys"><Icon name="help" /></button>
-							<div class="keys-pop" id="graph-keys" role="tooltip">
-								<b>Moving about the graph</b>
-								<span>scroll</span><span>pan</span>
-								<span>⌘/ctrl + scroll · pinch</span><span>zoom</span>
-								{#if !referenceFree}<span>add ⌥/alt</span><span>zoom height only</span>{/if}
-								<span>click a node</span><span>inspect it</span>
-							</div>
-						</div>
-						<button
-							class="gt-btn"
-							onclick={copyLink}
-							title="Copy a link that reopens exactly this view: query, layout, theme, zoom, selection and marks"
-							aria-label="Copy link to this view"><Icon name={linkCopied ? 'check' : 'link'} /></button
-						>
-						<button
-							class="gt-btn"
-							class:active={lightMode}
-							onclick={() => (lightMode = !lightMode)}
-							title={lightMode ? 'Dark background' : 'Light mode: a white background for figures'}
-							aria-label="Light mode"
-							aria-pressed={lightMode}><Icon name={lightMode ? 'moon' : 'sun'} /></button
-						>
+							<button
+								bind:this={hoverBtn}
+								class="gt-btn"
+								class:active={hoverMode !== 'info' || hoverMenuOpen}
+								onclick={() => (hoverMenuOpen = !hoverMenuOpen)}
+								aria-haspopup="menu"
+								aria-expanded={hoverMenuOpen}
+								aria-label="What hovering a node lights up"
+								title="What hovering a node lights up: the node, its bubble, or the walks through it"
+								><Icon name="pointer" /></button
+							>
 					{/if}
-					<button class="gt-btn" onclick={() => exportImage()} title="Download the graph view, and the read pileup when it is open, as a high-resolution PNG (the link to this view is embedded in the file)" aria-label="Export PNG"><Icon name="camera" /></button>
+					{#if bare}
+						<button class="gt-btn" onclick={() => exportImage()} title="Download the graph view as a high-resolution PNG (the link to this view is embedded in the file)" aria-label="Export PNG"><Icon name="camera" /></button>
+					{/if}
 					<button
 						class="gt-btn gt-gear"
 						class:active={graphSettingsOpen}
@@ -3215,6 +3599,18 @@
 						aria-label="Graph view settings"
 						aria-expanded={graphSettingsOpen}><Icon name="gear" /></button
 					>
+					{#if !bare}
+						<div class="gt-help-wrap">
+							<button class="gt-btn gt-help" aria-label="How to move about the graph" aria-describedby="graph-keys"><Icon name="help" /></button>
+							<div class="keys-pop" id="graph-keys" role="tooltip">
+								<b>Moving about the graph</b>
+								<span>scroll</span><span>pan</span>
+								<span>⌘/ctrl + scroll · pinch</span><span>zoom</span>
+								{#if !referenceFree}<span>add ⌥/alt</span><span>zoom height only</span>{/if}
+								<span>click a node</span><span>keep it in the bar below</span>
+							</div>
+						</div>
+					{/if}
 				</div>
 				<!-- The drawing itself, beside the button column: nothing covers it but its own badges. -->
 				<div class="graph-draw">
@@ -3231,6 +3627,7 @@
 						onHoverSegment={(id) => (hoveredNode = id)}
 						{skipBubbles}
 						{activeSkipKey}
+						markSkipKey={hoveredSkip ?? selectedSkip?.key ?? null}
 						onHoverSkip={(k) => (hoveredSkip = k)}
 						{exitHighlightSegments}
 						onExitSegments={(ids) => (exitSegIds = new Set(ids))}
@@ -3259,9 +3656,11 @@
 						sampleDepth={showDepth && readTrack ? readTrack.depth : null}
 						sampleLinks={showDepth && readTrack ? readTrack.linkReads : null}
 						sampleBaseline={readTrack?.baseline ?? 0}
+						sampleLinkCounts={showDepthNumbers}
 						calls={canvasCalls}
 						pointCallKeys={pointedCalls}
 						activeCallKey={selectedCallKey}
+						{dimCallKeys}
 						onSelectCall={(key) => {
 							if (key) focusCall(key, false);
 							else selectedCallKey = null;
@@ -3275,7 +3674,7 @@
 							: sample?.vcf?.sample
 								? `VCF · ${sample.vcf.sample}`
 								: 'VCF'}
-						activeRefVariantKey={selectedVariantKey}
+						activeRefVariantKey={selectedVariantKey ?? (selectedCallKey?.startsWith('vcf:') ? selectedCallKey.slice(4) : null)}
 						onSelectRefVariant={(key) => {
 							if (key) focusVariant(key, false);
 							else selectedVariantKey = null;
@@ -3352,70 +3751,22 @@
 					</div>
 				{/if}
 
-				<!-- Hover-mode readout: a small badge naming what's lit up under the pointer
-				     (or frozen by a click). Bubble mode names the bubble's path extremes;
-				     walk mode names how many walks run through the node (the count is exact
-				     even when the drawn overlays are capped). -->
-				{#if hoverMode === 'bubble' && bubbleHighlight}
-					{@const nb = activeNode ? nodeToBubble.get(activeNode) : null}
-					{#if nb}
-						<div class="trace-badge">
-							<span class="tb-dot" style="background:#22d3ee"></span>
-							bubble · <b
-								>{nb.shortest === nb.longest
-									? `${nb.longest.toLocaleString()} bp`
-									: `${nb.shortest.toLocaleString()}–${nb.longest.toLocaleString()} bp`}</b
-							>
-							path · {nb.nodeCount.toLocaleString()} nodes
-						</div>
-					{/if}
-				{:else if hoverMode === 'walk' && activeWalkCount > 0}
-					<div class="trace-badge">
-						tracing <b>{activeWalkCount.toLocaleString()}</b> walk{activeWalkCount === 1 ? '' : 's'}
-						{walkTarget?.type === 'skip' ? 'taking this deletion' : 'through this node'}{#if activeTraceCount > MAX_WALK_HOVER_PATHS}
-							<span class="tb-more">· showing {MAX_WALK_HOVER_PATHS} paths</span>{:else if activeTraceCount < activeWalkCount}
-							<span class="tb-more"
-								>· {activeTraceCount.toLocaleString()} distinct path{activeTraceCount === 1 ? '' : 's'}</span
-							>{/if}
-					</div>
-				{/if}
-
-				<!-- On-graph legend of the traced haplotypes. A hover preview (single)
-				     supersedes the pinned comparison set. -->
+				<!-- What is hovered, selected or traced is named in the bar under the graph, not over it. -->
 				{#if straightenKey}
 					<div class="straight-badge">
 						<Icon name="straighten" size={14} /> <b>{straightenLabel}</b> straightened
 						<button class="tb-close" onclick={() => (straightenKey = null)} aria-label="Stop straightening" title="Stop straightening">×</button>
 					</div>
 				{/if}
-				{#if hoverWalk}
-					<div class="trace-badge">
-						<span class="tb-dot" style="background:{colorForKey(hoverWalk.key)}"></span>
-						preview <b>{hoverWalk.sample === 'unknown' ? hoverWalk.label : `${hoverWalk.sample} · hap ${hoverWalk.hapIndex}`}</b>
-					</div>
-				{:else if pinnedWalks.length > 0}
-					<div class="trace-legend">
-						{#each pinnedWalks as w (w.key)}
-							<div class="tl-row">
-								<span class="tb-dot" style="background:{colorForKey(w.key)}"></span>
-								<span class="tl-name">{w.sample === 'unknown' ? w.label : `${w.sample} · hap ${w.hapIndex}`}</span>
-								<button class="tb-close" onclick={() => togglePin(w.key)} aria-label="Remove from comparison"
-									>×</button
-								>
-							</div>
-						{/each}
-						{#if pinnedWalks.length > 1}
-							<button class="tl-clear" onclick={() => (pinnedKeys = [])}>clear all</button>
-						{/if}
-					</div>
-				{/if}
 				</div>
 			</div>
+
+			{#if !bare}{@render selectionBar()}{/if}
 
 			{#if pileupOpen}
 				<!-- The pileup: a resizable split under the graph. With a sample, its reads
 				     and calls under the walks that matter; without one, every walk. -->
-				<div class="msa-split" style="height:{msaHeight}px">
+				<div class="msa-split" class:whole={!graphOpen} style="height:{msaHeight}px">
 					<div
 						class="msa-resize"
 						onpointerdown={startMsaResize}
@@ -3427,7 +3778,9 @@
 						<PileupPanel
 							walksOnly={!sample}
 							onReady={(api) => (pileupApi = api)}
-							onExport={exportImage}
+							onStatus={(st) => (pileStatus = st)}
+							onPickColors={(m) => (pickColors = m)}
+							bind:zoomButtons={pileupZoomButtons}
 							gfa={msaGfa}
 							{referenceSample}
 							placed={sample ? (readTrack?.placed ?? []) : []}
@@ -3461,13 +3814,15 @@
 							bind:walkRows={pileupWalkRows}
 							simplifyOff={sample ? simplifyOffCtl : null}
 							rowHighlights={msaRowHighlights}
-							onWalkClick={toggleMsaWalk}
+							onClearWalks={() => (pinnedKeys = [])}
 							onWalkStraighten={showHaplotypes ? toggleStraighten : undefined}
 							{straightenKey}
-							onClose={closePileup}
 							onNodeFlash={flashGraphNode}
 							onReadSelect={(r) => (tracedRead = r)}
-							onCallSelect={(key) => focusCall(key, false)}
+							onCallSelect={(key) => {
+								selectingInPileup = key !== selectedCallKey;
+								focusCall(key, false);
+							}}
 							onSettled={(v) => (pileupSettled = v)}
 							onNodeWindow={(w) => (pileupNodeWindow = w)}
 						/>
@@ -3481,7 +3836,161 @@
 	</div>
 </div>
 
-<!-- A selected call's or variant's card: in the Inspect tab, or under its row in the Sample tab's list. -->
+<!-- The bar between the two views: the inspector. One line for whatever is hovered
+     or selected, then the calls, then the key to the depth ribbons. A second row
+     holds everything about the selection: it opens by its button only. -->
+{#snippet selectionBar()}
+	{@const sel = barSelection}
+	<div class="selbar">
+		<div class="sb-row">
+			<div class="sb-sel">
+				{#if barHover}
+					<span class="sb-k">Hover</span>
+					<span class="sb-text">{barHover.text}</span>
+					{#if barHover.depth}{@render depthMark(barHover.depth)}{/if}
+				{:else if sel}
+					<span class="sb-k">{sel.kind}</span>
+					{#if sel.dots}
+						<span class="sb-dots"
+							>{#each sel.dots as d (d.title)}<i class="sb-dot" class:het={d.het} class:off={!d.on} style="--c:{d.color}" title={d.title}></i>{/each}</span
+						>
+					{/if}
+					{#if sel.mono}<code class="sb-mono">{sel.mono}</code>{/if}
+					{#if sel.strong}<b class="sb-strong">{sel.strong}</b>{/if}
+					<span class="sb-text">{sel.parts.join(' · ')}</span>
+					{#if sel.depth}{@render depthMark(sel.depth)}{/if}
+					{#if sel.flag}<span class="sb-flag">{sel.flag}</span>{/if}
+					{#if sel.kind === 'node'}
+						<button class="sb-btn" onclick={copySelectedId} title="Copy the node id"><Icon name="copy" size={12} />id</button>
+						{#if selectedSeq}
+							<button class="sb-btn" onclick={copySelectedSeq} title="Copy the node's sequence ({selectedSeq.length.toLocaleString()} bp)"
+								><Icon name="copy" size={12} />sequence</button
+							>
+						{/if}
+					{/if}
+					{#if sel.details}
+						<button
+							class="sb-btn"
+							class:active={detailsOpen}
+							aria-expanded={detailsOpen}
+							onclick={() => (detailsOpen = !detailsOpen)}
+							title="Everything about what is selected, in a row under this bar. It stays open or shut as you leave it.">Details</button
+						>
+					{/if}
+					<button class="sb-x" onclick={clearSelection} aria-label="Clear the selection" title="Clear the selection"
+						><Icon name="close" size={13} /></button
+					>
+				{:else if pileupOpen && pileStatus && !pileStatus.message}
+					{@const st = pileStatus}
+					<span class="sb-k">Pileup</span>
+					<span class="sb-text">
+						{#if st.region}<code class="sb-mono">{st.region}</code>{#if st.regionNote}
+								<span class="sb-note">({st.regionNote})</span>{/if} ·{/if}
+						{#if st.reads != null}
+							{#if st.readsLoading}reads loading…{:else}<b>{st.reads.toLocaleString()}</b> read{st.reads === 1 ? '' : 's'}{/if}{#if st.offRef},
+								<b>{st.offRef.toLocaleString()}</b> on alleles off the reference{/if}{#if st.hidden}
+								· {st.hidden.toLocaleString()} more not shown{/if} ·
+						{/if}
+						{#if st.walks}<b>{st.walks.toLocaleString()}</b>
+							<a
+								href="{base}/documentation/reads-and-variants#walks"
+								target="_blank"
+								rel="noopener"
+								title="A walk is one stretch of a haplotype through the graph; one haplotype can be several walks.">walks</a
+							>{#if st.distinct != null}, {st.distinct.toLocaleString()} distinct{/if}{/if}{#each st.notes ?? [] as n (n)}
+							· <span class="sb-note">{n}</span>{/each}
+					</span>
+				{:else}
+					<span class="sb-text sb-hint">Hover or click a node{sample ? ', a call' : ''} or a gene to read it here.</span>
+				{/if}
+			</div>
+			{#if pinnedWalks.length > 0}
+				<!-- Walks a link pinned (`pin=`), by name: traced in the graph in these colors. -->
+				<div class="sb-traced" title="Walks traced in the graph">
+					<span class="sb-k">Traced</span>
+					{#each pinnedWalks.slice(0, 3) as w (w.key)}
+						<span class="sb-walk"
+							><i class="sb-sw" style="background:{colorForKey(w.key)}"></i>{w.sample === 'unknown' ? w.label : `${w.sample} · hap ${w.hapIndex}`}</span
+						>
+					{/each}
+					{#if pinnedWalks.length > 3}<span>+{pinnedWalks.length - 3}</span>{/if}
+					<button class="sb-x" onclick={() => (pinnedKeys = [])} aria-label="Stop tracing these walks" title="Stop tracing these walks"
+						><Icon name="close" size={13} /></button
+					>
+				</div>
+			{/if}
+			{#if callSites.length > 0 || (sample?.vcf?.sets?.length ?? 0) > 1}
+				<div class="sb-calls" bind:this={callMenuEl}>
+					<button class="sb-step" onclick={() => stepCall(-1)} disabled={!shownSites.length} aria-label="Previous call" title="Previous call"
+						><Icon name="chevronLeft" size={14} /></button
+					>
+					<span class="sb-count"
+						>{siteIndex >= 0
+							? `call ${(siteIndex + 1).toLocaleString()} of ${shownSites.length.toLocaleString()}`
+							: `${shownSites.length.toLocaleString()} call${shownSites.length === 1 ? '' : 's'}`}</span
+					>
+					<button class="sb-step" onclick={() => stepCall(1)} disabled={!shownSites.length} aria-label="Next call" title="Next call"
+						><Icon name="chevronRight" size={14} /></button
+					>
+					<button
+						class="sb-btn"
+						class:active={callFilter !== 'all' || callMenuOpen}
+						aria-haspopup="menu"
+						aria-expanded={callMenuOpen}
+						onclick={() => (callMenuOpen = !callMenuOpen)}
+						title="Which calls to step through (the rest are drawn faint), and which call sets to show"
+						>{CALL_FILTERS.find((f) => f.value === callFilter)?.label} ▾</button
+					>
+					{#if callMenuOpen}
+						<div class="sb-menu" role="menu">
+							<span class="sb-menu-title">Step through</span>
+							{#each CALL_FILTERS as f (f.value)}
+								{#if f.value !== 'differ' || callSets.length > 1}
+									<label title={f.title}>
+										<input type="radio" name="callfilter" checked={callFilter === f.value} onchange={() => (callFilter = f.value)} />
+										{f.label}
+										<span class="sb-n">{callSites.filter((x) => siteMatches(x, f.value)).length.toLocaleString()}</span>
+									</label>
+								{/if}
+							{/each}
+							{#if sample?.vcf?.sets && sample.vcf.sets.length > 1}
+								<span class="sb-menu-title sb-menu-rule">Call sets</span>
+								{#each sample.vcf.sets as cs, i (i)}
+									<label title={cs.note ?? ''}>
+										<input type="checkbox" checked={!hiddenSets.has(i)} onchange={() => toggleCallSet(i)} />
+										<i class="sb-sw" style="background:{callSetColor(i)}"></i>
+										{cs.name}
+										<span class="sb-n"
+											>{cs.error
+												? 'could not be read'
+												: hiddenSets.has(i)
+													? 'hidden'
+													: callSites.reduce((n, x) => n + x.records.filter((r) => r.set === i).length, 0).toLocaleString()}</span
+										>
+									</label>
+								{/each}
+							{/if}
+						</div>
+					{/if}
+				</div>
+			{/if}
+		</div>
+		{#if detailsOpen && sel?.details}
+			<div class="sb-details">{@render inspectors()}</div>
+		{/if}
+	</div>
+{/snippet}
+
+<!-- Read depth in small, as the graph draws it: the node's line through a ribbon as
+     thick as the depth is to the typical depth, its low-MAPQ part as an orange core. -->
+{#snippet depthMark(d: DepthViz)}
+	<span class="sb-depthmark" title={d.title}>
+		<i class="sb-rib" style="height:{Math.max(3, d.h)}px; --h:{d.h}px; --low:{d.low}px"></i>
+		{d.text}
+	</span>
+{/snippet}
+
+<!-- A selected call's or variant's card: in the bar's details row (floating only when bare). -->
 {#snippet callInspectors()}
 				{#if selectedCall && !inspectorDismissed}
 					<div class="inspector">
@@ -3533,7 +4042,7 @@
 				{/if}
 {/snippet}
 
-<!-- The inspectors: in the side panel's Inspect tab (floating only when bare). -->
+<!-- The inspectors: in the bar's details row (floating only when bare). -->
 {#snippet inspectors()}
 				{@render callInspectors()}
 				{#if (selectedCall || selectedVariant) && !inspectorDismissed}
@@ -3818,7 +4327,7 @@
 									{#if n > 0}<b>{n.toLocaleString()}</b> cross the deletion{:else}none cross it{/if}</span
 								>
 							{/if}
-							{#if hoverMode !== 'walk'}
+							{#if hoverMode !== 'walk' && selectedSkip.coverage >= 0}
 								<span class="ni-field"
 									><span class="ni-key">walks</span> {selectedSkip.coverage.toLocaleString()}</span
 								>
@@ -3899,11 +4408,11 @@
 	}
 	/* Once the view has moved there is somewhere to go back to. */
 
-	/* Body: a controls sidebar beside the canvas. Grows to fill the wrap so the
-	   canvas gets the whole available height. */
+	/* Body: the global rail beside the two views. Grows to fill the wrap so the
+	   views get the whole available height. */
 	.body {
 		display: flex;
-		gap: 0.75rem;
+		gap: 0.5rem;
 		align-items: stretch;
 		flex: 1;
 		min-height: 0;
@@ -3915,7 +4424,7 @@
 		min-width: 0;
 		display: flex;
 		flex-direction: column;
-		gap: 0.5rem;
+		gap: 0.35rem;
 		/* Positioning context for the node inspector, which now lives here (a sibling
 		   of .stage) so it can float over the graph on desktop but flow below it on
 		   mobile. */
@@ -3963,34 +4472,10 @@
 	.cgm-dismiss:hover {
 		background: #f3fbfe;
 	}
-	.sidebar {
-		flex: 0 0 224px;
-		display: flex;
-		flex-direction: column;
-		gap: 0.5rem;
-		font-size: 0.8rem;
-		overflow-y: auto;
-		padding-right: 0.15rem;
-	}
-	.ctl-wrap {
-		display: flex;
-		flex-direction: column;
-		gap: 0.5rem;
-		flex: 1 1 auto;
-		min-height: 0;
-		transition: opacity 0.15s ease;
-	}
-	.ctl-wrap.dimmed {
-		opacity: 0.4;
-		pointer-events: none;
-	}
-	/* Side panel sections sit directly in the panel: no card, a rule between them. */
-	.group {
+	.sample-empty {
 		display: flex;
 		flex-direction: column;
 		gap: 0.45rem;
-		padding: 0.5rem 0.1rem 0.6rem;
-		border-bottom: 1px solid #eee;
 	}
 	.group-title {
 		font-size: 0.68rem;
@@ -3999,66 +4484,8 @@
 		text-transform: uppercase;
 		color: #9aa0aa;
 	}
-	/* Segmented control (Info / Bubbles / Walks) for the hover mode. */
-	.seg {
-		display: flex;
-		gap: 2px;
-		background: #eef0f4;
-		border: 1px solid #e6e8ec;
-		border-radius: 8px;
-		padding: 2px;
-	}
-	.seg button {
-		flex: 1;
-		font: inherit;
-		font-size: 0.72rem;
-		font-weight: 600;
-		cursor: pointer;
-		background: transparent;
-		border: none;
-		color: #6b7280;
-		padding: 0.3rem 0.2rem;
-		border-radius: 6px;
-	}
-	.seg button:hover {
-		color: #333;
-	}
-	.seg button.active {
-		background: #fff;
-		color: #0e7490;
-		box-shadow: 0 1px 2px rgba(16, 24, 40, 0.1);
-	}
 
 
-	/* The sidebar's top-level tabs (Inspect / Settings). */
-	.side-tabs {
-		display: flex;
-		gap: 2px;
-		background: #eef0f4;
-		border: 1px solid #e6e8ec;
-		border-radius: 8px;
-		padding: 2px;
-	}
-	.side-tabs button {
-		flex: 1;
-		font: inherit;
-		font-size: 0.72rem;
-		font-weight: 600;
-		cursor: pointer;
-		background: transparent;
-		border: none;
-		color: #6b7280;
-		padding: 0.3rem 0.2rem;
-		border-radius: 6px;
-	}
-	.side-tabs button:hover {
-		color: #333;
-	}
-	.side-tabs button.active {
-		background: #fff;
-		color: #2563eb;
-		box-shadow: 0 1px 2px rgba(16, 24, 40, 0.1);
-	}
 	.sample-empty p {
 		margin: 0;
 		font-size: 0.74rem;
@@ -4102,13 +4529,6 @@
 
 	.switch-label {
 		color: #333;
-	}
-	.switch-sub {
-		color: #9aa0aa;
-		font-size: 0.7rem;
-	}
-	.switch-sub.note {
-		color: #b45309;
 	}
 
 	/* Length-label slider: five stops, ticks named under the track. */
@@ -4293,84 +4713,10 @@
 		text-transform: uppercase;
 		color: #0e7490;
 	}
-	.tb-more {
-		opacity: 0.7;
-	}
 	.ni-exit-note {
 		font-size: 0.66rem;
 		line-height: 1.3;
 		color: #0e7490;
-	}
-	/* Floating "tracing X" badge over the graph while a haplotype is pinned. */
-	.trace-badge {
-		position: absolute;
-		top: 8px;
-		right: 8px;
-		z-index: 6;
-		display: flex;
-		align-items: center;
-		gap: 0.4rem;
-		padding: 0.25rem 0.5rem 0.25rem 0.6rem;
-		border-radius: 999px;
-		background: rgba(11, 13, 18, 0.82);
-		border: 1px solid rgba(154, 163, 178, 0.35);
-		color: #e6e9ef;
-		font-size: 0.76rem;
-	}
-	.trace-badge b {
-		font-weight: 600;
-		color: #fff;
-	}
-	/* Legend of the pinned comparison set, top-right over the graph. */
-	.trace-legend {
-		position: absolute;
-		top: 8px;
-		right: 8px;
-		z-index: 6;
-		display: flex;
-		flex-direction: column;
-		gap: 0.2rem;
-		max-width: 260px;
-		max-height: calc(100% - 48px);
-		overflow-y: auto;
-		padding: 0.35rem 0.5rem;
-		border-radius: 10px;
-		background: rgba(11, 13, 18, 0.82);
-		border: 1px solid rgba(154, 163, 178, 0.35);
-		color: #e6e9ef;
-		font-size: 0.75rem;
-	}
-	.tl-row {
-		display: flex;
-		align-items: center;
-		gap: 0.4rem;
-	}
-	.tl-name {
-		flex: 1;
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-	}
-	.tl-clear {
-		align-self: flex-end;
-		margin-top: 0.15rem;
-		background: none;
-		border: none;
-		color: #cbd3e0;
-		font: inherit;
-		font-size: 0.72rem;
-		cursor: pointer;
-		text-decoration: underline;
-		padding: 0;
-	}
-	.tl-clear:hover {
-		color: #fff;
-	}
-	.tb-dot {
-		flex: 0 0 auto;
-		width: 9px;
-		height: 9px;
-		border-radius: 50%;
 	}
 	.tb-close {
 		background: none;
@@ -4592,14 +4938,10 @@
 		flex: 1 1 auto;
 		min-height: 0;
 	}
-	/* On narrow screens, the graph first and the sidebar under it. */
+	/* On narrow screens, the global rail lies across the top, over the views. */
 	@media (max-width: 640px) {
 		.body {
 			flex-direction: column;
-		}
-		.sidebar {
-			flex-basis: auto;
-			order: 2;
 		}
 		/* More graph on a phone: the inspector no longer overlaps it (it flows below),
 		   so give the canvas a taller frame. */
@@ -4786,23 +5128,6 @@
 			max-height: none;
 		}
 	}
-	/* Docked in the Inspect tab: in the panel's flow, not over the graph. */
-	.insp-dock:empty {
-		display: none;
-	}
-	.insp-dock .inspector {
-		position: static;
-		width: auto;
-		max-width: none;
-		max-height: none;
-		overflow: visible;
-		box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
-		border: 1px solid #e2e8f0;
-		border-radius: 8px;
-		padding: 0.5rem 0.6rem 0.6rem;
-		margin: 0.1rem 0 0.6rem;
-		background: #f8fafc;
-	}
 	.insp-head {
 		display: flex;
 		align-items: center;
@@ -4974,5 +5299,495 @@
 	.exit-more:hover {
 		background: #dbeafe;
 		border-color: #93c5fd;
+	}
+
+	/* --- The three rails and the bar ----------------------------------------- */
+	/* The global rail: page chrome left of both views, in the page's light colors. */
+	.grail {
+		flex: 0 0 44px;
+		position: relative;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 5px;
+		padding: 6px 0;
+		border: 1px solid #e5e7eb;
+		border-radius: 8px;
+		background: #fff;
+		font-size: 0.72rem;
+	}
+	.gr-counts {
+		width: 40px;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 0;
+		padding: 2px 0;
+		font: inherit;
+		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+		font-size: 0.66rem;
+		line-height: 1.4;
+		color: #6b7280;
+		background: transparent;
+		border: 1px solid transparent;
+		border-radius: 6px;
+		cursor: pointer;
+	}
+	.gr-counts b {
+		color: #111827;
+	}
+	.gr-counts:hover,
+	.gr-counts.active {
+		background: #e0f2fe;
+		border-color: #38bdf8;
+	}
+	.gr-btn,
+	.gr-pair button {
+		width: 28px;
+		height: 26px;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		padding: 0;
+		cursor: pointer;
+		background: #fff;
+		color: #1f2937;
+		border: 1px solid #d1d5db;
+		border-radius: 6px;
+		position: relative;
+	}
+	.gr-btn:hover,
+	.gr-btn.active,
+	.gr-pair button:hover,
+	.gr-pair button.active {
+		background: #e0f2fe;
+		border-color: #38bdf8;
+	}
+	/* Something to read in the sample's popover: a dot on its button. */
+	.gr-btn.alert::after {
+		content: '';
+		position: absolute;
+		top: -3px;
+		right: -3px;
+		width: 8px;
+		height: 8px;
+		border-radius: 50%;
+		background: #dc2626;
+		border: 1.5px solid #fff;
+	}
+	.gr-sep {
+		width: 26px;
+		height: 1px;
+		background: #e5e7eb;
+		margin: 1px 0;
+	}
+	/* The two views' switches, joined: the graph's half over the pileup's. */
+	.gr-pair {
+		display: flex;
+		flex-direction: column;
+	}
+	.gr-pair button:first-child {
+		border-radius: 6px 6px 0 0;
+	}
+	.gr-pair button:last-child {
+		border-radius: 0 0 6px 6px;
+		margin-top: -1px;
+	}
+	.gr-pair button.active {
+		color: #075985;
+		z-index: 1;
+	}
+	.gr-pair button:not(.active) {
+		color: #9ca3af;
+	}
+	.gr-pop {
+		position: absolute;
+		left: calc(100% + 8px);
+		top: 0;
+		z-index: 30;
+		width: 250px;
+		max-height: min(70vh, 520px);
+		overflow-y: auto;
+		padding: 0.6rem 0.7rem;
+		font-size: 0.8rem;
+		background: #fff;
+		color: #1f2937;
+		border: 1px solid #e5e7eb;
+		border-radius: 8px;
+		box-shadow: 0 8px 26px rgba(15, 23, 42, 0.18);
+	}
+	.grail .spinner {
+		margin: 4px 0;
+	}
+	/* The graph rail's hover-mode menu: beside the rail, over the drawing's left edge. */
+	.gt-menu {
+		position: fixed;
+		z-index: 40;
+		width: 250px;
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		padding: 0.4rem;
+		background: #fff;
+		color: #1f2937;
+		border: 1px solid #e5e7eb;
+		border-radius: 8px;
+		box-shadow: 0 8px 26px rgba(15, 23, 42, 0.18);
+	}
+	.gt-menu b {
+		font-size: 0.68rem;
+		text-transform: uppercase;
+		letter-spacing: 0.04em;
+		color: #6b7280;
+		padding: 0.1rem 0.35rem 0.2rem;
+	}
+	.gt-menu button {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 1px;
+		text-align: left;
+		font: inherit;
+		font-size: 0.78rem;
+		color: inherit;
+		background: transparent;
+		border: 1px solid transparent;
+		border-radius: 6px;
+		padding: 0.3rem 0.4rem;
+		cursor: pointer;
+	}
+	.gt-menu button span {
+		font-weight: 600;
+	}
+	.gt-menu button small {
+		font-size: 0.68rem;
+		line-height: 1.35;
+		color: #6b7280;
+	}
+	.gt-menu button:hover {
+		background: #f3f4f6;
+	}
+	.gt-menu button.active {
+		background: #e0f2fe;
+		border-color: #38bdf8;
+	}
+	/* The help button sits at the foot of the graph rail. */
+	.graph-tools .gt-help-wrap {
+		margin-top: auto;
+	}
+	.graph-tools .gt-help-wrap .keys-pop {
+		top: auto;
+		bottom: -4px;
+	}
+	/* The graph view switched off: kept at a size (its canvas goes on measuring
+	   itself) but out of the flow and out of sight. */
+	.stage.off {
+		position: absolute;
+		left: 0;
+		top: 0;
+		width: 100%;
+		height: 300px;
+		visibility: hidden;
+		pointer-events: none;
+	}
+	/* …and the pileup then has the column's whole height. */
+	.msa-split.whole {
+		flex: 1 1 auto;
+		height: auto !important;
+	}
+	.msa-split.whole .msa-resize {
+		display: none;
+	}
+
+	/* The bar between the two views. */
+	.selbar {
+		flex: 0 0 auto;
+		display: flex;
+		flex-direction: column;
+		border: 1px solid #e5e7eb;
+		border-radius: 8px;
+		background: #f8fafc;
+		color: #374151;
+		font-size: 0.76rem;
+		position: relative;
+	}
+	.sb-row {
+		display: flex;
+		align-items: center;
+		gap: 0.8rem;
+		min-height: 30px;
+		padding: 0 0.5rem;
+	}
+	.sb-sel {
+		flex: 1 1 auto;
+		min-width: 0;
+		display: flex;
+		align-items: center;
+		gap: 0.45rem;
+		white-space: nowrap;
+		overflow: hidden;
+	}
+	.sb-k {
+		flex: 0 0 auto;
+		font-size: 0.64rem;
+		font-weight: 700;
+		letter-spacing: 0.05em;
+		text-transform: uppercase;
+		color: #6b7280;
+	}
+	.sb-text {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.sb-text b,
+	.sb-strong {
+		color: #111827;
+	}
+	.sb-hint {
+		color: #6b7280;
+	}
+	.sb-note,
+	.sb-flag {
+		color: #9a3412;
+		font-weight: 600;
+	}
+	.sb-mono {
+		flex: 0 0 auto;
+		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+		font-size: 0.74rem;
+		color: #111827;
+		max-width: 22rem;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.sb-dots {
+		display: inline-flex;
+		gap: 3px;
+		flex: 0 0 auto;
+	}
+	.sb-dot {
+		width: 9px;
+		height: 9px;
+		box-sizing: border-box;
+		border-radius: 50%;
+		border: 1.5px solid var(--c);
+		background: var(--c);
+	}
+	.sb-dot.het {
+		background: linear-gradient(90deg, var(--c) 50%, #fff 50%);
+	}
+	.sb-dot.off {
+		border-color: #cbd5e1;
+		background: transparent;
+	}
+	.sb-btn,
+	.sb-step,
+	.sb-x {
+		flex: 0 0 auto;
+		display: inline-flex;
+		align-items: center;
+		gap: 0.25rem;
+		font: inherit;
+		font-size: 0.72rem;
+		color: #1f2937;
+		background: #fff;
+		border: 1px solid #d1d5db;
+		border-radius: 5px;
+		padding: 0.1rem 0.4rem;
+		height: 22px;
+		cursor: pointer;
+	}
+	.sb-step {
+		padding: 0 0.15rem;
+	}
+	.sb-x {
+		border-color: transparent;
+		background: transparent;
+		color: #6b7280;
+		padding: 0 0.2rem;
+	}
+	.sb-btn:hover,
+	.sb-btn.active,
+	.sb-step:hover:not(:disabled),
+	.sb-x:hover {
+		background: #e0f2fe;
+		border-color: #38bdf8;
+	}
+	.sb-step:disabled {
+		opacity: 0.45;
+		cursor: default;
+	}
+	.sb-calls {
+		flex: 0 0 auto;
+		position: relative;
+		display: flex;
+		align-items: center;
+		gap: 0.25rem;
+	}
+	.sb-traced {
+		flex: 0 1 auto;
+		min-width: 0;
+		display: flex;
+		align-items: center;
+		gap: 0.45rem;
+		white-space: nowrap;
+		overflow: hidden;
+	}
+	.sb-walk {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.25rem;
+		color: #111827;
+	}
+	.sb-count {
+		min-width: 5.2rem;
+		text-align: center;
+		color: #111827;
+		font-variant-numeric: tabular-nums;
+	}
+	.sb-menu {
+		position: absolute;
+		right: 0;
+		top: calc(100% + 6px);
+		z-index: 30;
+		width: 250px;
+		display: flex;
+		flex-direction: column;
+		gap: 0.3rem;
+		padding: 0.5rem 0.6rem;
+		background: #fff;
+		border: 1px solid #e5e7eb;
+		border-radius: 8px;
+		box-shadow: 0 8px 26px rgba(15, 23, 42, 0.18);
+		white-space: normal;
+	}
+	.sb-menu-title {
+		font-size: 0.64rem;
+		font-weight: 700;
+		letter-spacing: 0.05em;
+		text-transform: uppercase;
+		color: #6b7280;
+	}
+	.sb-menu-rule {
+		margin-top: 0.2rem;
+		padding-top: 0.4rem;
+		border-top: 1px solid #e5e7eb;
+	}
+	.sb-menu label {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+		cursor: pointer;
+	}
+	.sb-menu input {
+		margin: 0;
+	}
+	.sb-n {
+		margin-left: auto;
+		color: #6b7280;
+		font-variant-numeric: tabular-nums;
+	}
+	.sb-sw {
+		width: 9px;
+		height: 9px;
+		border-radius: 2px;
+		flex: 0 0 auto;
+	}
+	.sb-depthmark {
+		flex: 0 0 auto;
+		display: inline-flex;
+		align-items: center;
+		gap: 0.3rem;
+		color: #111827;
+		padding-left: 0.5rem;
+		border-left: 1px solid #d1d5db;
+	}
+	/* A depth ribbon in small: the node's line through a band as thick as the depth,
+	   with the low-MAPQ depth as an orange core. */
+	.sb-rib {
+		width: 22px;
+		background:
+			linear-gradient(#6b7280, #6b7280) center / 100% 2px no-repeat,
+			linear-gradient(rgba(251, 146, 60, 0.8), rgba(251, 146, 60, 0.8)) center / 100% var(--low) no-repeat,
+			linear-gradient(rgba(34, 211, 238, 0.5), rgba(34, 211, 238, 0.5)) center / 100% var(--h) no-repeat;
+	}
+	/* The second row: everything about the selection, laid out sideways. */
+	.sb-details {
+		border-top: 1px solid #e5e7eb;
+		background: #fff;
+		border-radius: 0 0 8px 8px;
+		max-height: 190px;
+		overflow: auto;
+	}
+	.sb-details:empty {
+		display: none;
+	}
+	.sb-details .inspector {
+		position: static;
+		width: auto;
+		max-width: none;
+		max-height: none;
+		overflow: visible;
+		box-shadow: none;
+		border: 0;
+		border-radius: 0;
+		background: transparent;
+		padding: 0.5rem 0.7rem 0.6rem;
+		display: flex;
+		flex-direction: row;
+		flex-wrap: wrap;
+		align-items: flex-start;
+		gap: 0.5rem 1.6rem;
+	}
+	.sb-details .inspector > :global(*) {
+		flex: 0 1 auto;
+		max-width: 340px;
+		margin: 0;
+	}
+	.sb-details .insp-head {
+		display: none;
+	}
+	@media (max-width: 900px) {
+		.sb-row {
+			flex-wrap: wrap;
+			padding: 0.25rem 0.5rem;
+			row-gap: 0.3rem;
+		}
+		.sb-sel {
+			flex-basis: 100%;
+		}
+	}
+	/* On a narrow screen the global rail lies across the top. */
+	@media (max-width: 640px) {
+		.grail {
+			flex: 0 0 auto;
+			flex-direction: row;
+			padding: 4px 6px;
+		}
+		.gr-counts {
+			flex-direction: row;
+			width: auto;
+			gap: 0.4rem;
+			padding: 0 0.3rem;
+		}
+		.gr-sep {
+			width: 1px;
+			height: 22px;
+		}
+		.gr-pair {
+			flex-direction: row;
+		}
+		.gr-pair button:first-child {
+			border-radius: 6px 0 0 6px;
+		}
+		.gr-pair button:last-child {
+			border-radius: 0 6px 6px 0;
+			margin: 0 0 0 -1px;
+		}
+		.gr-pop {
+			left: 0;
+			top: calc(100% + 6px);
+		}
 	}
 </style>

@@ -1,56 +1,26 @@
 <script lang="ts">
-	// Sidebar box for a sample laid over the graph: what was loaded, the key to the
-	// depth ribbons (their switch is in the graph's ⚙ menu), the door to the pileup,
-	// and the list of calls.
+	// The sample popover on the global rail: what was loaded over the graph, how
+	// deep it is here, how many calls it has, and anything that went wrong. The
+	// calls themselves are on the tracks; stepping and filtering them is in the bar
+	// between the two views, and the pileup has its own switch on the rail.
 	import { base } from '$app/paths';
-	import { callSetColor, type SampleData } from './sample';
-	import { LOW_MAPQ, type ReadTrack } from './model';
-	import { callPosition, type SiteCall } from './calls';
-	import { fmtGref, isAltContig } from '../gref';
+	import type { SampleData } from './sample';
+	import type { ReadTrack } from './model';
+	import type { SiteCall } from './calls';
+	import { isAltContig } from '../gref';
 
 	let {
 		sample,
 		track,
 		calls,
-		walksLoaded,
-		showDepth = true,
-		hiddenSets = $bindable(new Set<number>()),
-		pileupOpen,
-		selectedCallKey,
-		selectedVariantKey = null,
-		onPileup,
-		onCall,
-		onVariant = () => {},
 		simplified = false
 	}: {
 		sample: SampleData;
 		track: ReadTrack | null;
 		calls: SiteCall[];
-		/** The pangenome's haplotype walks are loaded, so calls are classified. */
-		walksLoaded: boolean;
-		showDepth: boolean;
-		/** Call sets (by index) switched off, when several are laid side by side. */
-		hiddenSets?: ReadonlySet<number>;
-		pileupOpen: boolean;
-		selectedCallKey: string | null;
-		onPileup: () => void;
-		onCall: (key: string) => void;
-		/** A VCF variant, by its key. */
-		selectedVariantKey?: string | null;
-		onVariant?: (key: string) => void;
 		/** The graph shown is simplified, so small variants' nodes may be folded away. */
 		simplified?: boolean;
 	} = $props();
-
-	const sorted = $derived([...calls].sort((a, b) => (a.refStart ?? 0) - (b.refStart ?? 0)));
-	/** A call's dot takes its call set's color; a calls table's calls are gray. */
-	const dotColor = (c: SiteCall) => (c.call.vcf ? callSetColor(c.call.set ?? 0) : '#a3a3a3');
-	const SHOWN = 200;
-	function toggleSet(i: number) {
-		const next = new Set(hiddenSets);
-		if (!next.delete(i)) next.add(i);
-		hiddenSets = next;
-	}
 </script>
 
 <section class="box">
@@ -76,35 +46,8 @@
 			{#if track.source === 'reads'}<b>{track.placed.length.toLocaleString()}</b> reads ·{/if}
 			<b>{Math.round(track.baseline).toLocaleString()}×</b> typical depth{track.source === 'coverage' ? ' in this window' : ''}
 		</div>
-		{#if showDepth}
-			<div
-				class="legend"
-				title="The ribbon is as thick as the read depth there; a link is as thick as the reads that cross it. The orange core is depth from reads with low mapping quality (below {LOW_MAPQ}): the aligner was unsure of their place, as in a duplicated sequence."
-			>
-				<svg viewBox="0 0 200 30" class="legend-art" aria-hidden="true">
-					<path d="M2 15 L46 15" stroke="#22d3ee" stroke-opacity="0.45" stroke-width="16" />
-					<path d="M2 15 L46 15" stroke="#6b7280" stroke-width="3" stroke-linecap="round" />
-					<path d="M52 15 L96 15" stroke="#22d3ee" stroke-opacity="0.45" stroke-width="8" />
-					<path d="M52 15 L96 15" stroke="#6b7280" stroke-width="3" stroke-linecap="round" />
-					<path d="M102 15 L146 15" stroke="#22d3ee" stroke-opacity="0.45" stroke-width="16" />
-					<path d="M102 15 L146 15" stroke="#fb923c" stroke-opacity="0.7" stroke-width="9" />
-					<path d="M102 15 L146 15" stroke="#6b7280" stroke-width="3" stroke-linecap="round" />
-					<path d="M152 15 L198 15" stroke="#6b7280" stroke-width="3" stroke-linecap="round" />
-				</svg>
-				<div class="legend-labels wide"><span>typical</span><span>half</span><span>MAPQ&lt;{LOW_MAPQ}</span><span>none</span></div>
-			</div>
-		{/if}
-		{#if sample.readsStatus !== 'none' && sample.readsStatus !== 'too-wide'}
-			<button class="primary" class:on={pileupOpen} onclick={onPileup}>
-				{pileupOpen ? 'Close the pileup' : 'Open the pileup'}
-			</button>
-			{#if track.source === 'coverage'}
-				<p class="hint">
-					{#if sample.readsStatus === 'loading'}<span class="spin"></span> fetching the reads for the pileup…
-					{:else if pileupOpen && sample.readsStatus === 'ready'}<b>{track.placed.length.toLocaleString()}</b> reads
-						in the pileup{/if}
-				</p>
-			{/if}
+		{#if track.source === 'coverage' && sample.readsStatus === 'loading'}
+			<div class="line"><span class="spin"></span> fetching the reads for the pileup…</div>
 		{/if}
 	{/if}
 	{#if sample.coverageStatus === 'error'}
@@ -118,34 +61,7 @@
 		<div class="line warn">{sample.callsNote}</div>
 	{/if}
 	{#if sample.calls}
-		<div class="calls-head">
-			<span><b>{calls.length.toLocaleString()}</b> variant call{calls.length === 1 ? '' : 's'} here</span>
-		</div>
-		{#if calls.length > 0}
-			{#if !walksLoaded}
-				<p class="hint">Select a call to compare it with the pangenome's walks.</p>
-			{/if}
-			<ul class="calls">
-				{#each sorted.slice(0, SHOWN) as c (c.call.key)}
-					<li>
-						<button class:active={c.call.key === selectedCallKey} onclick={() => onCall(c.call.key)}>
-							<i class="dot set" class:het={!c.hom} style="--c:{dotColor(c)}"></i>
-							<span class="pos" title={c.refStart != null ? 'VCF POS' : undefined}
-								>{c.refStart != null ? (c.call.vcf?.pos ?? callPosition(c) ?? 0).toLocaleString() : c.call.startNode}</span
-							>
-							<span class="what"
-								>{[...new Set(c.alleles.filter((a) => a.change.kind !== 'ref').map((a) => a.change.label))].join(
-									' / '
-								)}</span
-							>
-						</button>
-					</li>
-				{/each}
-			</ul>
-			{#if sorted.length > SHOWN}
-				<p class="hint">{(sorted.length - SHOWN).toLocaleString()} more: zoom the query in to list them.</p>
-			{/if}
-		{/if}
+		<div class="line"><b>{calls.length.toLocaleString()}</b> variant call{calls.length === 1 ? '' : 's'} here</div>
 	{/if}
 
 	{#if sample.vcf}
@@ -162,132 +78,49 @@
 			{@const onGraph = calls.filter((c) => c.call.vcf && !isAltContig(c.call.vcf.contig))}
 			{@const placed = calls.filter((c) => c.call.vcf && isAltContig(c.call.vcf.contig))}
 			{#if vcf.sets}
-				<div class="calls-head"><span><b>{vcf.sets.length}</b> call sets, side by side</span></div>
 				<ul class="sets">
 					{#each vcf.sets as cs, i (i)}
 						{@const n = calls.filter((c) => (c.call.set ?? 0) === i).length}
-						<li>
-							<label title={cs.note ?? ''}>
-								<input type="checkbox" checked={!hiddenSets.has(i)} onchange={() => toggleSet(i)} />
-								<i class="swatch" style="background:{callSetColor(i)}"></i>
-								<span class="set-name">{cs.name}</span>
-								<span class="set-n"
-									>{#if cs.error}could not be read{:else if hiddenSets.has(i)}hidden{:else}{n.toLocaleString()} here{/if}</span
-								>
-							</label>
+						<li title={cs.note ?? ''}>
+							<span class="set-name">{cs.name}</span>
 							<span class="set-how"
-								>{cs.error
-									? (cs.note ?? '')
-									: cs.onGraph
-										? 'on graph nodes'
-										: 'reference positions only'}</span
+								>{cs.error ? `could not be read${cs.note ? `: ${cs.note}` : ''}` : `${n.toLocaleString()} here, ${cs.onGraph ? 'on graph nodes' : 'reference positions only'}`}</span
 							>
 						</li>
 					{/each}
 				</ul>
 			{/if}
 			{#if onGraph.length > 0}
-				<div class="calls-head">
-					<span
-						><b>{onGraph.length.toLocaleString()}</b> call{onGraph.length === 1 ? '' : 's'} here, placed on the
-						graph's alleles</span
-					>
+				<div class="line">
+					<b>{onGraph.length.toLocaleString()}</b> call{onGraph.length === 1 ? '' : 's'} here, placed on the graph's alleles
 				</div>
-				<p class="hint" hidden={!!vcf.sets}>
-					A graph caller's VCF{vcf.sample ? `, for ${vcf.sample}` : ''}: each record is placed on the graph's own
-					alleles (by its ID and AT, or by its position on the reference) and compared with the pangenome's
-					haplotypes.{#if vcf.note && inBand.length === 0}{' '}{vcf.note}{/if}
-				</p>
-				<ul class="calls">
-					{#each onGraph.slice(0, SHOWN) as c (c.call.key)}
-						{@render callItem(c, (c.call.vcf?.pos ?? 0).toLocaleString(), 'VCF POS')}
-					{/each}
-				</ul>
-				{#if onGraph.length > SHOWN}
-					<p class="hint">{(onGraph.length - SHOWN).toLocaleString()} more: zoom the query in to list them.</p>
-				{/if}
 			{/if}
 			{#if inBand.length > 0 || onGraph.length === 0}
-			<div class="calls-head">
-				<span
-					><b>{inBand.length.toLocaleString()}</b> call{inBand.length === 1 ? '' : 's'}
-					here{onGraph.length > 0 ? ' with no place on the graph' : ''}</span
-				>
-			</div>
-			<p class="hint" title="Records with reference coordinates only are not placed on the graph's alleles: they are drawn in the band under the graph, above the genes.">
-				In the band under the graph.{#if vcf.note}{' '}{vcf.note}{/if}
-			</p>
-			{#if inBand.length > 0}
-				<ul class="calls">
-					{#each inBand.slice(0, SHOWN) as v (v.key)}
-						<li>
-							<button class:active={v.key === selectedVariantKey} onclick={() => onVariant(v.key)}>
-								<i class="dot vcf" class:het={v.zygosity === 'het' || v.zygosity === 'one'}></i>
-								<span class="pos" title="VCF POS"
-									>{v.pos.toLocaleString()}</span
-								>
-								<span class="what">{v.alleles.map((a) => a.label).join(' / ')}</span>
-							</button>
-						</li>
-					{/each}
-				</ul>
-				{#if inBand.length > SHOWN}
-					<p class="hint">{(inBand.length - SHOWN).toLocaleString()} more: zoom the query in to list them.</p>
-				{/if}
-			{/if}
+				<div class="line" title="Records with reference coordinates only are not placed on the graph's alleles: they are drawn in the band under the graph, above the genes.">
+					<b>{inBand.length.toLocaleString()}</b> call{inBand.length === 1 ? '' : 's'}
+					here{onGraph.length > 0 ? ' with no place on the graph' : ''}, in the band under the graph.{#if vcf.note}{' '}{vcf.note}{/if}
+				</div>
+			{:else if vcf.note}
+				<div class="line">{vcf.note}</div>
 			{/if}
 			{#if vcf.gref && nested > 0}
-				<div class="calls-head">
-					<span
-						><b>{nested.toLocaleString()}</b> call{nested === 1 ? '' : 's'} inside {vcf.gref.segs.length === 1
-							? 'an insertion'
-							: `${vcf.gref.segs.length.toLocaleString()} insertions`}</span
-					>
+				<div class="line">
+					<b>{nested.toLocaleString()}</b> call{nested === 1 ? '' : 's'} inside {vcf.gref.segs.length === 1
+						? 'an insertion'
+						: `${vcf.gref.segs.length.toLocaleString()} insertions`}{#if nested > placed.length}, {(nested - placed.length).toLocaleString()} of them on nodes not
+						drawn{simplified ? ' (turn Simplify off to see them)' : ''}{/if}
 				</div>
-				{#if nested > placed.length}
-					<p class="hint">
-						{(nested - placed.length).toLocaleString()} on nodes not drawn{simplified ? ': turn Simplify off to see them' : ''}
-					</p>
-				{/if}
-				{#if placed.length > 0}
-					<ul class="calls">
-						{#each placed.slice(0, SHOWN) as c (c.call.key)}
-							{@render callItem(c, fmtGref(c.call.vcf!.contig, c.call.vcf!.pos), 'gRef coordinate (VCF CHROM:POS)')}
-						{/each}
-					</ul>
-					{#if placed.length > SHOWN}
-						<p class="hint">{(placed.length - SHOWN).toLocaleString()} more: zoom the query in to list them.</p>
-					{/if}
-				{/if}
 			{/if}
 		{/if}
 	{/if}
+	<p class="hint">Step through the calls, filter them and hide a call set in the bar under the graph.</p>
 </section>
-
-{#snippet callItem(c: SiteCall, pos: string, title: string)}
-	<li>
-		<button class:active={c.call.key === selectedCallKey} onclick={() => onCall(c.call.key)}>
-			<i class="dot set" class:het={!c.hom} style="--c:{dotColor(c)}"></i>
-			{#if sample.vcf?.sets}<i
-					class="swatch"
-					style="background:{callSetColor(c.call.set ?? 0)}"
-					title={sample.vcf.sets[c.call.set ?? 0]?.name}
-				></i>{/if}
-			<span class="pos" {title}>{pos}</span>
-			<span class="what"
-				>{[...new Set(c.alleles.filter((a) => a.change.kind !== 'ref').map((a) => a.change.label))].join(' / ')}</span
-			>
-		</button>
-	</li>
-{/snippet}
 
 <style>
 	.box {
 		display: flex;
 		flex-direction: column;
 		gap: 0.4rem;
-		padding: 0.5rem 0.1rem;
-		flex: 0 0 auto;
 	}
 	.head {
 		display: flex;
@@ -328,51 +161,11 @@
 		color: inherit;
 		font-weight: 600;
 	}
-	.legend {
-		display: flex;
-		flex-direction: column;
-		background: #0b0d12;
-		border-radius: 6px;
-		padding: 0.15rem 0.35rem 0.25rem;
-	}
-	.legend-labels {
-		display: grid;
-		grid-template-columns: 50px 52px 1fr;
-		font-size: 0.62rem;
-		color: #cbd5e1;
-	}
-	/* Scales to the box: each of the four samples is a quarter of it, and so is
-	   each label under it. */
-	.legend-art {
-		display: block;
-		width: 100%;
-		max-width: 240px;
-		height: auto;
-	}
-	.legend-labels.wide {
-		grid-template-columns: repeat(4, 1fr);
-		max-width: 240px;
-	}
 	.hint {
 		margin: 0;
 		font-size: 0.68rem;
 		line-height: 1.35;
 		color: #6b7280;
-	}
-	.primary {
-		font: inherit;
-		font-size: 0.78rem;
-		font-weight: 600;
-		cursor: pointer;
-		border: 1px solid #0e7490;
-		background: #0e7490;
-		color: #fff;
-		padding: 0.35rem 0.5rem;
-		border-radius: 7px;
-	}
-	.primary.on {
-		background: #fff;
-		color: #0e7490;
 	}
 	.sets {
 		list-style: none;
@@ -380,114 +173,15 @@
 		padding: 0;
 		display: flex;
 		flex-direction: column;
-		gap: 0.3rem;
+		gap: 0.2rem;
 		font-size: 0.74rem;
-	}
-	.sets label {
-		display: flex;
-		align-items: center;
-		gap: 0.35rem;
-		cursor: pointer;
-	}
-	.sets input {
-		margin: 0;
 	}
 	.set-name {
 		font-weight: 600;
 	}
-	.set-n {
-		margin-left: auto;
+	.set-how {
 		color: #6b7280;
 		font-size: 0.68rem;
-	}
-	.set-how {
-		display: block;
-		padding-left: 1.2rem;
-		color: #6b7280;
-		font-size: 0.66rem;
-		line-height: 1.3;
-	}
-	.swatch {
-		flex: none;
-		width: 8px;
-		height: 8px;
-		border-radius: 2px;
-	}
-	.calls-head {
-		margin-top: 0.2rem;
-		padding-top: 0.4rem;
-		border-top: 1px solid #b6e6ef;
-		font-size: 0.76rem;
-	}
-	.dot {
-		flex: 0 0 auto;
-		width: 9px;
-		height: 9px;
-		border-radius: 50%;
-		background: #a3a3a3;
-		border: 1.5px solid #a3a3a3;
-		display: inline-block;
-	}
-	.dot.set {
-		background: var(--c);
-		border-color: var(--c);
-		color: var(--c);
-	}
-	.dot.het {
-		background: linear-gradient(90deg, currentColor 50%, #fff 50%);
-		color: #a3a3a3;
-	}
-	.dot.het.set {
-		color: var(--c);
-	}
-	.dot.vcf {
-		background: #38bdf8;
-		border-color: #0284c7;
-	}
-	.dot.het.vcf {
-		background: linear-gradient(90deg, currentColor 50%, #fff 50%);
-		color: #38bdf8;
-	}
-	.calls {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-		max-height: 220px;
-		overflow-y: auto;
-		display: flex;
-		flex-direction: column;
-		gap: 1px;
-		background: #fff;
-		border: 1px solid #d7dbe2;
-		border-radius: 6px;
-	}
-	.calls button {
-		width: 100%;
-		display: flex;
-		align-items: center;
-		gap: 0.35rem;
-		font: inherit;
-		font-size: 0.7rem;
-		text-align: left;
-		background: none;
-		border: none;
-		padding: 0.16rem 0.35rem;
-		cursor: pointer;
-	}
-	.calls button:hover,
-	.calls button.active {
-		background: #e0f7fb;
-	}
-	.pos {
-		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-		color: #4b5563;
-	}
-	.what {
-		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-		font-weight: 600;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 	}
 	.spin {
 		display: inline-block;

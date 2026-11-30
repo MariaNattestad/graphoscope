@@ -9,8 +9,11 @@
 		title,
 		style = '',
 		el = $bindable(),
+		wide = false,
 		children
 	}: {
+		/** Two columns of sections side by side, so a long menu shows whole with no scrolling. */
+		wide?: boolean;
 		title: string;
 		style?: string;
 		el?: HTMLElement;
@@ -18,7 +21,7 @@
 	} = $props();
 </script>
 
-<div class="sm" role="dialog" aria-label={title} {style} bind:this={el}>
+<div class="sm" class:wide role="dialog" aria-label={title} {style} bind:this={el}>
 	<div class="sm-title">{title}</div>
 	{@render children()}
 </div>
@@ -40,6 +43,26 @@
 		text-align: left;
 		display: flex;
 		flex-direction: column;
+	}
+	/* Two columns: the sections flow down the first, then the second, none split. */
+	.sm.wide {
+		display: block;
+		width: 640px;
+		column-count: 2;
+		column-gap: 1.4rem;
+		column-rule: 1px solid #eef0f3;
+	}
+	.sm.wide .sm-title {
+		column-span: all;
+	}
+	.sm.wide :global(.ss) {
+		break-inside: avoid;
+	}
+	@media (max-width: 720px) {
+		.sm.wide {
+			width: 320px;
+			column-count: 1;
+		}
 	}
 	.sm-title {
 		font-size: 0.72rem;

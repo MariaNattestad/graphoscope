@@ -196,7 +196,7 @@
 		Each call is a dot on the node its allele sits on, in its call set's color: every caller has its own color,
 		the same as its row in the band and in the pileup, so two callers' calls at one site can be told apart. A half
 		disc is one copy (heterozygous), a whole disc both copies. Graphoscope does not judge whether a called allele
-		is new: it draws what the VCF says, and the Sample tab counts the walks that spell each allele.
+		is new: it draws what the VCF says, and the bar's Details row counts the walks that spell each allele.
 	</p>
 	<div class="diagram-wrap">
 		<svg viewBox="0 0 760 90" role="img" aria-label="Two callers' dots on one node: a half disc for one copy and a whole disc for both, one color per caller" class="diagram small">
@@ -273,7 +273,7 @@
 	<p>
 		Graphoscope checks this itself. Every alignment records the length of the walk it was aligned to, and in
 		the right graph that is exactly the sum of the nodes' lengths. If the reads on a window disagree with the
-		graph shown, the Sample tab says so in red, with one read as the example, instead of drawing a picture
+		graph shown, the sample's popover (on the rail at the far left) opens and says so in red, with one read as the example, instead of drawing a picture
 		that looks right and is not. Coverage is checked the same way, against the bases its reads left
 		uncovered on each node.
 	</p>
@@ -371,7 +371,7 @@
 			(<code>tabix -p vcf calls.vcf.gz</code>), put the <code>.tbi</code> beside it, and give the
 			<code>.vcf.gz</code> as the calls. A gRef VCF from vg goes on the graph itself: it declares vg's
 			<code>AT</code> field, and each record is placed on the graph's own alleles (by its <code>ID</code> and
-			<code>AT</code>, or by its position on the reference), and the Sample tab counts the walks that spell each allele; a variant inside
+			<code>AT</code>, or by its position on the reference), and the bar's Details row counts the walks that spell each allele; a variant inside
 			an insertion has a coordinate of its own on an <code>_alt</code> contig. A VCF from any other caller is drawn along the reference. Variants on
 			<code>_alt</code> contigs are found with HPRC's gRef segments table, so they are read on the two hosted
 			graphs; on a graph of your own, the records on the reference contigs are drawn.
@@ -410,7 +410,7 @@
 	<p>
 		To compare callers on one sample, make <code>calls</code> a list:
 		<code>[{'{'} "name": "vg call", "url": "a.vcf.gz" {'}'}, {'{'} "name": "DeepVariant", "url": "b.vcf.gz" {'}'}]</code>.
-		Each set gets its own color, its own row in the pileup and a switch in the Sample tab. Short names fit best.
+		Each set gets its own color, its own row in the pileup and a switch in the calls menu of the bar between the two views. Short names fit best.
 	</p>
 
 	<h2>Files you already have, not a manifest</h2>

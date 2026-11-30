@@ -92,16 +92,19 @@ async function sweepCanvas(page: Page) {
 	await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
 }
 
-/** Drive the graph view's main controls: each node-inspector mode with a canvas
- * sweep, the reference-free layout and back, and the pileup. */
+/** Drive the graph view's main controls: each hover mode with a canvas sweep,
+ * the reference-free layout and back, and the pileup. */
 export async function exerciseGraphView(page: Page) {
 	await waitForLayout(page);
-	const modes = page.getByRole('radiogroup', { name: 'Node inspector mode' });
-	for (const mode of ['Info', 'Bubbles', 'Walks']) {
-		await modes.getByRole('radio', { name: mode }).click();
+	// The hover modes are a menu on the graph's rail; picking one closes it.
+	const hover = page.getByRole('button', { name: 'What hovering a node lights up' });
+	for (const mode of ['The node', 'Its bubble', 'The walks through it']) {
+		await hover.click();
+		await page.getByRole('menuitemradio', { name: mode }).click();
 		await sweepCanvas(page);
 	}
-	await modes.getByRole('radio', { name: 'Info' }).click();
+	await hover.click();
+	await page.getByRole('menuitemradio', { name: 'The node' }).click();
 
 	// The layout picker lives in the graph view's ⚙ menu (a click on the graph closes it).
 	const gear = page.getByRole('button', { name: 'Graph view settings' });
@@ -117,12 +120,10 @@ export async function exerciseGraphView(page: Page) {
 		await waitForLayout(page);
 	}
 	await page.keyboard.press('Escape');
-	const inspect = page.getByRole('tablist', { name: 'Sidebar' }).getByRole('tab', { name: 'Inspect' });
-	if (await inspect.isVisible()) await inspect.click();
 
-	// The pileup opens from the node inspector, once the sweep's click selected a node.
-	const pileup = page.getByRole('button', { name: /Show the pileup/ });
-	if (await pileup.isVisible()) {
+	// The pileup's switch is on the global rail.
+	const pileup = page.getByRole('button', { name: 'Pileup', exact: true });
+	if ((await pileup.isVisible()) && (await pileup.getAttribute('aria-pressed')) !== 'true') {
 		await pileup.click();
 		await expect(page.getByLabel('Resize the pileup')).toBeVisible({ timeout: 120_000 });
 		// With the panel open, a node click rebuilds its grid.

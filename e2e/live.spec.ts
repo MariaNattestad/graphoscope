@@ -18,8 +18,8 @@ for (const ref of ['grch38', 'chm13']) {
 	test(`locus browser: C4A on ${ref}`, async ({ page }) => {
 		await page.goto(`/?ref=${ref}&locus=C4A`);
 		await waitForLayout(page, 180_000);
-		// The header's "<n> n · <l> l · <w> w" counts: a real graph came back.
-		await expect(page.getByText(/^\d[\d,]* w$/).first()).toBeVisible();
+		// The global rail's "<n> n / <l> l / <w> w" counts: a real graph came back.
+		await expect(page.getByText(/^\d[\d,.]*[kM]? w$/).first()).toBeVisible();
 		await exerciseGraphView(page);
 
 		// Simplify: Off loads the full graph (every haplotype walk) and shows every

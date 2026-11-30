@@ -155,6 +155,16 @@ describe('parseParams', () => {
 		expect(parse('call=chr20:36,396,348', 'locus').graph.call).toEqual({ contig: 'chr20', pos: 36396348 });
 		expect(parse('call=here', 'locus').warnings[0]).toMatch(/contig:position/);
 		expect(parse('callview=graph', 'locus').graph.callview).toBe('graph');
+		// The three rails and the bar: which views are on, the bar's details row, the calls filter.
+		const views = parse('graph=0&details=1&callfilter=indel&zoombuttons=1', 'locus');
+		expect(views.graph.graph).toBe(false);
+		expect(views.graph.details).toBe(true);
+		expect(views.graph.callfilter).toBe('indel');
+		expect(views.graph.zoombuttons).toBe(true);
+		expect(views.warnings).toEqual([]);
+		expect(parse('callfilter=big', 'locus').warnings[0]).toMatch(/all, indel, sv or differ/);
+		// Walks are selected in the walks-only pileup too.
+		expect(parse('haps=HG00438%231%23chr2', 'gfa').graph.haps).toEqual(['HG00438#1#chr2']);
 		expect(parse('callview=best', 'locus').warnings[0]).toMatch(/record or graph/);
 		expect(parse('walkrows=all', 'locus').graph.walkrows).toBe('all');
 		expect(parse('walkrows=some', 'locus').warnings[0]).toMatch(/relevant or all/);
