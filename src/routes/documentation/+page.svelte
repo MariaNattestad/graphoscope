@@ -76,17 +76,17 @@
 			<div class="section">
 				<p>
 					Real loci are dense. Reference-guided simplification pops small variants and merges
-					unbranching runs, so the large-scale structure shows. At C4A and C4B, 4,007 nodes become 25.
+					unbranching runs, so the large-scale structure shows. At C4A and C4B, 4,990 nodes become 29.
 					<a href="{base}/documentation/simplify">How Simplify works →</a>
 				</p>
 				<div class="pair">
 					<figure>
 						<img src="{base}/about/c4-simplify-off.png" alt="C4A and C4B with simplification off" />
-						<figcaption>Simplify off: 4,007 nodes</figcaption>
+						<figcaption>Simplify off: 4,990 nodes</figcaption>
 					</figure>
 					<figure>
 						<img src="{base}/about/c4-simplify-on.png" alt="C4A and C4B with simplification on" />
-						<figcaption>Simplify on: 25 nodes</figcaption>
+						<figcaption>Simplify on: 29 nodes</figcaption>
 					</figure>
 				</div>
 				<p>
@@ -100,11 +100,10 @@
 			<h3>Trace individual haplotypes</h3>
 			<div class="section">
 				<figure>
-					<img src="{base}/about/trace-walk.png" alt="Hovering one MLPH node traces the single haplotype that carries it" />
+					<img src="{base}/about/trace-walk.png" alt="An insertion on chr20 with the 49 walks through it traced" />
 				</figure>
 				<p>
-					Hover a node to trace every walk through it, each in its own color. This MLPH node is
-					carried by one haplotype, whose walk runs the outer ring. The disco-walks button left of the
+					Hover a node to trace every walk through it, each in its own color. This 689 bp insertion on chr20 is carried by 49 walks, traced here around its loop and along the reference (<code>hover=walks</code> in a link). The disco-walks button left of the
 					graph flashes many haplotype walks in rapid succession.
 				</p>
 			</div>

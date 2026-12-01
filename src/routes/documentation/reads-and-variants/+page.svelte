@@ -172,12 +172,13 @@
 	<div class="figure-one">
 		<figure>
 			<img
-				src="{base}/data/reads-call-pileup.png"
-				alt="A heterozygous call and the pileup of reads under it, the reads that carry it in gold"
+				src="{base}/data/reads-small-indels.png"
+				alt="HG003's reads at a 29 bp insertion and a 44 bp deletion on chr20, with each caller's calls in a row above them"
 			/>
 			<figcaption>
-				<b>Reads.</b> The pileup under a heterozygous call: reads lying on an allele off the reference are
-				gold, and carry the next variant too.
+				<b>Reads.</b> The pileup at a 29 bp insertion and a 44 bp deletion in HG003: reads lying on an allele off
+				the reference are gold, a deletion is a white line across the read, and each caller's calls have a row
+				above the reads.
 			</figcaption>
 		</figure>
 	</div>

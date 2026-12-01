@@ -252,7 +252,7 @@ export const PARAMS: ParamDoc[] = [
 		pages: ['locus', 'gfa', 'gfaidx'],
 		values: 'node | bubble',
 		description:
-			'What hovering a node in the graph lights up, and what a click selects: the `node` (default) or its whole `bubble` (the pileup then marks every node of it).'
+			'What hovering a node in the graph lights up, and what a click selects: the `node` (default), its whole `bubble` (the pileup then marks every node of it), or `walks`: every walk through the node is traced, each in its own color (the switch in the Walks panel).'
 	},
 	{
 		name: 'callfilter',
@@ -475,7 +475,7 @@ export interface GraphViewParams {
 	/** The corner of the graph view its legends are drawn in. */
 	legendside?: 'right' | 'left';
 	/** What hovering a node lights up. */
-	hover?: 'node' | 'bubble';
+	hover?: 'node' | 'bubble' | 'walks';
 	/** Annotations: arrows with a few words, on nodes, deletion arcs and calls. */
 	notes?: Note[];
 	/** The legends drawn inside the graph view and the pileup. */
@@ -580,8 +580,8 @@ export function parseParams(p: URLSearchParams, page: ParamPage): ParsedParams {
 	}
 	if (known.has('hover') && (v = one('hover'))) {
 		const h = v.toLowerCase();
-		if (h === 'node' || h === 'bubble') graph.hover = h;
-		else bad('hover', v, 'node or bubble');
+		if (h === 'node' || h === 'bubble' || h === 'walks') graph.hover = h;
+		else bad('hover', v, 'node, bubble or walks');
 	}
 	if (known.has('callfilter') && (v = one('callfilter'))) {
 		const c = v.toLowerCase();

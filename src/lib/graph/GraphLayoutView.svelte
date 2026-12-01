@@ -420,7 +420,7 @@
 	// on a large locus they carry a slow-down warning (see hoverModeHeavy). This is
 	// Graphoscope's general rule: show context by default unless it slows the app, and
 	// then keep it one switch away with a warning.
-	let hoverMode = $state<'info' | 'bubble' | 'walk'>(untrack(() => (initialView.hover === 'bubble' ? 'bubble' : 'info')));
+	let hoverMode = $state<'info' | 'bubble' | 'walk'>(untrack(() => (initialView.hover === 'bubble' ? 'bubble' : initialView.hover === 'walks' ? 'walk' : 'info')));
 	// The strand currently under the pointer (reported by the canvas), which drives
 	// the two hover modes. Independent of `selected` (a click), so highlighting
 	// follows the pointer without pinning an inspector open.
@@ -1134,7 +1134,7 @@
 	let pileupTimer: ReturnType<typeof setTimeout> | null = null;
 	// Where the pileup is: a stretch of reference, or a window around a node. It
 	// is set when the pileup opens and moves only when asked to: by a click on a
-	// node or a call that is not on screen in the pileup, by "Show reads", by the
+	// node or a call that is not on screen in the pileup, by the
 	// pileup's own "Graph view" button, or by a new locus. Panning or zooming
 	// the graph leaves it where it is.
 	type PileAnchor = { kind: 'range'; start: number; end: number } | { kind: 'node'; seg: string };
@@ -2771,7 +2771,7 @@
 			graph: graphOpen ? null : '0',
 			details: detailsOpen ? '1' : null,
 			callfilter: callFilter === 'all' ? null : callFilter,
-			hover: hoverMode === 'bubble' ? 'bubble' : null,
+			hover: hoverMode === 'bubble' ? 'bubble' : hoverMode === 'walk' ? 'walks' : null,
 			zoombuttons: pileupZoomButtons ? '1' : null,
 			spotlight: pileupSpotlight ? null : '0',
 			autoexpand: simplifyAuto ? '1' : null,
@@ -4784,17 +4784,6 @@
 						<VcfRecords
 							records={siteVcfRecords}
 							onHoverNodes={(ids) => (recordHoverSegs = ids)}
-							hasReads={!!sample && sample.readsStatus !== 'none'}
-							onShowReads={() => {
-								if (selectedCall) {
-									focusCall(selectedCall.call.key, true);
-									openPileup(callAnchor(selectedCall));
-								} else if (selectedVariant) {
-									focusVariant(selectedVariant.key, true);
-									if (selectedVariantSpan) openPileup(rangeAnchor(selectedVariantSpan.start - 200, selectedVariantSpan.end + 200));
-									else openPileup();
-								}
-							}}
 						/>
 					</div>
 				{:else if selectedCall && !inspectorDismissed}
@@ -4806,16 +4795,11 @@
 						<CallCard
 							site={selectedCall}
 							gref={callGref(selectedCall)}
-							hasReads={!!sample && sample.readsStatus !== 'none'}
 							contig={locusWindow?.contig ?? null}
 							sampleLabel={sample?.label ?? 'sample'}
 							caller={sample?.vcf?.sets?.[selectedCall.call.set ?? 0]?.name ?? null}
 							walksLoading={discoLoading && !msaGfa}
 							walksUnavailable={!msaGfa && !discoAvailable}
-							onShowReads={() => {
-								focusCall(selectedCall.call.key, true);
-								openPileup(callAnchor(selectedCall));
-							}}
 						/>
 					</div>
 				{/if}
@@ -4835,13 +4819,6 @@
 							variant={selectedVariant}
 							contig={locusWindow?.contig ?? null}
 							sampleLabel={sample?.label ?? 'sample'}
-							hasReads={!!sample && sample.readsStatus !== 'none'}
-							onShowReads={() => {
-								focusVariant(selectedVariant.key, true);
-								if (selectedVariantSpan)
-									openPileup(rangeAnchor(selectedVariantSpan.start - 200, selectedVariantSpan.end + 200));
-								else openPileup();
-							}}
 						/>
 					</div>
 				{/if}

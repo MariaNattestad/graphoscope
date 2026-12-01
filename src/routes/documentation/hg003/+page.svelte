@@ -17,6 +17,7 @@
 	// Every hosted file, linked through 42basepairs (which browses and previews
 	// public S3 objects) by its S3 path.
 	const HG003 = 'https://42basepairs.com/browse/s3/graphoscope-data/hprc-v2.1/hg003';
+	const READS = 'https://42basepairs.com/browse/gs/brain-genomics-public/research/sequencing/fastq/novaseq/wgs_pcr_free/40x';
 	const HPRC = 'https://42basepairs.com/browse/s3/human-pangenomics/pangenomes/freeze/release2/minigraph-cactus/v2.1/hprc-v2.1-mc-grch38';
 
 	const TAGS: Record<NonNullable<ExampleLocus['shows']>, string> = {
@@ -354,7 +355,7 @@
 	</table>
 	<p>
 		The links open each file on <a href="https://42basepairs.com">42basepairs</a>, by its S3 path
-		(<code>s3://graphoscope-data/hprc-v2.1/hg003/</code> and HPRC's
+		(<a href={HG003}><code>s3://graphoscope-data/hprc-v2.1/hg003/</code></a> and HPRC's
 		<code>s3://human-pangenomics/pangenomes/freeze/release2/minigraph-cactus/v2.1/</code>).
 	</p>
 	<p>
@@ -405,7 +406,11 @@
 		</li>
 		<li>
 			<b>The reads</b>: Google's public NovaSeq PCR-free set of the Genome in a Bottle samples
-			(<a href="https://doi.org/10.1101/2020.12.11.422022" target="_blank" rel="noopener">Baid et al. 2020</a>).
+			(<a href="https://doi.org/10.1101/2020.12.11.422022" target="_blank" rel="noopener">Baid et al. 2020</a>):
+			<a href="{READS}/HG003.novaseq.pcr-free.40x.R1.fastq.gz"><code>HG003.novaseq.pcr-free.40x.R1.fastq.gz</code></a>
+			and
+			<a href="{READS}/HG003.novaseq.pcr-free.40x.R2.fastq.gz"><code>R2</code></a>, in
+			<a href={READS}><code>gs://brain-genomics-public/research/sequencing/fastq/novaseq/wgs_pcr_free/40x/</code></a>.
 		</li>
 		<li>
 			<b>The truth set</b>:

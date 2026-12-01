@@ -20,10 +20,10 @@ with fewer copies than CHM13 skip whole units.*
 ### Simplify a tangle into its structure
 
 Real loci are dense. Reference-guided simplification pops small variants and
-merges unbranching runs, so the large-scale structure shows. At C4A and C4B, 4,007
-nodes become 25.
+merges unbranching runs, so the large-scale structure shows. At C4A and C4B, 4,990
+nodes become 29.
 
-| Simplify off: 4,007 nodes | Simplify on: 25 nodes |
+| Simplify off: 4,990 nodes | Simplify on: 29 nodes |
 |---|---|
 | ![C4A and C4B with simplification off](docs/images/c4-simplify-off.png) | ![C4A and C4B with simplification on](docs/images/c4-simplify-on.png) |
 
@@ -34,10 +34,9 @@ the published arrangements.
 
 ### Trace individual haplotypes
 
-![Hovering one MLPH node traces the single haplotype that carries it](docs/images/trace-walk.png)
+![An insertion on chr20 with the 49 walks through it traced](docs/images/trace-walk.png)
 
-Hover a node to trace every walk through it, each in its own color. This MLPH
-node is carried by one haplotype, whose walk runs the outer ring. The disco-walks button left of
+Hover a node to trace every walk through it, each in its own color. This 689 bp insertion on chr20 is carried by 49 walks, traced here around its loop and along the reference (`hover=walks` in a link). The disco-walks button left of
 the graph flashes many haplotype walks in rapid succession.
 
 ### Inspect bubbles
@@ -98,10 +97,10 @@ pileup: two walks are picked (a click on each, or `haps=` in the link), and the 
 split by which one each is closest to: 60 reads with one, 88 with the other.
 [Open this view](https://graphoscope.omgenomics.com/?dataset=https://graphoscope-data.s3.us-west-2.amazonaws.com/hprc-v2.1/hg003/dataset.json&sample=HG003&ref=grch38&locus=chr20:2241100-2241500&pileup=1&bases=0&haps=unknown%2318%23chr20,unknown%2312%23chr20).*
 
-| A heterozygous deletion and an insertion, with the pileup | A call and the reads under it |
+| A small insertion and deletion, with the pileup | A call and its VCF records |
 |---|---|
-| ![Reads on a 3.8 kb deletion arc and a 290 bp insertion, pileup below](docs/images/reads-het-deletion.png) | ![A heterozygous CA>TG call: 8 of 458 walks spell it; reads carrying it are gold](docs/images/reads-call-pileup.png) |
-| *26 reads take the 3.8 kb deletion while the reference under it keeps about half its depth; 21 enter a 290 bp insertion. In the pileup, reads on the insertion's own columns are gold.* | *A heterozygous CA>TG: 8 of the 458 walks in the graph spell it. The reads that carry it show it in gold, and carry the next variant too, so the two are on the same chromosome.* |
+| ![HG003 at chr20:63,626,170-63,626,390: a 29 bp insertion and a 44 bp deletion, with both callers' rows and the reads below](docs/images/reads-small-indels.png) | ![A heterozygous T>G call at chr20:2,240,188 with the vg call and DeepVariant records in the Details row](docs/images/call-vcf-records.png) |
+| *HG003 at a 29 bp insertion (chr20:63,626,230) and a 44 bp deletion (chr20:63,626,313), both on the same copy and called by both callers. In the pileup, reads on the insertion's own columns are gold and reads with the deletion show a white line across it. [Open this view](https://graphoscope.omgenomics.com/?dataset=https://graphoscope-data.s3.us-west-2.amazonaws.com/hprc-v2.1/hg003/dataset.json&sample=HG003&ref=grch38&locus=chr20:63626170-63626390).* | *A heterozygous T>G at chr20:2,240,188 that both callers report. Details shows each caller's VCF record, every column under its name; the node walks in vg call's `AT` light their nodes when hovered. [Open this view](https://graphoscope.omgenomics.com/?dataset=https://graphoscope-data.s3.us-west-2.amazonaws.com/hprc-v2.1/hg003/dataset.json&sample=HG003&ref=grch38&locus=chr20:2241100-2241500&call=chr20:2240188&details=1).* |
 
 #### Coordinates off the reference: gRef
 

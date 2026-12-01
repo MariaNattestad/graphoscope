@@ -13,9 +13,7 @@
 		sampleLabel,
 		caller = null,
 		walksLoading,
-		walksUnavailable,
-		hasReads = true,
-		onShowReads
+		walksUnavailable
 	}: {
 		site: SiteCall;
 		/** gRef coordinate of a call off the reference (VCF-style POS on the
@@ -27,9 +25,6 @@
 		caller?: string | null;
 		walksLoading: boolean;
 		walksUnavailable: boolean;
-		/** There are reads to show (a pileup can open). */
-		hasReads?: boolean;
-		onShowReads: () => void;
 	} = $props();
 
 	const distinct = $derived(site.alleles[0].seq === site.alleles[1].seq ? [site.alleles[0]] : site.alleles);
@@ -151,7 +146,6 @@
 			haplotype walks here.{:else}Not compared with the pangenome yet.{/if}
 	</p>
 {/if}
-{#if hasReads}<button class="go" onclick={onShowReads}>Show reads</button>{/if}
 
 <style>
 	.fields {
@@ -233,16 +227,5 @@
 		margin: 0;
 		font-size: 0.68rem;
 		color: #6b7280;
-	}
-	.go {
-		font: inherit;
-		font-size: 0.76rem;
-		font-weight: 600;
-		cursor: pointer;
-		border: 1px solid #0e7490;
-		background: #0e7490;
-		color: #fff;
-		padding: 0.3rem 0.5rem;
-		border-radius: 7px;
 	}
 </style>
