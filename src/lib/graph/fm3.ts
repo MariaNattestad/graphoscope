@@ -10,8 +10,8 @@ import { hashString, seededRandom } from './prng';
  *
  *   1. Multilevel coarsening. The graph is repeatedly collapsed into a
  *      hierarchy of ever-coarser graphs (here via *solar-system* clustering,
- *      FM³'s hallmark: a sun node, its neighbours as planets, and their
- *      neighbours as moons, collapsed to one node). The coarsest graph — a
+ *      FM³'s hallmark: a sun node, its neighbors as planets, and their
+ *      neighbors as moons, collapsed to one node). The coarsest graph — a
  *      handful of nodes — is laid out first, then each finer level is seeded
  *      from its parent's positions and refined. This is what keeps the drawing
  *      globally untangled and out of the local minima a flat force sim falls
@@ -24,7 +24,7 @@ import { hashString, seededRandom } from './prng';
  *
  * This module operates on an abstract weighted graph (node ids + weighted
  * edges) and returns a position per node. The caller (forceLayout) runs it on
- * the *segment* graph to get one centre per segment, then expands each segment
+ * the *segment* graph to get one center per segment, then expands each segment
  * into its length-proportional bead chain and does a final relaxation to bend
  * the strands — the characteristic strand/"noodle" look.
  */
@@ -32,7 +32,7 @@ import { hashString, seededRandom } from './prng';
 export interface Fm3Edge {
 	a: string;
 	b: string;
-	/** Desired rest length between the two node centres. */
+	/** Desired rest length between the two node centers. */
 	len: number;
 }
 
@@ -119,13 +119,13 @@ function coarsenOnce(level: Level, levelIndex: number): Level | null {
 		assigned.add(sun);
 		clusterOf.set(sun, clusterId);
 		radius.set(sun, 0);
-		// Planets: unassigned direct neighbours of the sun.
+		// Planets: unassigned direct neighbors of the sun.
 		for (const { nb: planet, len: sunLen } of level.adj.get(sun) ?? []) {
 			if (assigned.has(planet)) continue;
 			assigned.add(planet);
 			clusterOf.set(planet, clusterId);
 			radius.set(planet, sunLen);
-			// Moons: unassigned neighbours of a planet, pulled into the same system.
+			// Moons: unassigned neighbors of a planet, pulled into the same system.
 			for (const { nb: moon, len: planetLen } of level.adj.get(planet) ?? []) {
 				if (assigned.has(moon)) continue;
 				assigned.add(moon);

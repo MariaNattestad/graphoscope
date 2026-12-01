@@ -22,7 +22,7 @@ describe('parseMark', () => {
 	it('reads coordinates with commas and a label', () => {
 		expect(parseMark('chr1:116,520,100-116,520,400,Alu insertion')).toEqual({
 			contig: 'chr1',
-			start: 116520100,
+			start: 116520099,
 			end: 116520400,
 			label: 'Alu insertion'
 		});
@@ -50,7 +50,7 @@ describe('parseMark', () => {
 
 describe('parseRange', () => {
 	it('accepts commas and spaces', () => {
-		expect(parseRange('chr6: 29,942,000 - 29,943,500')).toEqual({ contig: 'chr6', start: 29942000, end: 29943500 });
+		expect(parseRange('chr6: 29,942,000 - 29,943,500')).toEqual({ contig: 'chr6', start: 29941999, end: 29943500 });
 	});
 });
 
@@ -90,7 +90,7 @@ describe('parseLengthLabels', () => {
 describe('parseParams', () => {
 	it('parses a full figure link', () => {
 		const { graph, page, warnings } = parse(
-			'ref=grch38&locus=CD58&layout=strands&theme=light&color=length&genes=0&labels=none&exits=0&range=chr1:1-2000' +
+			'ref=grch38&locus=CD58&layout=strands&theme=light&color=length&genes=0&bases=0&labels=none&exits=0&range=chr1:1-2000' +
 				'&select=42&pin=HG002&pin=HG00438%231&msa=1&mark=chr1:100-200,Alu&mark=chr1:300-400' +
 				'&simplify=250&view=data&chrome=0&size=1600x900'
 		);
@@ -100,15 +100,16 @@ describe('parseParams', () => {
 			theme: 'light',
 			color: 'length',
 			genes: false,
+			bases: false,
 			labels: null,
 			exits: false,
-			range: { contig: 'chr1', start: 1, end: 2000 },
+			range: { contig: 'chr1', start: 0, end: 2000 },
 			select: '42',
 			pin: ['HG002', 'HG00438#1'],
 			msa: true,
 			marks: [
-				{ contig: 'chr1', start: 100, end: 200, label: 'Alu' },
-				{ contig: 'chr1', start: 300, end: 400, label: 'chr1:300-400' }
+				{ contig: 'chr1', start: 99, end: 200, label: 'Alu' },
+				{ contig: 'chr1', start: 299, end: 400, label: 'chr1:300-400' }
 			]
 		});
 		expect(page).toEqual({ simplify: 250, view: 'data', chrome: false, size: { width: 1600, height: 900 } });
@@ -140,6 +141,50 @@ describe('parseParams', () => {
 		expect(parse('example=mlph').warnings[0]).toMatch(/only applies to the \/gfa viewer/);
 		expect(parse('simplify=100', 'gfa').warnings[0]).toMatch(/only applies to the locus browser/);
 		expect(parse('simplify=100', 'gfa').page.simplify).toBeUndefined();
+	});
+
+	it('takes sample parameters on the locus browser', () => {
+		expect(parse('dataset=https://h/d.json&pileup=1', 'locus').warnings).toEqual([]);
+		const pile = parse('pileup=1&squish=1&readcolor=strand', 'locus');
+		expect(pile.warnings).toEqual([]);
+		expect(pile.graph.squish).toBe(true);
+		expect(pile.graph.readcolor).toBe('strand');
+		expect(parse('readcolor=rainbow', 'locus').warnings[0]).toMatch(/ref or strand/);
+		expect(parse('columns=reference', 'locus').graph.columns).toBe('reference');
+		expect(parse('call=chr20_622_alt:3', 'locus').graph.call).toEqual({ contig: 'chr20_622_alt', pos: 3 });
+		expect(parse('call=chr20:36,396,348', 'locus').graph.call).toEqual({ contig: 'chr20', pos: 36396348 });
+		expect(parse('call=here', 'locus').warnings[0]).toMatch(/contig:position/);
+		expect(parse('callview=graph', 'locus').graph.callview).toBe('graph');
+		// The three rails and the bar: which views are on, the bar's details row, the calls filter.
+		const views = parse('graph=0&details=1&callfilter=indel&zoombuttons=1', 'locus');
+		expect(views.graph.graph).toBe(false);
+		expect(views.graph.details).toBe(true);
+		expect(views.graph.callfilter).toBe('indel');
+		expect(views.graph.zoombuttons).toBe(true);
+		expect(views.warnings).toEqual([]);
+		expect(parse('callfilter=big', 'locus').warnings[0]).toMatch(/all, indel, sv or differ/);
+		expect(parse('hover=bubble&autoexpand=1', 'locus').graph.hover).toBe('bubble');
+		expect(parse('hover=bubble&autoexpand=1', 'locus').graph.autoexpand).toBe(true);
+		expect(parse('hover=walks', 'locus').graph.hover).toBe('walks');
+		expect(parse('hover=reads', 'locus').warnings[0]).toMatch(/node, bubble or walks/);
+		// Annotations: an arrow on a node, a deletion arc or a call, with optional words.
+		const noted = parse('note=node:113654158,carries%20it,%20twice&note=call:chr20:63626230&note=del:5%3E9,gone', 'locus');
+		expect(noted.graph.notes).toEqual([
+			{ kind: 'node', id: '113654158', text: 'carries it, twice' },
+			{ kind: 'call', id: 'chr20:63626230', text: '' },
+			{ kind: 'del', id: '5>9', text: 'gone' }
+		]);
+		expect(parse('note=gene:C4A', 'locus').warnings[0]).toMatch(/node:id, del:from>to or call:contig:position/);
+		// Walks are selected in the walks-only pileup too.
+		expect(parse('haps=HG00438%231%23chr2', 'gfa').graph.haps).toEqual(['HG00438#1#chr2']);
+		expect(parse('callview=best', 'locus').warnings[0]).toMatch(/record or graph/);
+		expect(parse('walkrows=all', 'locus').graph.walkrows).toBe('all');
+		expect(parse('walkrows=some', 'locus').warnings[0]).toMatch(/relevant or all/);
+		expect(parse('pileup=1', 'gfa').graph.pileup).toBe(true);
+		expect(parse('haps=%23ref,HG00733%231', 'locus').graph.haps).toEqual(['#ref', 'HG00733#1']);
+		expect(parse('columns=igv', 'locus').warnings[0]).toMatch(/graph or reference/);
+		expect(parse('layout=strands&gene=SMN1', 'locus').warnings).toEqual([]);
+		expect(parse('dataset=https://h/d.json', 'gfa').warnings[0]).toMatch(/only applies to the locus browser/);
 	});
 
 	it('knows the /gfaidx page\'s own parameters, and keeps them off the others', () => {

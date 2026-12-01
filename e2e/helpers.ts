@@ -6,7 +6,27 @@ import { test as base, expect, type Page } from '@playwright/test';
 // files failing to load (a missing query.wasm, a broken chunk). Network errors for
 // third-party hosts are left to the individual tests — the live data source is
 // checked by what the page ends up showing.
+/** Graph pages: the ones with a gene track. */
+const GENE_PAGES = /^\/(experimental|gfa|gfaidx)?\/?$/;
+
+/** The same URL with the gene track off, unless it says otherwise. */
+export function genesOff(url: string): string {
+	const u = new URL(url, 'http://x');
+	if (!GENE_PAGES.test(u.pathname) || u.searchParams.has('genes')) return url;
+	return url + (url.includes('?') ? '&' : '?') + 'genes=0';
+}
+
+// The gene track is read live from UCSC's servers. The tests leave it off, so
+// they don't load those servers or wait on them; a test that needs genes is
+// tagged '@genes' and gets the track as the page would draw it.
 export const test = base.extend<{ appErrors: string[] }>({
+	page: async ({ page }, use, testInfo) => {
+		if (!testInfo.tags.includes('@genes')) {
+			const goto = page.goto.bind(page);
+			page.goto = (url, options) => goto(genesOff(url), options);
+		}
+		await use(page);
+	},
 	appErrors: [
 		async ({ page, baseURL }, use) => {
 			const errors: string[] = [];
@@ -72,36 +92,56 @@ async function sweepCanvas(page: Page) {
 	await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
 }
 
-/** Drive the graph view's main controls: each node-inspector mode with a canvas
- * sweep, the reference-free layout and back, and the MSA panel. */
+/** Drive the graph view's main controls: each hover mode with a canvas sweep,
+ * the reference-free layout and back, and the pileup. */
 export async function exerciseGraphView(page: Page) {
 	await waitForLayout(page);
-	const modes = page.getByRole('radiogroup', { name: 'Node inspector mode' });
-	for (const mode of ['Info', 'Bubbles', 'Walks', 'None']) {
-		await modes.getByRole('radio', { name: mode }).click();
+	// The hover modes are a menu on the graph's rail; picking one closes it.
+	const hover = page.getByRole('button', { name: 'What hovering a node lights up' });
+	for (const mode of ['The node', 'Its bubble']) {
+		await hover.click();
+		await page.getByRole('menuitemradio', { name: mode }).click();
 		await sweepCanvas(page);
 	}
-	await modes.getByRole('radio', { name: 'Info' }).click();
+	await hover.click();
+	await page.getByRole('menuitemradio', { name: 'The node' }).click();
+	// Walks: its panel lists the paths (loading every walk first on a simplified
+	// graph), and its switch traces the walks through a hovered node.
+	const walks = page.getByRole('button', { name: 'Walks', exact: true });
+	if (await walks.isVisible()) {
+		await walks.click();
+		const trace = page.getByRole('dialog', { name: 'Walks' }).getByText('Trace the walks through a hovered node');
+		if (await trace.isVisible({ timeout: 120_000 }).catch(() => false)) {
+			await trace.click();
+			await page.keyboard.press('Escape');
+			await sweepCanvas(page);
+			await walks.click();
+			await trace.click();
+		}
+		await page.keyboard.press('Escape');
+	}
 
-	// The layout picker lives on the sidebar's Settings tab.
-	const tabs = page.getByRole('tablist', { name: 'Sidebar' });
-	await tabs.getByRole('tab', { name: 'Settings' }).click();
-	const family = page.getByRole('group', { name: 'Layout family' });
+	// The layout picker lives in the graph view's ⚙ menu (a click on the graph closes it).
+	const gear = page.getByRole('button', { name: 'Graph view settings' });
+	await gear.click();
+	const family = page.getByRole('radiogroup', { name: 'Layout family' });
 	if (await family.isVisible()) {
-		await family.getByRole('button', { name: 'Reference-free' }).click();
+		await family.getByRole('radio', { name: 'Reference-free' }).click();
 		await waitForLayout(page);
+		await page.keyboard.press('Escape');
 		await sweepCanvas(page);
-		await family.getByRole('button', { name: 'Reference-based' }).click();
+		await gear.click();
+		await family.getByRole('radio', { name: 'Reference-based' }).click();
 		await waitForLayout(page);
 	}
-	await tabs.getByRole('tab', { name: 'Inspect' }).click();
+	await page.keyboard.press('Escape');
 
-	// The MSA opens from the node inspector, once the sweep's click selected a node.
-	const msa = page.getByRole('button', { name: /Show MSA/ });
-	if (await msa.isVisible()) {
-		await msa.click();
-		await expect(page.getByLabel('Resize the MSA panel')).toBeVisible({ timeout: 120_000 });
-		// With the panel open, a node click rebuilds its MSA grid.
+	// The pileup's switch is on the global rail.
+	const pileup = page.getByRole('button', { name: 'Pileup', exact: true });
+	if ((await pileup.isVisible()) && (await pileup.getAttribute('aria-pressed')) !== 'true') {
+		await pileup.click();
+		await expect(page.getByLabel('Resize the pileup')).toBeVisible({ timeout: 120_000 });
+		// With the panel open, a node click rebuilds its grid.
 		await sweepCanvas(page);
 	}
 }

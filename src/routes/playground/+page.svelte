@@ -272,7 +272,7 @@
 		color: #555;
 		font-variant-numeric: tabular-nums;
 		/* Room for two lines, so a long label doesn't push its graph below its
-		   neighbours'. */
+		   neighbors'. */
 		min-height: 2.6em;
 	}
 	/* Height-bounded box so the embedded GraphLayoutView's height:100% resolves.

@@ -59,7 +59,7 @@ describe('bubble strings', () => {
 	});
 
 	it('keep a loop inside its room, at the same length', () => {
-		// A 3000 px insertion at x=0 would be a circle ~950 px wide; its neighbours
+		// A 3000 px insertion at x=0 would be a circle ~950 px wide; its neighbors
 		// attach 200 px away on each side, so it has to become a hairpin.
 		for (const [lo, hi] of [
 			[-Infinity, Infinity],

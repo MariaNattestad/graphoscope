@@ -14,13 +14,17 @@ import {
 	wasi
 } from '@bjorn3/browser_wasi_shim';
 import { HttpRangeReader, BlobRangeReader, LazyFile, type RangeReader } from './vfs';
-import { warmGbzDb } from './sqliteWarm';
+import { warmGbzDb, warmGafDb } from './sqliteWarm';
 
 export type QuerySource = { kind: 'url'; url: string } | { kind: 'file'; file: File };
 
 export interface QueryRequest {
 	id: number;
 	source: QuerySource;
+	/** Other databases mounted beside the graph, each at `/data/<name>`: a
+	 * GAF-base of reads (`reads.db`), a coverage track (`cov.db`), a calls track
+	 * (`calls.db`). The query's flags name the ones it reads. */
+	mounts?: Record<string, QuerySource>;
 	args: string[]; // query flags, e.g. ['--sample','GRCh38','--contig','chr6','--offset','31972046','--context','20k']
 	/**
 	 * Absolute (or root-relative, i.e. leading "/") URL for `query.wasm`,
@@ -41,7 +45,14 @@ export interface QueryResult {
 	gfa?: string;
 	stderr?: string;
 	error?: string;
-	stats?: { requestCount: number; bytesFetched: number; dbSize: number; elapsedMs: number };
+	stats?: {
+		requestCount: number;
+		bytesFetched: number;
+		/** 64 KiB blocks that came from the on-disk store instead of the network. */
+		diskHits: number;
+		dbSize: number;
+		elapsedMs: number;
+	};
 }
 
 /** Accumulates bytes written to a WASI fd (used for stdout / stderr). */
@@ -82,44 +93,60 @@ function getModule(wasmUrl: string): Promise<WebAssembly.Module> {
 }
 
 // Reuse a reader (and its warm block cache) when querying the same source again.
-// Cached as a promise so a second query arriving mid-open shares the first's.
-let cachedReader: { key: string; reader: Promise<RangeReader> } | null = null;
-function getReader(source: QuerySource): Promise<RangeReader> {
+// Cached as a promise so a second query arriving mid-open shares the first's. One
+// per role: the graph database, and each database mounted beside it.
+const cachedReaders = new Map<string, { key: string; reader: Promise<RangeReader> }>();
+function getReader(source: QuerySource, role = 'graph'): Promise<RangeReader> {
 	const key = source.kind === 'url' ? `url:${source.url}` : `file:${source.file.name}:${source.file.size}`;
-	if (cachedReader && cachedReader.key === key) return cachedReader.reader;
+	const cached = cachedReaders.get(role);
+	if (cached && cached.key === key) return cached.reader;
 	const reader = (async (): Promise<RangeReader> => {
 		const r = source.kind === 'url' ? await HttpRangeReader.open(source.url) : new BlobRangeReader(source.file);
-		// Remote only: a local file has no round trips to save.
-		if (source.kind === 'url') await warmGbzDb(r).catch(() => {});
+		// Remote graph only: a local file has no round trips to save.
+		if (source.kind === 'url' && role === 'graph') await warmGbzDb(r).catch(() => {});
+		if (source.kind === 'url' && role === 'reads.db') await warmGafDb(r).catch(() => {});
+		// The wide-read companion is a megabyte or two and nearly all of it is read
+		// by any window: take it whole, once.
+		if (source.kind === 'url' && role === 'reads-wide.db' && r.size <= 16 * 1024 * 1024)
+			await r.prefetch(0, r.size).catch(() => {});
 		return r;
 	})();
-	cachedReader = { key, reader };
+	cachedReaders.set(role, { key, reader });
 	reader.catch(() => {
-		if (cachedReader?.reader === reader) cachedReader = null; // let a retry reopen
+		if (cachedReaders.get(role)?.reader === reader) cachedReaders.delete(role); // let a retry reopen
 	});
 	return reader;
 }
 
 // Per-reader request/byte totals as of the end of its last query, so each
 // query's stats count only its own fetches (plus, for the first, the open).
-const cachedStatsBaseline = new WeakMap<RangeReader, { requests: number; bytes: number }>();
+const cachedStatsBaseline = new WeakMap<RangeReader, { requests: number; bytes: number; disk: number }>();
 
 async function runQuery(req: QueryRequest): Promise<QueryResult> {
 	const t0 = performance.now();
 	// Opening (and warming) the DB and compiling the wasm are independent: overlap them.
-	const [reader, module] = await Promise.all([getReader(req.source), getModule(req.wasmUrl)]);
+	const mountNames = Object.keys(req.mounts ?? {});
+	const [reader, module, ...mounted] = await Promise.all([
+		getReader(req.source),
+		getModule(req.wasmUrl),
+		...mountNames.map((name) => getReader(req.mounts![name], name))
+	]);
 	// A first query's stats include the open + warm-up requests, so its counts and
 	// time reflect everything the user actually waited for.
-	const before = cachedStatsBaseline.get(reader) ?? { requests: 0, bytes: 0 };
+	const readers = [reader, ...mounted];
+	// A page reloaded a moment ago may still have held a reader's on-disk store.
+	await Promise.all(readers.map((r) => r.attachDisk()));
+	const before = readers.map((r) => cachedStatsBaseline.get(r) ?? { requests: 0, bytes: 0, disk: 0 });
 
 	const stdout = new CollectorFd();
 	const stderr = new CollectorFd();
-	const dbFile = new LazyFile(reader);
+	const files = new Map<string, Inode>([['graph.db', new LazyFile(reader)]]);
+	mountNames.forEach((name, i) => files.set(name, new LazyFile(mounted[i])));
 	const fds: Fd[] = [
 		new OpenFile(new WasiFile(new Uint8Array(0))), // 0: stdin
 		stdout, // 1
 		stderr, // 2
-		new PreopenDirectory('/data', new Map<string, Inode>([['graph.db', dbFile]])) // 3: preopen
+		new PreopenDirectory('/data', files) // 3: preopen
 	];
 
 	const args = ['query', ...req.args, '/data/graph.db'];
@@ -138,10 +165,20 @@ async function runQuery(req: QueryRequest): Promise<QueryResult> {
 		else throw e;
 	}
 
-	cachedStatsBaseline.set(reader, { requests: reader.requestCount, bytes: reader.bytesFetched });
+	let requestCount = 0;
+	let bytesFetched = 0;
+	let diskHits = 0;
+	readers.forEach((r, i) => {
+		requestCount += r.requestCount - before[i].requests;
+		bytesFetched += r.bytesFetched - before[i].bytes;
+		diskHits += r.diskHits - before[i].disk;
+		cachedStatsBaseline.set(r, { requests: r.requestCount, bytes: r.bytesFetched, disk: r.diskHits });
+		r.flush();
+	});
 	const stats = {
-		requestCount: reader.requestCount - before.requests,
-		bytesFetched: reader.bytesFetched - before.bytes,
+		requestCount,
+		bytesFetched,
+		diskHits,
 		dbSize: reader.size,
 		elapsedMs: Math.round(performance.now() - t0)
 	};

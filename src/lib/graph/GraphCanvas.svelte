@@ -7,15 +7,20 @@
 	import {
 		heatmapModeColor,
 		discreteColor,
+		BACKBONE_COLOR,
 		colorForSegment,
 		darkTheme,
 		lightTheme,
+		baseThemeDark,
+		baseThemeLight,
+		baseFill,
 		type ColorMode
 	} from './colors';
 	import type { Transcript } from '../geneTrack';
 	import { trackEvent } from '../analytics';
 	import { pngWithText } from '../pngText';
 	import type { Mark, GenomicRange } from '../urlState';
+	import { vcfPassed, type VcfVariant } from '../reads/vcf';
 
 	interface RefCoord {
 		contig: string;
@@ -48,10 +53,27 @@
 		/** Flat-ended strands smoothed with a centripetal Catmull-Rom spline, and
 		 * links drawn as curves leaving/arriving along their nodes' direction. */
 		shape: boolean;
-		/** Reference coloured by position (a rainbow along it), the rest grey. */
+		/** Reference colored by position (a rainbow along it), the rest gray. */
 		rainbow: boolean;
 		/** Strand width follows carriage (haplotypes through the node). */
 		carriage: boolean;
+	}
+
+	/** A variant call drawn on the node it sits on. */
+	export interface CanvasCall {
+		key: string;
+		/** Displayed segment and how far along it (0–1) the call starts. */
+		seg: string;
+		frac: number;
+		/** Where the site ends, when it is more than a base or two long. */
+		end?: { seg: string; frac: number };
+		/** Both chromosomes carry a non-reference allele. */
+		hom: boolean;
+		label: string;
+		/** With several call sets side by side: the set's row above the node
+		 * (0 on it). `tint` is the call set's color, the dot's fill. */
+		lane?: number;
+		tint?: string;
 	}
 
 	// A clicked gene-track feature (an exon), surfaced to the inspector.
@@ -59,6 +81,8 @@
 	export interface CanvasApi {
 		/** Download the current view as a PNG, with `meta` embedded as text chunks. */
 		exportImage: (filename: string, meta?: Record<string, string>) => void;
+		/** The current view drawn at `scale` pixels per CSS pixel, on a canvas of its own. */
+		renderImage: (scale: number) => HTMLCanvasElement | null;
 		colorForSegment: (segId: string) => string;
 		/** Zoom so this stretch of reference fills the width. False when it can't
 		 * (no reference axis, or the range isn't on it). */
@@ -103,6 +127,7 @@
 		onHoverSegment,
 		skipBubbles = [],
 		activeSkipKey = null,
+		markSkipKey = null,
 		onHoverSkip,
 		onSelectSkip,
 		exitHighlightSegments = null,
@@ -116,13 +141,38 @@
 		bubbleLongestBySeg = null,
 		maxBubbleLongest = 0,
 		nodeLabels = null,
+		nodeBases = null,
 		flashSegment = null,
 		flashNonce = 0,
 		glowSegments = null,
 		glowGreenSegments = null,
+		selectedSegments = null,
 		marks = [],
+		sampleDepth = null,
+		sampleLinks = null,
+		sampleBaseline = 0,
+		sampleLinkCounts = false,
+		legend = null,
+		onLegendClose,
+		notes = null,
+		calls = [],
+		activeCallKey = null,
+		dimCallKeys = null,
+		hoverCallKey = null,
+		onHoverCall,
+		callHint,
+		onSelectCall,
+		refVariants = null,
+		refVariantRows = null,
+		pointCallKeys = null,
+		refVariantsLabel = 'VCF',
+		refVariantsColor = null,
+		refVariantColorOf = null,
+		activeRefVariantKey = null,
+		onSelectRefVariant,
 		onReady,
 		onViewRange,
+		onVisibleSegs,
 		showResetButton = true,
 		onViewMoved,
 		nodeTooltip
@@ -145,7 +195,7 @@
 		discoPath?: DiscoStep[] | null;
 		/** Cycling glow color for the current disco walk. */
 		discoColor?: string;
-		/** Multiple walks to spotlight at once, each in its own colour (haplotype
+		/** Multiple walks to spotlight at once, each in its own color (haplotype
 		 * comparison). When set, it supersedes the single `discoPath`/`discoColor`. */
 		discoPaths?: { path: DiscoStep[]; color: string }[] | null;
 		/** When true, dim the base graph so the spotlit walk pops. */
@@ -163,6 +213,8 @@
 		/** The skip bubble to draw emphasised (its key), or null. Everything else dims,
 		 * mirroring the node-bubble spotlight. */
 		activeSkipKey?: string | null;
+		/** The deletion arc under the pointer or selected: drawn bold, nothing else dimmed. */
+		markSkipKey?: string | null;
 		/** The skip bubble under the pointer changed (its key, or null). */
 		onHoverSkip?: (key: string | null) => void;
 		/** A skip bubble was clicked (or cleared); shown in the inspector. */
@@ -196,24 +248,85 @@
 		/** Displayed segment id → short label (R1/A1/…) to draw on the node, mirroring
 		 * the MSA window's simplified names. Null draws no such labels. */
 		nodeLabels?: Map<string, string> | null;
+		/** Displayed segment id → its bases, read left to right, for nodes short
+		 * enough to spell out above the strand. Null draws none. */
+		nodeBases?: Map<string, string> | null;
 		/** A displayed segment id to flash (a fading white glow), or null. */
 		flashSegment?: string | null;
 		/** Bumps on every flash request so re-flashing the same node re-triggers. */
 		flashNonce?: number;
 		/** Displayed segment ids to draw a persistent glow halo behind — nodes newly
 		 * pulled in by a context increase. The halo sits under the strand so the node
-		 * keeps its own colour. Null/empty draws none. */
+		 * keeps its own color. Null/empty draws none. */
 		glowSegments?: Set<string> | null;
 		/** Like {@link glowSegments} but a green halo — nodes that were shown as alt
 		 * before and now appear on the reference walk. */
 		glowGreenSegments?: Set<string> | null;
-		/** Hands the parent a small API (PNG export + the live node-fill colour, so the
-		 * MSA colour track can mirror exactly what the graph draws) once mounted. */
+		/** Displayed segment ids that are selected: a cyan halo that stays until the
+		 * selection changes (the same cyan the pileup marks its selected node with). */
+		selectedSegments?: Set<string> | null;
+		/** Hands the parent a small API (PNG export + the live node-fill color, so the
+		 * MSA color track can mirror exactly what the graph draws) once mounted. */
 		/** The stretch of reference in view (reference-based layouts only), reported
 		 * as the user pans and zooms; null when there's no reference axis. */
 		onViewRange?: (range: { contig: string; start: number; end: number } | null) => void;
+		/** The nodes with a point on screen, when the view changes; null when there are more than 200. */
+		onVisibleSegs?: (ids: string[] | null) => void;
 		/** Stretches of reference to highlight with a labelled band (`mark=` links). */
-		marks?: Mark[];
+		/** `quiet`: a plain dashed frame with a small label, no fill and no bar on
+		 * the axis (the stretch drawn unsimplified), not a mark the link asked for. */
+		marks?: (Mark & { quiet?: boolean })[];
+		/** Read depth of a sample along each displayed segment (equal bins along its
+		 * forward strand), drawn as a ribbon under the strand whose thickness follows
+		 * the depth. Null draws none.
+		 * `lowBins` is the part of that depth from reads with a low mapping quality,
+		 * drawn as a core of another color inside the ribbon. */
+		sampleDepth?: Map<string, { bins: Float32Array; low?: number; lowBins?: Float32Array }> | null;
+		/** `${from}>${to}` → reads that cross that link, drawn as the link's thickness. */
+		sampleLinks?: Map<string, number> | null;
+		/** The depth one full-thickness ribbon stands for (the sample's typical depth). */
+		sampleBaseline?: number;
+		/** Write the number of reads on each link that is a choice between alleles (a
+		 * deletion arc, a link onto or off the reference). Off: the ribbons alone. */
+		sampleLinkCounts?: boolean;
+		/** The key to the drawing, in its top right corner (so a PNG has it): what
+		 * node color says, the reference line, and the depth ribbons when there are any. */
+		legend?: { color: { caption: string; stops: string[] | null } | null; backbone: boolean; backboneLabel?: string; side?: 'left' | 'right'; depth: { typical: number; lowMapq: number } | null } | null;
+		/** Annotations: an arrow down onto a node, a deletion arc (by its skip key) or a
+		 * call (any of `keys`: call dots and band marks), with a few words over it.
+		 * `approx`: the node itself is not drawn, the arrow is on the nearest one that is (dashed). */
+		notes?: { kind: 'node' | 'del' | 'call'; seg?: string; skip?: string; keys?: string[]; text: string; approx?: boolean }[] | null;
+		/** A legend box's close button was pressed. */
+		onLegendClose?: (which: 'color' | 'depth') => void;
+		/** Variant calls to mark on their nodes. */
+		calls?: CanvasCall[];
+		activeCallKey?: string | null;
+		/** Calls and band variants (by key) a filter leaves out: drawn faint, still clickable. */
+		dimCallKeys?: ReadonlySet<string> | null;
+		/** A call to mark as under the pointer in another view. */
+		hoverCallKey?: string | null;
+		/** The call under the pointer here. */
+		onHoverCall?: (key: string | null) => void;
+		/** More to say in a call's tooltip. */
+		callHint?: (key: string) => string;
+		onSelectCall?: (key: string | null) => void;
+		/** Variants from a VCF, in reference coordinates: drawn in a band of their own
+		 * between the reference axis and the gene track. Null draws no band; empty
+		 * draws the band with nothing in it. */
+		refVariants?: VcfVariant[] | null;
+		/** The band's rows, top to bottom: one per call set (`set` null: every
+		 * variant in one row), each with its label and color. */
+		refVariantRows?: { set: number | null; label: string; color: string | null }[] | null;
+		/** Named at the band's left edge. */
+		/** Calls a link points at: each gets an arrow above its dot. */
+		pointCallKeys?: ReadonlySet<string> | null;
+		refVariantsLabel?: string;
+		/** The band's color: the call set's own, where callers are told apart by color. */
+		refVariantsColor?: string | null;
+		/** Each record's color, when the band holds several call sets. */
+		refVariantColorOf?: ((v: VcfVariant) => string) | null;
+		activeRefVariantKey?: string | null;
+		onSelectRefVariant?: (key: string | null) => void;
 		onReady?: (api: CanvasApi) => void;
 		/** Draw the reset-view button over the canvas's corner. Off when the parent
 		 * puts its own outside the canvas, so screenshots of the canvas stay clean. */
@@ -308,10 +421,15 @@
 	// the height above all of them, so the backbone never overlaps them. (This uses
 	// the space the one-sided layout keeps clear.)
 	const AXIS_BAND = 22;
-	const GENE_BAND = 84;
-	const GENE_ROW = 15;
-	const GENE_MAX_ROWS = 4;
+	// Kept thin: the graph needs the height more than the bands under it do.
+	const GENE_BAND = 38;
+	const GENE_ROW = 13;
+	const GENE_MAX_ROWS = 2;
 	const geneBand = $derived(showGenes && genes.length > 0 ? GENE_BAND : 0);
+	// A VCF's variants, just above the gene track: on the same reference axis.
+	const VCF_BAND = 17;
+	const vcfRows = $derived(refVariantRows?.length ? refVariantRows : [{ set: null, label: refVariantsLabel, color: refVariantsColor }]);
+	const vcfBand = $derived(refVariants && refCoords && refCoords.size > 0 ? VCF_BAND * vcfRows.length : 0);
 
 	let canvasEl: HTMLCanvasElement | undefined = $state();
 	let containerEl: HTMLDivElement | undefined = $state();
@@ -327,13 +445,22 @@
 	// Render the current view to a PNG at a higher pixel ratio (for figures), then
 	// restore the on-screen render. Both draws are synchronous, so the user never
 	// sees the high-res frame — the browser only paints the restored one.
-	function exportImage(filename: string, meta: Record<string, string> = {}) {
-		if (!canvasEl) return;
-		exportScale = 4;
+	function renderImage(scale: number): HTMLCanvasElement | null {
+		if (!canvasEl) return null;
+		exportScale = scale;
 		draw();
-		const dataUrl = canvasEl.toDataURL('image/png');
+		const out = document.createElement('canvas');
+		out.width = canvasEl.width;
+		out.height = canvasEl.height;
+		out.getContext('2d')?.drawImage(canvasEl, 0, 0);
 		exportScale = null;
 		draw();
+		return out;
+	}
+	function exportImage(filename: string, meta: Record<string, string> = {}) {
+		const img = renderImage(4);
+		if (!img) return;
+		const dataUrl = img.toDataURL('image/png');
 		// The PNG carries the link that reproduces it (see pngText.ts).
 		const bin = atob(dataUrl.slice(dataUrl.indexOf(',') + 1));
 		const png = pngWithText(Uint8Array.from(bin, (c) => c.charCodeAt(0)), meta);
@@ -371,6 +498,12 @@
 	}
 
 	function isSettled(): boolean {
+		// Polled by the page's ready check, on a timer: catch a height change that no
+		// resize event has reported.
+		if (canvasEl && !uniformZoom && !yManual && fitHeight > 0 && Math.abs(canvasEl.clientHeight - fitHeight) > 2) {
+			draw();
+			return false;
+		}
 		return !yFitTimer && !refitPending && flashRaf === 0 && performance.now() >= yAnimEnd;
 	}
 
@@ -402,6 +535,8 @@
 	let yManual = false;
 	/** World x-range the vertical fit was last computed for. */
 	let fittedWindow: [number, number] = [0, 0];
+	/** Canvas height the current vertical fit was made for. */
+	let fitHeight = 0;
 	let yFitTimer: ReturnType<typeof setTimeout> | null = null;
 	let yAnim = 0;
 	/** When the running vertical ease finishes (performance.now() time), for isSettled. */
@@ -485,8 +620,11 @@
 	}
 	let msaLabelHits: MsaLabelHit[] = [];
 	// Flip the tooltip above the cursor near the bottom of the stage (the gene
-	// track lives there, and a tooltip below would clip against the frame).
-	const tooltipAbove = $derived(hoverPos.y > 360);
+	// track and the call rows live there, and a tooltip below would clip against
+	// the frame), and to the left of it near the right edge. The stage can be
+	// short (the pileup takes most of the height), so this goes by its own size.
+	const tooltipAbove = $derived(hoverPos.y > Math.min(360, (canvasEl?.clientHeight ?? 400) - 44));
+	const tooltipLeft = $derived(hoverPos.x > (canvasEl?.clientWidth ?? 800) - 340);
 
 	function setHovered(segId: string | null) {
 		if (segId !== hoveredSegment) onHoverSegment?.(segId);
@@ -502,7 +640,7 @@
 		const length = layout.segmentLengths.get(segId);
 		const coord = refCoords?.get(segId);
 		const coordStr = coord
-			? ` · ${coord.contig}:${coord.start.toLocaleString()}–${coord.end.toLocaleString()}`
+			? ` · ${coord.contig}:${(coord.start + 1).toLocaleString()}–${coord.end.toLocaleString()}`
 			: '';
 		hoverLabel = `${segId} — ${(length ?? 0).toLocaleString()} bp${coordStr}`;
 	}
@@ -587,7 +725,7 @@
 		// only reserved when there are reference coordinates to draw (the
 		// playground graphs have none), and the gene band only when there are genes.
 		const axisBand = refCoords && refCoords.size > 0 ? AXIS_BAND : 0;
-		const fitH = Math.max(1, height - axisBand - geneBand);
+		const fitH = Math.max(1, height - axisBand - geneBand - vcfBand);
 
 		// Reference-free: one scale fits both axes, and the whole transform (x, y, k)
 		// comes straight from d3-zoom — no separate vertical fit to track.
@@ -643,23 +781,50 @@
 			minY = Math.min(minY, node.y, base);
 			maxY = Math.max(maxY, node.y, base);
 		}
+		if (!Number.isFinite(minY)) {
+			// Zoomed in between the points of a long strand: fit the strands that pass
+			// through the window, so the axis doesn't keep a fit made for another height.
+			for (const chain of layout.chains) {
+				let lo = Infinity,
+					hi = -Infinity;
+				for (const id of chain.nodeIds) {
+					const n = layout.nodesById.get(id);
+					if (!n) continue;
+					lo = Math.min(lo, n.x);
+					hi = Math.max(hi, n.x);
+				}
+				if (hi < x0 || lo > x1) continue;
+				for (const id of chain.nodeIds) {
+					const n = layout.nodesById.get(id);
+					if (!n) continue;
+					const base = n.componentBaselineY ?? n.y;
+					minY = Math.min(minY, n.y, base);
+					maxY = Math.max(maxY, n.y, base);
+				}
+			}
+		}
 		if (!Number.isFinite(minY)) return null;
 		const height = canvasEl.clientHeight || 1;
 		const axisBand = refCoords && refCoords.size > 0 ? AXIS_BAND : 0;
-		const fitH = Math.max(1, height - axisBand - geneBand);
+		const fitH = Math.max(1, height - axisBand - geneBand - vcfBand);
 		const cap = Math.min(8, Number.isFinite(minRowHeight) ? MAX_ROW_PX / minRowHeight : 8);
-		const fill = (fitH * 0.9) / Math.max(1e-6, maxY - minY);
+		// Room above the topmost node for what is drawn around it (a thick depth
+		// ribbon, base tiles, a length label): a share of the height is too little
+		// in a short view, where the top of a tall stack was cut off.
+		const topPad = Math.max(fitH * 0.05, Math.min(26, fitH * 0.2));
+		const fill = (fitH * 0.95 - topPad) / Math.max(1e-6, maxY - minY);
 		const scale = Math.min(fill, cap);
-		// Same framing as the full fit: centred when the content fills the frame.
+		// Same framing as the full fit: centered when the content fills the frame.
 		// When the row cap leaves it short, it keeps the full fit's bottom margin
 		// instead of floating up to the middle, so the axis stays where it was.
-		const pan = scale < fill ? fitH * 0.95 - maxY * scale : fitH / 2 - ((minY + maxY) / 2) * scale;
+		const pan = scale < fill ? fitH * 0.95 - maxY * scale : topPad - minY * scale;
 		return { scale, pan };
 	}
 
 	/** Re-fit y to the visible x-range, easing into it (animate) or at once. */
 	function fitVerticalToWindow(animate: boolean) {
 		const target = verticalFitForWindow();
+		fitHeight = canvasEl?.clientHeight ?? 0;
 		fittedWindow = visibleWindow();
 		if (!target) return;
 		cancelAnimationFrame(yAnim);
@@ -741,6 +906,19 @@
 			canvasEl.height = height * dpr;
 		}
 
+		// The vertical fit belongs to one canvas height. A panel opening under the
+		// graph changes it, and the ResizeObserver that normally re-fits only runs
+		// when the page is being rendered, which a background tab or a hidden pane
+		// isn't. So a draw at a new height re-fits here.
+		if (!uniformZoom && !yManual && fitHeight > 0 && Math.abs(height - fitHeight) > 2 && height > 1) {
+			const target = verticalFitForWindow();
+			if (target) {
+				baseScaleY = target.scale;
+				panY = target.pan;
+				fittedWindow = visibleWindow();
+			}
+			fitHeight = height;
+		}
 		ctx.save();
 		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 		ctx.clearRect(0, 0, width, height);
@@ -771,6 +949,8 @@
 		const hl = highlightSegments && highlightSegments.size > 0 ? highlightSegments : null;
 		const anyHighlight = hl != null || activeSkipKey != null;
 		skipHits = [];
+		const linkCountLabels: { x: number; y: number; n: number }[] = [];
+		const ribbonColor = lightMode ? '#0891b2' : '#22d3ee';
 		ctx.strokeStyle = theme.structuralLink;
 		for (const link of layout.structuralLinkPaths) {
 			const a = layout.nodesById.get(link.fromNode);
@@ -778,7 +958,7 @@
 			if (!a || !b) continue;
 			const onBackbone =
 				!layout.assembly && layout.backboneSegIds.has(link.from) && layout.backboneSegIds.has(link.to);
-			// The reference's own link between two neighbouring reference nodes runs
+			// The reference's own link between two neighboring reference nodes runs
 			// along the axis (straight across the small gap between them), not as a bow.
 			const alongAxis = onBackbone && (layout.axisLinks?.has(`${link.from}>${link.to}`) ?? false);
 			const isDeletionSkip = onBackbone && !alongAxis;
@@ -787,7 +967,7 @@
 			// An edge belonging to the spotlit bubble — either internal to it, or the
 			// link that attaches it to a reference node (only one end is a member). We
 			// don't dim these, so the whole bubble reads as one connected unit; they keep
-			// their normal link colour (not the node highlight) so it stays understated.
+			// their normal link color (not the node highlight) so it stays understated.
 			const inBubble = hl != null && (hl.has(link.from) || hl.has(link.to));
 			const ax = toScreenX(a.x);
 			const ay = toScreenY(a.y);
@@ -802,8 +982,9 @@
 				if (anyHighlight && !inBubble) ctx.globalAlpha = 0.15;
 			} else if (isDeletionSkip) {
 				const { dir, peakY, run, x1, x2 } = traceSkipBow(ctx, ax, ay, bx, by);
-				ctx.lineWidth = skipActive ? 3 : 1.5;
-				if (skipActive) ctx.strokeStyle = theme.bubbleHighlight;
+				const skipMarked = skip != null && skip.key === markSkipKey;
+				ctx.lineWidth = skipActive || skipMarked ? 3 : 1.5;
+				if (skipActive || skipMarked) ctx.strokeStyle = theme.bubbleHighlight;
 				else if (anyHighlight) ctx.globalAlpha = 0.15;
 				// Record a sampled polyline of the bow so the pointer can hit-test it:
 				// both shoulders sampled, the flat top left as one long segment (the hit
@@ -849,6 +1030,32 @@
 				if (anyHighlight && !inBubble) ctx.globalAlpha = 0.15;
 			}
 			ctx.stroke();
+			// Reads of the sample that cross this link: the same curve again, as thick
+			// as that many reads. A link no read crosses stays the hairline it was.
+			const crossing = sampleLinks?.get(`${link.from}>${link.to}`) ?? 0;
+			// (Not the link between two neighboring reference nodes: their own ribbons
+			// already meet there.)
+			const adjacent = isDeletionSkip && Math.abs(bx - ax) <= 14;
+			if (crossing > 0 && sampleBaseline > 0 && !adjacent) {
+				ctx.globalAlpha = anyHighlight && !inBubble && !skipActive ? 0.12 : RIBBON_ALPHA * 0.8;
+				ctx.strokeStyle = ribbonColor;
+				ctx.lineWidth = Math.max(1.5, ribbonWidth(crossing));
+				ctx.lineCap = 'butt';
+				ctx.setLineDash([]);
+				ctx.stroke();
+				// Count labels, when asked for, only where a link is a choice between
+				// alleles: a deletion arc, or a link onto or off the reference.
+				if (sampleLinkCounts && (isDeletionSkip || !layout.backboneSegIds.has(link.from) || !layout.backboneSegIds.has(link.to))) {
+					const m = layout.nodesById.get(link.bendNode);
+					const mx = isDeletionSkip || !m ? (ax + bx) / 2 : 0.25 * ax + 0.5 * toScreenX(m.x) + 0.25 * bx;
+					const my = isDeletionSkip
+						? Math.min(ay, by) - skipBowHeight(ax, bx)
+						: !m
+							? (ay + by) / 2
+							: 0.25 * ay + 0.5 * toScreenY(m.y) + 0.25 * by;
+					linkCountLabels.push({ x: mx, y: my, n: crossing });
+				}
+			}
 			ctx.restore();
 		}
 
@@ -880,19 +1087,19 @@
 
 		// Glow halos for nodes newly pulled in by a context increase. Drawn UNDER the
 		// strands (before the strand loop) so the halo surrounds each node while its own
-		// colour still reads on top. Green = a node that was alt before and is now on the
+		// color still reads on top. Green = a node that was alt before and is now on the
 		// reference walk; neutral = any other newly-fetched node.
-		if ((glowSegments && glowSegments.size) || (glowGreenSegments && glowGreenSegments.size)) {
+		if ((glowSegments && glowSegments.size) || (glowGreenSegments && glowGreenSegments.size) || (selectedSegments && selectedSegments.size)) {
 			ctx.save();
 			ctx.lineJoin = 'round';
 			ctx.lineCap = 'round';
 			ctx.globalAlpha = 1;
-			const halo = (set: Set<string> | null, color: string) => {
+			const halo = (set: Set<string> | null, color: string, extra = 6) => {
 				if (!set) return;
 				ctx.shadowColor = color;
 				ctx.shadowBlur = 18;
 				ctx.strokeStyle = color;
-				ctx.lineWidth = strokeWidth + 6;
+				ctx.lineWidth = strokeWidth + extra;
 				for (const segId of set) {
 					const chain = chainBySeg.get(segId);
 					if (!chain) continue;
@@ -912,6 +1119,36 @@
 			halo(glowGreenSegments, 'rgba(74, 222, 128, 0.9)');
 			halo(glowSegments, 'rgba(226, 235, 255, 0.85)');
 			halo(glowSegments, 'rgba(226, 235, 255, 0.85)');
+			const selHalo = lightMode ? 'rgba(8, 145, 178, 0.95)' : 'rgba(103, 232, 249, 0.95)';
+			halo(selectedSegments, selHalo, 8);
+			halo(selectedSegments, selHalo, 8);
+			ctx.restore();
+		}
+
+		// The sample's read depth: a ribbon under each strand, as thick as the depth
+		// there, so the reads show as a flow through the graph and a node no read
+		// touches has none.
+		if (sampleDepth && sampleDepth.size > 0 && sampleBaseline > 0) {
+			ctx.save();
+			ctx.fillStyle = ribbonColor;
+			for (const chain of layout.chains) {
+				const d = sampleDepth.get(chain.segId);
+				if (!d) continue;
+				const pts = chainScreenPts(chain.segId);
+				if (!pts) continue;
+				const inHl = hl ? hl.has(chain.segId) : activeSkipKey == null;
+				ctx.globalAlpha = inHl ? RIBBON_ALPHA : 0.1;
+				drawDepthRibbon(ctx, pts, d.bins);
+				// Reads the aligner could not place with confidence: a core inside the
+				// ribbon, so a stretch held up only by guesses looks different from one
+				// with real support.
+				if (d.lowBins && (d.low ?? 0) > 0.02 * sampleBaseline) {
+					ctx.fillStyle = LOW_MAPQ_COLOR;
+					ctx.globalAlpha = inHl ? 0.6 : 0.12;
+					drawDepthRibbon(ctx, pts, d.lowBins);
+					ctx.fillStyle = ribbonColor;
+				}
+			}
 			ctx.restore();
 		}
 
@@ -968,9 +1205,458 @@
 		drawRefCoordLabels(ctx, width, height);
 		drawMarkLabels(ctx, markAnchors, width);
 		reportViewRange(width);
+		reportVisibleSegs(width, height);
 		drawGeneTrack(ctx, width, height);
+		drawRefVariants(ctx, width, height);
 		drawFlash(ctx);
 		drawMsaLabels(ctx);
+		drawNodeBases(ctx, width, height);
+		drawLinkCounts(ctx, linkCountLabels, width, height);
+		drawCalls(ctx);
+		drawNotes(ctx, width);
+		drawLegend(ctx, width);
+	}
+
+	// Annotations: an amber arrow onto each thing, its words over the arrow's tail.
+	function drawNotes(ctx: CanvasRenderingContext2D, width: number) {
+		if (!notes?.length) return;
+		ctx.save();
+		// Labels already placed: a later one steps down a line rather than cover one.
+		const placed: { x0: number; x1: number; y: number }[] = [];
+		for (const n of notes) {
+			let at: { x: number; y: number } | null = null;
+			if (n.kind === 'node' && n.seg) {
+				const pts = chainScreenPts(n.seg);
+				if (pts?.length) {
+					const p = alongPts(pts, 0.5);
+					at = { x: p.x, y: p.y - 7 };
+				}
+			} else if (n.kind === 'del' && n.skip) {
+				const hit = skipHits.find((h) => h.skip.key === n.skip);
+				if (hit) {
+					const top = hit.pts.reduce((a, b) => (b.y < a.y ? b : a));
+					const xs = hit.pts.map((p) => p.x);
+					at = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: top.y - 4 };
+				}
+			} else if (n.kind === 'call' && n.keys) {
+				const dot = callHits.find((h) => n.keys!.includes(h.key));
+				const band = dot ? null : refVariantHits.find((h) => n.keys!.includes(h.key));
+				if (dot) at = { x: dot.x, y: dot.y - 8 };
+				else if (band) at = { x: (band.x0 + band.x1) / 2, y: band.y0 - 2 };
+			}
+			if (!at || at.x < 0 || at.x > width) continue;
+			const tail = Math.max(4, at.y - 24);
+			ctx.strokeStyle = '#f59e0b';
+			ctx.fillStyle = '#f59e0b';
+			ctx.lineWidth = 2.5;
+			ctx.lineCap = 'round';
+			ctx.setLineDash(n.approx ? [3, 4] : []);
+			ctx.beginPath();
+			ctx.moveTo(at.x, tail);
+			ctx.lineTo(at.x, at.y - 7);
+			ctx.stroke();
+			ctx.setLineDash([]);
+			ctx.beginPath();
+			ctx.moveTo(at.x, at.y);
+			ctx.lineTo(at.x - 6, at.y - 9);
+			ctx.lineTo(at.x + 6, at.y - 9);
+			ctx.closePath();
+			ctx.fill();
+			if (n.text) {
+				ctx.font = '600 11px ui-sans-serif, system-ui, sans-serif';
+				ctx.textBaseline = 'middle';
+				const tw = ctx.measureText(n.text).width;
+				// Beside the arrow's tail, flipped to its left near the right edge.
+				const left = at.x + 8 + tw + 6 > width;
+				const tx = left ? at.x - 8 - tw : at.x + 8;
+				let ty = tail + 7;
+				while (placed.some((r) => Math.abs(r.y - ty) < 16 && tx - 3 < r.x1 && tx + tw + 3 > r.x0)) ty += 16;
+				placed.push({ x0: tx - 3, x1: tx + tw + 3, y: ty });
+				ctx.globalAlpha = 0.9;
+				ctx.fillStyle = lightMode ? '#ffffff' : '#12151c';
+				ctx.fillRect(tx - 3, ty - 8, tw + 6, 16);
+				ctx.globalAlpha = 1;
+				ctx.fillStyle = lightMode ? '#92400e' : '#fcd34d';
+				ctx.textAlign = 'left';
+				ctx.fillText(n.text, tx, ty + 0.5);
+			}
+		}
+		ctx.restore();
+	}
+
+	// The legends, each in a box of its own in the top right corner: what node color
+	// says (with the reference line), and under it the read depth ribbons. Their
+	// sizes are known ahead, for placing each one's close button over the canvas.
+	const LEGEND_W = 204;
+	const colorLegendH = $derived(legend?.color ? 10 + (1 + (legend.backbone ? 1 : 0)) * 15 : 0);
+	const depthLegendH = $derived(legend?.depth ? 10 + 3 * 15 : 0);
+	const depthLegendY = $derived(8 + (colorLegendH ? colorLegendH + 6 : 0));
+	function drawLegend(ctx: CanvasRenderingContext2D, width: number) {
+		if (!legend) return;
+		const lx = legend.side === 'left' ? 8 : width - LEGEND_W - 8;
+		const ink = lightMode ? '#374151' : '#cbd5e1';
+		const sx = lx + 8;
+		const sw = 34;
+		let y = 0;
+		const box = (top: number, h: number) => {
+			ctx.globalAlpha = 0.9;
+			ctx.fillStyle = lightMode ? '#ffffff' : '#12151c';
+			ctx.beginPath();
+			ctx.roundRect(lx, top, LEGEND_W, h, 6);
+			ctx.fill();
+			ctx.globalAlpha = 1;
+			ctx.strokeStyle = lightMode ? '#d1d5db' : 'rgba(148, 163, 184, 0.4)';
+			ctx.lineWidth = 1;
+			ctx.stroke();
+			y = top + 13;
+		};
+		const label = (text: string) => {
+			ctx.fillStyle = ink;
+			ctx.fillText(text, sx + sw + 8, y + 0.5);
+			y += 15;
+		};
+		ctx.save();
+		ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
+		ctx.textAlign = 'left';
+		ctx.textBaseline = 'middle';
+		if (legend.color) {
+			box(8, colorLegendH);
+			// Node color: the ramp of a heatmap mode, or a few hues for a per-item mode.
+			const stops = legend.color.stops ?? [0, 1, 2, 3, 4].map((i) => discreteColor(i));
+			stops.forEach((c, i) => {
+				ctx.fillStyle = c;
+				ctx.fillRect(sx + (i * sw) / stops.length, y - 3, sw / stops.length + 0.5, 6);
+			});
+			label(legend.color.caption + (legend.color.stops ? ' →' : ''));
+			if (legend.backbone) {
+				ctx.fillStyle = lightMode ? '#111827' : BACKBONE_COLOR;
+				ctx.fillRect(sx, y - 1.5, sw, 3);
+				label(legend.backboneLabel ?? 'reference');
+			}
+		}
+		if (legend.depth) {
+			box(depthLegendY, depthLegendH);
+			const ribbon = (h: number, low: number) => {
+				ctx.globalAlpha = RIBBON_ALPHA;
+				ctx.fillStyle = lightMode ? '#0891b2' : '#22d3ee';
+				ctx.fillRect(sx, y - h / 2, sw, h);
+				ctx.globalAlpha = 0.8;
+				if (low > 0) {
+					ctx.fillStyle = LOW_MAPQ_COLOR;
+					ctx.fillRect(sx, y - low / 2, sw, low);
+				}
+				ctx.globalAlpha = 1;
+				ctx.fillStyle = '#6b7280';
+				ctx.fillRect(sx, y - 1, sw, 2);
+			};
+			ribbon(11, 0);
+			label(`${Math.round(legend.depth.typical).toLocaleString()}× read depth (typical)`);
+			ribbon(5.5, 0);
+			label('half of it');
+			ribbon(11, 6);
+			label(`reads below MAPQ ${legend.depth.lowMapq}`);
+		}
+		ctx.restore();
+	}
+
+	// ---- a sample's reads and calls, drawn on the graph --------------------------
+	const RIBBON_ALPHA = 0.42;
+	/** Depth from reads below the low mapping-quality cut-off. */
+	const LOW_MAPQ_COLOR = '#fb923c';
+	/** Ribbon thickness in px at the sample's typical depth. */
+	const RIBBON_FULL_PX = 20;
+	/** Depth (or reads across a link) → ribbon thickness, capped at 3× typical. */
+	function ribbonWidth(depth: number): number {
+		if (sampleBaseline <= 0 || depth <= 0) return 0;
+		return RIBBON_FULL_PX * Math.min(3, depth / sampleBaseline);
+	}
+	/** How high traceSkipBow lifts a deletion arc of this screen span. */
+	function skipBowHeight(ax: number, bx: number): number {
+		return Math.min(64, Math.max(16, Math.abs(bx - ax) * 0.22));
+	}
+
+	/** Point and unit tangent a fraction of the way along a polyline (by vertex
+	 * index: a strand's vertices are evenly spaced along its sequence). */
+	function alongPts(pts: { x: number; y: number }[], frac: number): { x: number; y: number; tx: number; ty: number } {
+		if (pts.length === 1) return { x: pts[0].x, y: pts[0].y, tx: 1, ty: 0 };
+		const f = Math.min(1, Math.max(0, frac)) * (pts.length - 1);
+		const i = Math.min(pts.length - 2, Math.floor(f));
+		const a = pts[i];
+		const b = pts[i + 1];
+		const t = f - i;
+		const dx = b.x - a.x;
+		const dy = b.y - a.y;
+		const m = Math.hypot(dx, dy) || 1;
+		return { x: a.x + dx * t, y: a.y + dy * t, tx: dx / m, ty: dy / m };
+	}
+
+	/** The curve `traceSmooth` draws through a strand's vertices, as a polyline
+	 * with the same number of points per vertex, so a fraction along it by index
+	 * is still a fraction along the sequence. */
+	function smoothPts(pts: { x: number; y: number }[], per = 8): { x: number; y: number }[] {
+		const n = pts.length;
+		if (n < 3) return pts;
+		const mid = (a: { x: number; y: number }, b: { x: number; y: number }) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+		const out = [pts[0]];
+		for (let i = 1; i <= n - 2; i++) {
+			const a = i === 1 ? pts[0] : mid(pts[i - 1], pts[i]);
+			const c = pts[i];
+			const b = i === n - 2 ? pts[n - 1] : mid(pts[i], pts[i + 1]);
+			for (let k = 1; k <= per; k++) {
+				const t = k / per;
+				const u = 1 - t;
+				out.push({ x: u * u * a.x + 2 * u * t * c.x + t * t * b.x, y: u * u * a.y + 2 * u * t * c.y + t * t * b.y });
+			}
+		}
+		return out;
+	}
+
+	function drawDepthRibbon(ctx: CanvasRenderingContext2D, rawPts: { x: number; y: number }[], bins: Float32Array) {
+		const n = bins.length;
+		// Along the curve the strand itself is drawn on, not its straight-sided
+		// skeleton: round a bend the ribbon stays centered on the strand.
+		const pts = asm?.shape ? rawPts : smoothPts(rawPts);
+		if (pts.length === 1) {
+			const r = ribbonWidth(bins[0]) / 2;
+			if (r <= 0) return;
+			ctx.beginPath();
+			ctx.arc(pts[0].x, pts[0].y, Math.max(r, strokeWidth / 2 + 1), 0, Math.PI * 2);
+			ctx.fill();
+			return;
+		}
+		// Sample finely enough to follow both the depth bins and the strand's bends,
+		// but no finer than a couple of pixels.
+		let lenPx = 0;
+		for (let i = 1; i < pts.length; i++) lenPx += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+		const samples = Math.max(2, Math.min(Math.max(n, pts.length) * 2, Math.ceil(lenPx / 2) + 1, 4000));
+		const left: { x: number; y: number }[] = [];
+		const right: { x: number; y: number }[] = [];
+		let any = false;
+		for (let k = 0; k < samples; k++) {
+			const f = k / (samples - 1);
+			// Mean depth over the bins this sample stands for (several, when zoomed out).
+			const b0 = Math.min(n - 1, Math.floor((Math.max(0, k - 0.5) / (samples - 1)) * n));
+			const b1 = Math.min(n - 1, Math.floor((Math.min(samples - 1, k + 0.5) / (samples - 1)) * n));
+			let sum = 0;
+			for (let b = b0; b <= b1; b++) sum += bins[b];
+			const w = ribbonWidth(sum / (b1 - b0 + 1));
+			if (w > 0) any = true;
+			const p = alongPts(pts, f);
+			const half = w / 2;
+			left.push({ x: p.x - p.ty * half, y: p.y + p.tx * half });
+			right.push({ x: p.x + p.ty * half, y: p.y - p.tx * half });
+		}
+		if (!any) return;
+		ctx.beginPath();
+		ctx.moveTo(left[0].x, left[0].y);
+		for (let k = 1; k < left.length; k++) ctx.lineTo(left[k].x, left[k].y);
+		for (let k = right.length - 1; k >= 0; k--) ctx.lineTo(right[k].x, right[k].y);
+		ctx.closePath();
+		ctx.fill();
+	}
+
+	function drawLinkCounts(
+		ctx: CanvasRenderingContext2D,
+		labels: { x: number; y: number; n: number }[],
+		width: number,
+		height: number
+	) {
+		const shown = labels.filter((l) => l.x > 0 && l.x < width && l.y > 0 && l.y < height);
+		// A crowd of counts says nothing; they appear once few enough are in view.
+		if (shown.length === 0 || shown.length > 60) return;
+		ctx.save();
+		ctx.font = '600 10px ui-sans-serif, system-ui, sans-serif';
+		ctx.textAlign = 'center';
+		ctx.textBaseline = 'middle';
+		const boxes: { x0: number; x1: number; y: number }[] = [];
+		for (const l of shown.sort((a, b) => b.n - a.n)) {
+			const text = String(l.n);
+			const w = ctx.measureText(text).width + 8;
+			if (boxes.some((b) => Math.abs(b.y - l.y) < 13 && l.x - w / 2 < b.x1 && l.x + w / 2 > b.x0)) continue;
+			boxes.push({ x0: l.x - w / 2, x1: l.x + w / 2, y: l.y });
+			ctx.fillStyle = lightMode ? '#0e7490' : '#083344';
+			ctx.beginPath();
+			ctx.roundRect(l.x - w / 2, l.y - 7, w, 14, 7);
+			ctx.fill();
+			ctx.fillStyle = lightMode ? '#ffffff' : '#a5f3fc';
+			ctx.fillText(text, l.x, l.y + 0.5);
+		}
+		ctx.restore();
+	}
+
+	interface CallHit {
+		x: number;
+		y: number;
+		key: string;
+		label: string;
+	}
+	let callHits: CallHit[] = [];
+	/** A call with no call set color (a calls table): plain gray. */
+	const CALL_PLAIN = '#a3a3a3';
+
+	// Each call is a dot on the node it was called on, at its offset: filled when
+	// both chromosomes carry it, half-filled when one does. Calls closer than a
+	// dot's width merge into a pill with their count.
+	function drawCalls(ctx: CanvasRenderingContext2D) {
+		callHits = [];
+		if (calls.length === 0) return;
+		const R = 4.5;
+		const placed: { x: number; y: number; c: CanvasCall }[] = [];
+		ctx.save();
+		ctx.lineCap = 'round';
+		for (const c of calls) {
+			// Along the curve the strand is drawn on, not the straight lines between
+			// its vertices: on a bend, and more so with the height zoomed, those lie
+			// off the strand and the dot would float beside it.
+			const onCurve = (q: { x: number; y: number }[]) => (asm?.shape ? q : smoothPts(q));
+			const raw = chainScreenPts(c.seg);
+			if (!raw) continue;
+			const pts = onCurve(raw);
+			const p = alongPts(pts, c.frac);
+			// Over a node's base tags, not on them (under, at the top of the view).
+			let y = p.y - (c.lane ?? 0) * (R * 2 + 3);
+			for (const b of baseTagBoxes)
+				if (p.x > b.x0 - R && p.x < b.x1 + R && y > b.y0 - R - 1 && y < b.y1 + R) y = b.y0 - R - 2 >= R + 1 ? b.y0 - R - 2 : b.y1 + R + 2;
+			placed.push({ x: p.x, y, c });
+			// The stretch of reference the site covers: a bracket under it, from the
+			// dot at its start. The alleles differ somewhere in there, not at the dot.
+			const endRaw = c.end ? chainScreenPts(c.end.seg) : null;
+			const endPts = endRaw ? onCurve(endRaw) : null;
+			if (!c.end || !endPts) continue;
+			const q = alongPts(endPts, c.end.frac);
+			if (Math.hypot(q.x - p.x, q.y - p.y) < R * 2) continue;
+			const isActive = c.key === activeCallKey;
+			const drop = 11;
+			ctx.strokeStyle = c.tint ?? CALL_PLAIN;
+			ctx.globalAlpha = (isActive ? 1 : 0.75) * (dimCallKeys?.has(c.key) ? 0.3 : 1);
+			ctx.lineWidth = isActive ? 3 : 2;
+			ctx.beginPath();
+			ctx.moveTo(p.x, p.y + R);
+			ctx.lineTo(p.x, p.y + drop);
+			ctx.lineTo(q.x, q.y + drop);
+			ctx.lineTo(q.x, q.y + R);
+			ctx.stroke();
+		}
+		ctx.restore();
+		placed.sort((a, b) => a.x - b.x);
+		ctx.save();
+		ctx.lineWidth = 1.5;
+		let i = 0;
+		while (i < placed.length) {
+			let j = i + 1;
+			const active = () => placed.slice(i, j).find((p) => p.c.key === activeCallKey);
+			while (
+				j < placed.length &&
+				Math.hypot(placed[j].x - placed[j - 1].x, placed[j].y - placed[j - 1].y) < R * 2 + 1 &&
+				placed[j].c.key !== activeCallKey &&
+				!active()
+			)
+				j++;
+			const group = placed.slice(i, j);
+			const x = (group[0].x + group[group.length - 1].x) / 2;
+			const y = group.reduce((s, g) => s + g.y, 0) / group.length;
+			// The call set's color; a pill of calls from several sets is gray.
+			const tints = new Set(group.map((g) => g.c.tint ?? CALL_PLAIN));
+			const color = tints.size === 1 ? [...tints][0] : CALL_PLAIN;
+			const ring = lightMode ? '#0b0d12' : '#0b0d12';
+			if (group.length === 1) {
+				const c = group[0].c;
+				const isActive = c.key === activeCallKey;
+				const isHot = c.key === hoverCallKey;
+				const r = isActive || isHot ? R + 2 : R;
+				if (isHot) {
+					// Under the pointer (here or in the pileup): a glow, plain even on the selected call.
+					ctx.save();
+					ctx.shadowColor = '#7dd3fc';
+					ctx.shadowBlur = 12;
+					ctx.beginPath();
+					ctx.arc(x, y, r + 4, 0, Math.PI * 2);
+					ctx.strokeStyle = '#7dd3fc';
+					ctx.lineWidth = 3;
+					ctx.stroke();
+					ctx.restore();
+					ctx.lineWidth = 1.5;
+				}
+				ctx.globalAlpha = dimCallKeys?.has(c.key) && !isActive ? 0.3 : 1;
+				ctx.beginPath();
+				ctx.arc(x, y, r, 0, Math.PI * 2);
+				ctx.fillStyle = lightMode ? '#ffffff' : '#0b0d12';
+				ctx.fill();
+				ctx.beginPath();
+				// Hom: the whole disc. Het: the left half.
+				if (c.hom) ctx.arc(x, y, r, 0, Math.PI * 2);
+				else {
+					ctx.arc(x, y, r, Math.PI / 2, (Math.PI * 3) / 2);
+					ctx.closePath();
+				}
+				ctx.fillStyle = color;
+				ctx.fill();
+				ctx.beginPath();
+				ctx.arc(x, y, r, 0, Math.PI * 2);
+				ctx.strokeStyle = isActive ? (lightMode ? '#111827' : '#ffffff') : color;
+				ctx.lineWidth = isActive ? 2.5 : 1.5;
+				ctx.stroke();
+				ctx.globalAlpha = 1;
+				callHits.push({ x, y, key: c.key, label: c.label });
+			} else {
+				const text = String(group.length);
+				ctx.font = '700 9px ui-sans-serif, system-ui, sans-serif';
+				const w = Math.max(R * 2 + 2, ctx.measureText(text).width + 8);
+				ctx.beginPath();
+				ctx.roundRect(x - w / 2, y - R - 1, w, R * 2 + 2, R + 1);
+				ctx.fillStyle = color;
+				ctx.fill();
+				ctx.strokeStyle = ring;
+				ctx.lineWidth = 1;
+				ctx.stroke();
+				ctx.fillStyle = '#0b0d12';
+				ctx.textAlign = 'center';
+				ctx.textBaseline = 'middle';
+				ctx.fillText(text, x, y + 0.5);
+				// A click on a pill picks its first call; zooming in separates them.
+				callHits.push({
+					x,
+					y,
+					key: group[0].c.key,
+					label: `${group.length} calls · zoom in to separate them`
+				});
+			}
+			if (pointCallKeys?.size && group.some((g) => pointCallKeys.has(g.c.key))) {
+				// The variant a link points at: an arrow down onto it.
+				const tip = y - R - 5;
+				ctx.save();
+				ctx.strokeStyle = '#f59e0b';
+				ctx.fillStyle = '#f59e0b';
+				ctx.lineWidth = 2.5;
+				ctx.lineCap = 'round';
+				ctx.beginPath();
+				ctx.moveTo(x, tip - 26);
+				ctx.lineTo(x, tip - 7);
+				ctx.stroke();
+				ctx.beginPath();
+				ctx.moveTo(x, tip);
+				ctx.lineTo(x - 6, tip - 9);
+				ctx.lineTo(x + 6, tip - 9);
+				ctx.closePath();
+				ctx.fill();
+				ctx.restore();
+			}
+			i = j;
+		}
+		ctx.restore();
+	}
+
+	function findCallAt(px: number, py: number): CallHit | null {
+		let best: CallHit | null = null;
+		let bestD = 9;
+		for (const h of callHits) {
+			const d = Math.hypot(h.x - px, h.y - py);
+			if (d < bestD) {
+				bestD = d;
+				best = h;
+			}
+		}
+		return best;
 	}
 
 	// Screen-space polyline of a segment's chain (its drawn strand), or null.
@@ -1015,6 +1701,70 @@
 			}
 			ctx.fillStyle = flashing ? '#0b0d12' : theme.coordText;
 			ctx.fillText(label, mid.x, mid.y - 8.5);
+		}
+		ctx.restore();
+	}
+
+	// A short node's bases, one IGV-colored tag each, on the middle of its
+	// strand, once the view is zoomed in to fewer than 20 nodes. Tags that would overlap ones already placed
+	// are left out; zooming in makes room for them.
+	/** Where drawNodeBases put its tags, so a call's dot can sit over them. */
+	let baseTagBoxes: { x0: number; y0: number; x1: number; y1: number }[] = [];
+	function drawNodeBases(ctx: CanvasRenderingContext2D, width: number, height: number) {
+		baseTagBoxes = [];
+		if (!nodeBases || nodeBases.size === 0) return;
+		const bt = lightMode ? baseThemeLight : baseThemeDark;
+		const W = 14;
+		const H = 15;
+		const placed: { x0: number; y0: number; x1: number; y1: number }[] = [];
+		ctx.save();
+		ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+		ctx.textAlign = 'center';
+		ctx.textBaseline = 'middle';
+		// Only zoomed right in: none are drawn until fewer than 20 nodes of any
+		// length are left in view, so the tiles never bury the graph.
+		const MAX_IN_VIEW = 19;
+		let onScreen = 0;
+		for (const segId of chainBySeg.keys()) {
+			const pts = chainScreenPts(segId);
+			if (!pts) continue;
+			if (pts.some((m) => m.x >= 0 && m.x <= width && m.y >= 0 && m.y <= height) && ++onScreen > MAX_IN_VIEW) {
+				ctx.restore();
+				return;
+			}
+		}
+		for (const [segId, seq] of nodeBases) {
+			const pts = chainScreenPts(segId);
+			if (!pts || pts.length === 0 || !seq) continue;
+			// The middle of the strand, halfway along its length.
+			let total = 0;
+			for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+			let mid = pts[0];
+			let run = 0;
+			for (let i = 1; i < pts.length; i++) {
+				const d = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+				if (run + d >= total / 2 && d > 0) {
+					const f = (total / 2 - run) / d;
+					mid = { x: pts[i - 1].x + f * (pts[i].x - pts[i - 1].x), y: pts[i - 1].y + f * (pts[i].y - pts[i - 1].y) };
+					break;
+				}
+				run += d;
+			}
+			const x0 = mid.x - (seq.length * W) / 2;
+			const y0 = mid.y - H / 2;
+			const box = { x0: x0 - 1, y0: y0 - 1, x1: x0 + seq.length * W + 1, y1: y0 + H + 1 };
+			if (box.x1 < 0 || box.x0 > width || box.y1 < 0 || box.y0 > height) continue;
+			if (placed.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0)) continue;
+			placed.push(box);
+			baseTagBoxes.push(box);
+			for (let i = 0; i < seq.length; i++) {
+				ctx.fillStyle = baseFill(seq[i], bt);
+				ctx.beginPath();
+				ctx.roundRect(x0 + i * W + 0.5, y0, W - 1, H, 3);
+				ctx.fill();
+				ctx.fillStyle = bt.letter;
+				ctx.fillText(seq[i], x0 + i * W + W / 2, y0 + H / 2 + 0.5);
+			}
 		}
 		ctx.restore();
 	}
@@ -1086,6 +1836,23 @@
 		return anchors[anchors.length - 1].coord.end;
 	}
 
+	// Tell the parent which nodes are on screen, when that changes (Simplify's auto
+	// mode opens the stretch in view once few enough are).
+	let lastVisibleKey = '';
+	function reportVisibleSegs(width: number, height: number) {
+		if (!onVisibleSegs) return;
+		const ids: string[] = [];
+		for (const segId of chainBySeg.keys()) {
+			const pts = chainScreenPts(segId);
+			if (!pts || !pts.some((m) => m.x >= 0 && m.x <= width && m.y >= 0 && m.y <= height)) continue;
+			if (ids.push(segId) > 200) break;
+		}
+		const key = ids.length > 200 ? '*' : ids.join(',');
+		if (key === lastVisibleKey) return;
+		lastVisibleKey = key;
+		onVisibleSegs(ids.length > 200 ? null : ids);
+	}
+
 	// Tell the parent which stretch of reference is on screen, when it changes.
 	let lastViewRange = '';
 	function reportViewRange(width: number) {
@@ -1145,11 +1912,11 @@
 		// axis and the gene track both rely on — is false.
 		//
 		// A tolerance guards against false positives: the force layout can nudge a very
-		// short reference segment a pixel past its neighbour, flipping their draw order
+		// short reference segment a pixel past its neighbor, flipping their draw order
 		// by a bp or two (seen on graphs with 1 bp reference nodes, e.g. minigraph rGFA).
 		// That's cosmetically invisible on the axis, so only a backward jump larger than
 		// a small fraction of the whole reference span — the signature of a genuine
-		// mis-ordering, like a reverse-strand segment placed far from its neighbours —
+		// mis-ordering, like a reverse-strand segment placed far from its neighbors —
 		// is worth flagging.
 		const refSpan = Math.max(
 			1,
@@ -1207,9 +1974,10 @@
 	const MARK_EDGE = 'rgba(245, 158, 11, 0.75)';
 	const MARK_SOLID = '#f59e0b';
 	const MARK_TEXT = '#3b2503';
+	const QUIET_EDGE = 'rgba(125, 211, 252, 0.6)';
 
 	/** Screen extent of each mark on this contig (at least 3 px wide). */
-	function markSpans(anchors: RefAnchor[]): { mark: Mark; x0: number; x1: number }[] {
+	function markSpans(anchors: RefAnchor[]): { mark: Mark & { quiet?: boolean }; x0: number; x1: number }[] {
 		if (anchors.length === 0) return [];
 		const contig = anchors[0].coord.contig;
 		return marks
@@ -1227,13 +1995,15 @@
 	}
 
 	function drawMarkBands(ctx: CanvasRenderingContext2D, anchors: RefAnchor[], width: number, height: number) {
-		const bottom = height - geneBand;
+		const bottom = height - geneBand - vcfBand;
 		ctx.save();
-		for (const { x0, x1 } of markSpans(anchors)) {
+		for (const { mark, x0, x1 } of markSpans(anchors)) {
 			if (x1 < 0 || x0 > width) continue;
-			ctx.fillStyle = MARK_FILL;
-			ctx.fillRect(x0, 0, x1 - x0, bottom);
-			ctx.strokeStyle = MARK_EDGE;
+			if (!mark.quiet) {
+				ctx.fillStyle = MARK_FILL;
+				ctx.fillRect(x0, 0, x1 - x0, bottom);
+			}
+			ctx.strokeStyle = mark.quiet ? QUIET_EDGE : MARK_EDGE;
 			ctx.lineWidth = 1;
 			ctx.setLineDash([4, 4]);
 			ctx.beginPath();
@@ -1252,11 +2022,23 @@
 		ctx.save();
 		ctx.font = '600 11px ui-sans-serif, system-ui, sans-serif';
 		ctx.textBaseline = 'middle';
-		// Label pills stack into rows from the top so neighbouring marks don't overlap.
+		// Label pills stack into rows from the top so neighboring marks don't overlap.
 		const rowsRight: number[] = [];
 		const ROW_H = 20;
 		const TOP = 8;
 		for (const { mark, x0, x1 } of spans) {
+			if (mark.quiet) {
+				// Small text along the frame's top edge, where the frame is on screen.
+				if (x1 < 0 || x0 > width) continue;
+				ctx.save();
+				ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
+				ctx.fillStyle = lightMode ? '#0369a1' : '#7dd3fc';
+				ctx.textAlign = 'left';
+				const tw = ctx.measureText(mark.label).width;
+				ctx.fillText(mark.label, Math.max(4, Math.min(width - tw - 4, x0 + 4)), 9);
+				ctx.restore();
+				continue;
+			}
 			const off = x1 < 0 ? 'left' : x0 > width ? 'right' : null;
 			const text = off === 'left' ? `◀ ${mark.label}` : off === 'right' ? `${mark.label} ▶` : mark.label;
 			const w = ctx.measureText(text).width + 12;
@@ -1332,7 +2114,7 @@
 			const clearsPrev = isFirst || sx - lastLabelRight >= MIN_GAP;
 			const clearsEnd = !endVisible || sx + textW / 2 < endLeft - 8;
 			if (clearsPrev && clearsEnd) {
-				drawTick(sx, sy, fmt(a.coord.start), 'center');
+				drawTick(sx, sy, fmt(a.coord.start + 1), 'center');
 				lastLabelRight = sx + textW / 2;
 			}
 		}
@@ -1341,14 +2123,25 @@
 		// axis would carry no coordinates at all: label the view's two edges instead.
 		if (lastLabelRight === -Infinity && !endVisible) {
 			const ay = toScreenY(anchors[0].y);
-			drawTick(4, ay, fmt(Math.round(screenToGenomic(0, anchors))), 'left');
+			drawTick(4, ay, fmt(Math.round(screenToGenomic(0, anchors)) + 1), 'left');
 			drawTick(width - 4, ay, fmt(Math.round(screenToGenomic(width, anchors))), 'right');
 		}
 		// Contig label, once, at the far left.
 		ctx.textAlign = 'left';
 		ctx.fillStyle = theme.contigLabel;
 		ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, monospace';
-		ctx.fillText(anchors[0].coord.contig, 8, Math.max(4, toScreenY(anchors[0].y) - 18));
+		{
+			// On a plate of the background: in a narrow view the first length label
+			// is under it, and the two read as one smear.
+			const name = anchors[0].coord.contig;
+			const cy = Math.max(4, toScreenY(anchors[0].y) - 18);
+			const m = ctx.measureText(name);
+			const ink = ctx.fillStyle;
+			ctx.fillStyle = theme.background;
+			ctx.fillRect(4, cy - (m.actualBoundingBoxAscent || 9) - 2, m.width + 8, (m.actualBoundingBoxAscent || 9) + (m.actualBoundingBoxDescent || 2) + 4);
+			ctx.fillStyle = ink;
+			ctx.fillText(name, 8, cy);
+		}
 		ctx.restore();
 	}
 
@@ -1401,7 +2194,7 @@
 		}
 
 		for (let ri = 0; ri < rows.length; ri++) {
-			const y = bandTop + 12 + ri * GENE_ROW;
+			const y = bandTop + 10 + ri * GENE_ROW;
 			for (const { g } of rows[ri]) {
 				const lo = Math.max(-2, Math.min(gx(g.start), gx(g.end)));
 				const hi = Math.min(width + 2, Math.max(gx(g.start), gx(g.end)));
@@ -1460,7 +2253,7 @@
 							yBot: y + 6,
 							label:
 								`${g.symbol} · exon ${exNum}/${nExons} · ` +
-								`${contig}:${ex.start.toLocaleString()}–${ex.end.toLocaleString()} · ` +
+								`${contig}:${(ex.start + 1).toLocaleString()}–${ex.end.toLocaleString()} · ` +
 								`${(ex.end - ex.start).toLocaleString()} bp · ${g.name}`,
 							feature: {
 								symbol: g.symbol,
@@ -1484,6 +2277,200 @@
 			}
 		}
 		ctx.restore();
+	}
+
+	// ---- Variants from a VCF, on the reference axis ------------------------------
+	// A band between the reference axis and the gene track, positioned through the
+	// same anchors as both, so a variant sits under the reference bases it changes.
+	// A deletion wide enough to see is a bar over the bases it removes; anything
+	// narrower is a disc (a triangle for an insertion, which sits between two
+	// bases). Full when both chromosomes carry it, half when one does, like the
+	// graph's own calls. Filtered records (not PASS) are faint.
+	const VCF_COLOR = $derived(refVariantsColor ?? '#38bdf8');
+	interface RefVariantHit {
+		x0: number;
+		x1: number;
+		y0: number;
+		y1: number;
+		key: string;
+		label: string;
+	}
+	let refVariantHits: RefVariantHit[] = [];
+
+	function drawRefVariants(ctx: CanvasRenderingContext2D, width: number, height: number) {
+		refVariantHits = [];
+		const colorOf = (v: VcfVariant) => refVariantColorOf?.(v) ?? VCF_COLOR;
+		if (!refVariants || !vcfBand) return;
+		const anchors = buildRefAnchors();
+		if (anchors.length === 0) return;
+		const gx = (bp: number) => genomicToScreenX(bp, anchors);
+		const contig = anchors[0].coord.contig;
+		const R = 4.5;
+		const bg = lightMode ? '#ffffff' : '#0b0d12';
+		vcfRows.forEach((row, ri) => {
+		const rowVariants = row.set == null ? refVariants! : refVariants!.filter((v) => (v.set ?? 0) === row.set);
+		const top = height - geneBand - vcfBand + ri * VCF_BAND;
+		// One thin line per row: its caller's variants along it, its name over its left end.
+		const y = top + VCF_BAND / 2 + 0.5;
+		ctx.save();
+		ctx.beginPath();
+		ctx.rect(0, top, width, VCF_BAND);
+		ctx.clip();
+		ctx.strokeStyle = theme.geneBandLine;
+		ctx.lineWidth = 1;
+		ctx.beginPath();
+		ctx.moveTo(0, top + 0.5);
+		ctx.lineTo(width, top + 0.5);
+		ctx.stroke();
+
+		const hom = (v: VcfVariant) => v.zygosity === 'hom' || v.zygosity === 'hemi';
+		const where = (v: VcfVariant) =>
+			`${contig}:${v.pos.toLocaleString()}`;
+		const points: { x: number; v: VcfVariant }[] = [];
+		// A variant a filter leaves out is faint; so is one that did not PASS.
+		const alphaOf = (v: VcfVariant, active: boolean) =>
+			(vcfPassed(v) ? 1 : 0.4) * (dimCallKeys?.has(v.key) && !active ? 0.3 : 1);
+		// The selected variant names itself beside its mark.
+		let activeLabel: { x: number; text: string } | null = null;
+		const nameOf = (v: VcfVariant) =>
+			`${v.alleles.map((a) => a.label).join(' / ')}${v.zygosity === 'het' ? ' · het' : hom(v) ? ' · hom' : ''}`;
+		for (const v of rowVariants) {
+			const VCF_COLOR = colorOf(v);
+			const s = Math.min(...v.alleles.map((a) => a.start));
+			const e = Math.max(...v.alleles.map((a) => a.end));
+			const x0 = gx(s);
+			const x1 = gx(e);
+			if (x1 < -R || x0 > width + R) continue;
+			if (e > s && x1 - x0 >= R * 2) {
+				const active = v.key === activeRefVariantKey;
+				ctx.globalAlpha = alphaOf(v, active);
+				if (active) activeLabel = { x: x1 + 5, text: nameOf(v) };
+				const h = active ? 8 : 6;
+				ctx.fillStyle = VCF_COLOR;
+				if (hom(v)) ctx.fillRect(x0, y - h / 2, x1 - x0, h);
+				else {
+					ctx.fillRect(x0, y - h / 2, x1 - x0, h / 2);
+					ctx.strokeStyle = VCF_COLOR;
+					ctx.lineWidth = 1;
+					ctx.strokeRect(x0 + 0.5, y - h / 2 + 0.5, x1 - x0 - 1, h - 1);
+				}
+				if (active) {
+					ctx.strokeStyle = lightMode ? '#111827' : '#ffffff';
+					ctx.lineWidth = 1.5;
+					ctx.strokeRect(x0 - 1, y - h / 2 - 1, x1 - x0 + 2, h + 2);
+				}
+				refVariantHits.push({ x0, x1, y0: y - 6, y1: y + 6, key: v.key, label: `${where(v)} · ${v.label}` });
+			} else points.push({ x: (x0 + x1) / 2, v });
+		}
+		ctx.globalAlpha = 1;
+
+		points.sort((a, b) => a.x - b.x);
+		let i = 0;
+		while (i < points.length) {
+			let j = i + 1;
+			while (
+				j < points.length &&
+				points[j].x - points[j - 1].x < R * 2 + 1 &&
+				points[j].v.key !== activeRefVariantKey &&
+				points[i].v.key !== activeRefVariantKey
+			)
+				j++;
+			const group = points.slice(i, j);
+			const x = (group[0].x + group[group.length - 1].x) / 2;
+			if (group.length === 1) {
+				const v = group[0].v;
+				const VCF_COLOR = colorOf(v);
+				const active = v.key === activeRefVariantKey;
+				const r = active ? R + 1.5 : R;
+				const ins = v.alleles.every((a) => a.end === a.start);
+				ctx.globalAlpha = alphaOf(v, active);
+				if (active) activeLabel = { x: x + r + 5, text: nameOf(v) };
+				const shape = () => {
+					ctx.beginPath();
+					if (ins) {
+						ctx.moveTo(x - r, y - r);
+						ctx.lineTo(x + r, y - r);
+						ctx.lineTo(x, y + r);
+						ctx.closePath();
+					} else ctx.arc(x, y, r, 0, Math.PI * 2);
+				};
+				shape();
+				ctx.fillStyle = bg;
+				ctx.fill();
+				ctx.save();
+				shape();
+				ctx.clip();
+				ctx.fillStyle = VCF_COLOR;
+				// Hom: the whole shape. Het: its left half.
+				ctx.fillRect(x - r - 1, y - r - 1, hom(v) ? 2 * r + 2 : r + 1, 2 * r + 2);
+				ctx.restore();
+				shape();
+				ctx.strokeStyle = active ? (lightMode ? '#111827' : '#ffffff') : VCF_COLOR;
+				ctx.lineWidth = active ? 2 : 1.5;
+				ctx.stroke();
+				ctx.globalAlpha = 1;
+				refVariantHits.push({ x0: x - r - 2, x1: x + r + 2, y0: y - r - 2, y1: y + r + 2, key: v.key, label: `${where(v)} · ${v.label}` });
+			} else {
+				const text = String(group.length);
+				ctx.font = '700 9px ui-sans-serif, system-ui, sans-serif';
+				const w = Math.max(R * 2 + 2, ctx.measureText(text).width + 8);
+				ctx.beginPath();
+				ctx.roundRect(x - w / 2, y - R - 1, w, R * 2 + 2, R + 1);
+				ctx.fillStyle = colorOf(group[0].v);
+				ctx.fill();
+				ctx.fillStyle = '#0b0d12';
+				ctx.textAlign = 'center';
+				ctx.textBaseline = 'middle';
+				ctx.fillText(text, x, y + 0.5);
+				refVariantHits.push({
+					x0: x - w / 2,
+					x1: x + w / 2,
+					y0: y - R - 1,
+					y1: y + R + 1,
+					key: group[0].v.key,
+					label: `${group.length} variants · zoom in to separate them`
+				});
+			}
+			i = j;
+		}
+
+		if (activeLabel) {
+			// On a plate of the background, so it reads over the marks beside it.
+			const { x: lx, text } = activeLabel as { x: number; text: string };
+			ctx.font = '600 10px ui-sans-serif, system-ui, sans-serif';
+			ctx.textAlign = 'left';
+			ctx.textBaseline = 'middle';
+			const tw = ctx.measureText(text).width;
+			ctx.fillStyle = bg;
+			ctx.globalAlpha = 0.85;
+			ctx.fillRect(lx - 2, top + 1, tw + 5, VCF_BAND - 2);
+			ctx.globalAlpha = 1;
+			ctx.fillStyle = lightMode ? '#111827' : '#f8fafc';
+			ctx.fillText(text, lx, y + 0.5);
+		}
+
+		// The band's name, at its left edge.
+		const name = rowVariants.length === 0 ? `${row.label} · no variants here` : row.label;
+		ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
+		ctx.textBaseline = 'middle';
+		ctx.textAlign = 'left';
+		const nameW = ctx.measureText(name).width;
+		// Opaque: a mark half seen through the name reads as a smudge on it.
+		ctx.fillStyle = bg;
+		ctx.fillRect(0, top + 1, nameW + 12, VCF_BAND - 1);
+		ctx.fillStyle = row.color ?? theme.geneLabel;
+		ctx.fillText(name, 6, y);
+		ctx.restore();
+		});
+	}
+
+	function findRefVariantAt(px: number, py: number): RefVariantHit | null {
+		// Discs (pushed after bars) win over a bar they sit on.
+		for (let i = refVariantHits.length - 1; i >= 0; i--) {
+			const h = refVariantHits[i];
+			if (px >= h.x0 && px <= h.x1 && py >= h.y0 && py <= h.y1) return h;
+		}
+		return null;
 	}
 
 	// Trace the current disco walk as a single polyline through the layout: for each
@@ -1750,6 +2737,15 @@
 		ctx.textAlign = 'center';
 		ctx.textBaseline = 'bottom';
 		const placed: { x0: number; y0: number; x1: number; y1: number }[] = [];
+		// The contig's name at the far left of the axis is placed first: a length
+		// label that would sit on it is left out.
+		if (!uniformZoom && refCoords && refCoords.size > 0) {
+			const anchors = buildRefAnchors();
+			if (anchors.length > 0) {
+				const cy = Math.max(4, toScreenY(anchors[0].y) - 18);
+				placed.push({ x0: 0, y0: cy - 12, x1: 14 + anchors[0].coord.contig.length * 7, y1: cy + 5 });
+			}
+		}
 		for (const c of cands) {
 			if (c.x < 0 || c.x > width || c.y < 20 || c.y > height) continue;
 			const w = ctx.measureText(c.text).width + 6;
@@ -1892,16 +2888,22 @@
 		// that reads of hoveredSegment/transform inside draw()/fitToView() don't
 		// turn every hover/pan into an implicit dependency of this effect (which
 		// was resetting the zoom back to the fitted view on every hover change).
-		// Also re-runs when the gene band appears or disappears (the track loading,
-		// emptying, or toggling), since that changes the vertical fit.
-		layout;
+		const l = layout;
+		// The gene band or the variant band appearing or going (a track loading,
+		// emptying, or switched off) changes the room the graph has, not the graph:
+		// only the height is fitted again, and the zoom and place stay as they are.
 		geneBand;
+		vcfBand;
 		untrack(() => {
-			setHovered(null);
-			fitToView();
+			if (l !== fittedLayout) {
+				fittedLayout = l;
+				setHovered(null);
+				fitToView();
+			} else refitVertical();
 			draw();
 		});
 	});
+	let fittedLayout: typeof layout | null = null;
 
 	$effect(() => {
 		// Redraw whenever the disco-walks spotlight or the bubble-mode highlight
@@ -1917,6 +2919,7 @@
 		assemblyStyle?.carriage;
 		lengthLabelMinBp;
 		activeSkipKey;
+		markSkipKey;
 		exitHighlightSegments;
 		theme;
 		showExits;
@@ -1925,8 +2928,24 @@
 		bubbleLongestBySeg;
 		maxBubbleLongest;
 		nodeLabels;
+		nodeBases;
 		glowSegments;
 		glowGreenSegments;
+		selectedSegments;
+		sampleDepth;
+		sampleLinks;
+		sampleLinkCounts;
+		legend;
+		notes;
+		sampleBaseline;
+		calls;
+		activeCallKey;
+		dimCallKeys;
+		hoverCallKey;
+		refVariants;
+		refVariantRows;
+		pointCallKeys;
+		activeRefVariantKey;
 		untrack(() => draw());
 	});
 
@@ -1961,7 +2980,7 @@
 
 	$effect(() => {
 		// Hand the parent the export API once the canvas exists.
-		if (canvasEl) onReady?.({ exportImage, colorForSegment: colorForChain, zoomToRange, isSettled, resetView });
+		if (canvasEl) onReady?.({ exportImage, renderImage, colorForSegment: colorForChain, zoomToRange, isSettled, resetView });
 	});
 
 	$effect(() => {
@@ -2049,6 +3068,24 @@
 			// Priority among the bottom-band features and the graph: a gene-track exon,
 			// then a strand, then a skip-bubble arc, then an off-locus exit cue. All are
 			// emitted — with null for the misses — so selecting one clears the rest.
+			const variant = findRefVariantAt(px, py);
+			onSelectRefVariant?.(variant ? variant.key : null);
+			if (variant) {
+				onSelectCall?.(null);
+				onSelectFeature?.(null);
+				onSelectSegment?.(null);
+				onSelectSkip?.(null);
+				onSelectExit?.(null);
+				return;
+			}
+			const call = findCallAt(px, py);
+			onSelectCall?.(call ? call.key : null);
+			if (call) {
+				onSelectFeature?.(null);
+				onSelectSkip?.(null);
+				onSelectExit?.(null);
+				return;
+			}
 			const feature = findFeatureAt(px, py);
 			const segId = feature ? null : findSegmentAt(px, py);
 			const skip = feature || segId ? null : findSkipAt(px, py);
@@ -2058,6 +3095,7 @@
 			onSelectSkip?.(skip);
 			onSelectExit?.(exit);
 		}
+		let hoveredCall: string | null = null;
 		function onPointerMove(e: PointerEvent) {
 			const rect = canvasEl!.getBoundingClientRect();
 			const px = e.clientX - rect.left;
@@ -2083,6 +3121,33 @@
 				}
 				hoverLabel = 'Short node ID · see MSA panel settings';
 				canvasEl!.style.cursor = 'help';
+				return;
+			}
+
+			// A call's dot sits on its strand, so it is probed before the strand.
+			const callHit = findCallAt(px, py);
+			if ((callHit?.key ?? null) !== hoveredCall) {
+				hoveredCall = callHit?.key ?? null;
+				onHoverCall?.(hoveredCall);
+			}
+			if (callHit) {
+				if (hoveredSegment !== null) {
+					setHovered(null);
+					draw();
+				}
+				hoverLabel = callHit.label + (callHint?.(callHit.key) ?? '');
+				canvasEl!.style.cursor = 'pointer';
+				return;
+			}
+
+			const variantHit = findRefVariantAt(px, py);
+			if (variantHit) {
+				if (hoveredSegment !== null) {
+					setHovered(null);
+					draw();
+				}
+				hoverLabel = variantHit.label;
+				canvasEl!.style.cursor = 'pointer';
 				return;
 			}
 
@@ -2131,6 +3196,10 @@
 			}
 		}
 		function onPointerLeave() {
+			if (hoveredCall !== null) {
+				hoveredCall = null;
+				onHoverCall?.(null);
+			}
 			const wasEmph = hoveredSegment !== null;
 			setHovered(null); // also clears hoverLabel
 			if (lastSkipKey !== null) {
@@ -2224,11 +3293,19 @@
 		</svg>
 	</button>
 	{/if}
+	<!-- The legends are drawn on the canvas (a PNG has them); their close buttons are not. -->
+	{#if legend?.color && onLegendClose}
+		<button class="legend-x" style="top:11px; {legend.side === 'left' ? `left:${LEGEND_W - 9}px; right:auto` : ''}" onclick={() => onLegendClose?.('color')} aria-label="Hide the node color legend" title="Hide this legend (back on in the graph view's settings)"><svg viewBox="0 0 10 10" width="8" height="8" aria-hidden="true"><path d="M1.5 1.5 8.5 8.5M8.5 1.5 1.5 8.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none" /></svg></button>
+	{/if}
+	{#if legend?.depth && onLegendClose}
+		<button class="legend-x" style="top:{depthLegendY + 3}px; {legend.side === 'left' ? `left:${LEGEND_W - 9}px; right:auto` : ''}" onclick={() => onLegendClose?.('depth')} aria-label="Hide the read depth legend" title="Hide this legend (back on in the graph view's settings)"><svg viewBox="0 0 10 10" width="8" height="8" aria-hidden="true"><path d="M1.5 1.5 8.5 8.5M8.5 1.5 1.5 8.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none" /></svg></button>
+	{/if}
 	{#if hoverLabel}
 		<div
 			class="tooltip"
 			class:above={tooltipAbove}
-			style="left: {hoverPos.x + 14}px; top: {tooltipAbove ? hoverPos.y - 10 : hoverPos.y + 14}px"
+			class:left={tooltipLeft}
+			style="left: {tooltipLeft ? hoverPos.x - 14 : hoverPos.x + 14}px; top: {tooltipAbove ? hoverPos.y - 10 : hoverPos.y + 14}px"
 		>
 			{hoverLabel}
 		</div>
@@ -2315,7 +3392,36 @@
 		white-space: nowrap;
 		z-index: 10;
 	}
+	/* A legend's close button: a small x inside its box's top right corner, plain
+	   until the pointer is on it. */
+	.legend-x {
+		position: absolute;
+		right: 11px;
+		width: 14px;
+		height: 14px;
+		padding: 0;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		border: 0;
+		border-radius: 4px;
+		background: transparent;
+		color: inherit;
+		opacity: 0.6;
+		cursor: pointer;
+		z-index: 3;
+	}
+	.legend-x:hover {
+		opacity: 1;
+		background: rgba(148, 163, 184, 0.3);
+	}
 	.tooltip.above {
 		transform: translateY(-100%);
+	}
+	.tooltip.left {
+		transform: translateX(-100%);
+	}
+	.tooltip.above.left {
+		transform: translate(-100%, -100%);
 	}
 </style>

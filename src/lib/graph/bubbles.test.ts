@@ -157,3 +157,26 @@ describe('computeBubbles', () => {
 		}
 	});
 });
+
+describe('skip edges', () => {
+	const graph = (link: string) =>
+		[
+			'H\tVN:Z:1.1\tRS:Z:REF',
+			`S\t1\t${seq(10)}`,
+			`S\t2\t${seq(4)}`,
+			`S\t3\t${seq(10)}`,
+			'W\tREF\t0\tchr1\t0\t24\t>1>2>3',
+			'L\t1\t+\t2\t+\t0M',
+			'L\t2\t+\t3\t+\t0M',
+			link
+		].join('\n');
+	const skips = (link: string) => computeBubbles(parseGfa(graph(link)), 'REF')!.bubbles.filter((b) => b.isSkip);
+	it('reads a forward jump along the reference as a deletion, either way the link is written', () => {
+		expect(skips('L\t1\t+\t3\t+\t0M')).toHaveLength(1);
+		expect(skips('L\t3\t-\t1\t-\t0M')).toHaveLength(1);
+	});
+	it('does not read a tandem-duplication back edge or an inversion edge as a deletion', () => {
+		expect(skips('L\t3\t+\t1\t+\t0M')).toHaveLength(0);
+		expect(skips('L\t1\t+\t3\t-\t0M')).toHaveLength(0);
+	});
+});

@@ -1,8 +1,8 @@
 // Build the MSA view's grid for a window of a pangenome graph: the reference
 // plus the haplotypes crossing that window, laid out base by base along the
-// reference axis. This is the data model behind the MSA view (MsaCanvas.svelte).
+// reference axis. This is the data model behind the MSA view and the read pileup (reads/PileupPanel.svelte).
 // The window is either a fixed stretch of reference (what the graph has in view)
-// or centred on a clicked node.
+// or centered on a clicked node.
 //
 // NO ALIGNMENT IS COMPUTED HERE. The name "MSA" is borrowed from multiple sequence
 // alignment because the picture looks like one, but nothing is aligned: the graph
@@ -32,10 +32,16 @@ export interface MsaBlock {
 	colStart: number;
 	/** On the reference/backbone walk (vs. an alt/insertion node). */
 	isBackbone: boolean;
+	/** The node of the simplified graph on screen that holds this one, when
+	 * `groupOf` was given: consecutive blocks of one group are one drawn node. */
+	group?: string;
 	/** The clicked node — highlighted across every row. */
 	isSelected: boolean;
 	/** Reference coordinate at the block's left edge (backbone blocks only). */
 	refStart?: number;
+	/** The block's columns read the node's reverse strand: most walks through
+	 * it (the reference, for a backbone node) cross it on `-`. */
+	reversed?: boolean;
 	contig?: string;
 }
 
@@ -47,6 +53,8 @@ export interface MsaRow {
 	isReference: boolean;
 	/** Identical rows are collapsed; this many walks share this trace. */
 	multiplicity: number;
+	/** Every walk in the row, by key (`key` is the first). */
+	members: string[];
 	/** At least one walk in this (deduped) row passes through the selected node. Rows
 	 * through the selected node are ordered first (just under the reference); the rest
 	 * of the window's walks follow. */
@@ -87,19 +95,50 @@ export interface MsaGrid {
 
 export interface BuildOptions {
 	referenceSample?: string;
-	/** Node to centre on and highlight. Optional when `window` is given. */
+	/** Node to center on and highlight. Optional when `window` is given. */
 	selectedSegId?: string | null;
-	/** Half-window on the reference axis, in bp (columns each side of centre).
+	/** Half-window on the reference axis, in bp (columns each side of center).
 	 * Ignored when `window` is given. */
 	windowBp: number;
 	/** Show exactly this reference-coordinate window (e.g. the part of the
-	 * reference in view), instead of a window centred on the selected node. */
+	 * reference in view), instead of a window centered on the selected node. */
 	window?: { start: number; end: number };
 	/** Hard caps (clamped, with truncation flags set). */
 	maxColumns?: number;
 	maxRows?: number;
 	/** Max alt nodes recorded per inter-anchor gap, to bound pathological loci. */
 	maxAltsPerGap?: number;
+	/** Alt nodes that are shown whatever the cap: the ones reads lie on. */
+	keepSegs?: ReadonlySet<string>;
+	/** The node drawn on screen that stands for a node of this graph (a merged or
+	 * folded one holds several), or null for a node the drawing leaves out. The
+	 * alt nodes of one drawn node are then kept side by side, in the place of the
+	 * first of them, and every block is tagged with its `group`. */
+	groupOf?: (segId: string) => string | null | undefined;
+}
+
+/**
+ * Keep the alt nodes that one drawn node holds together: each group goes where
+ * its first node is, with its nodes in the order they had. A node the drawing
+ * leaves out (a small variant folded into its neighbor) stays with the node
+ * before it.
+ */
+export function groupGapAlts(alts: string[], groupOf: (segId: string) => string | null | undefined): string[] {
+	if (alts.length < 3) return alts;
+	const order: string[] = [];
+	const members = new Map<string, string[]>();
+	let last: string | null = null;
+	for (const id of alts) {
+		const g: string = groupOf(id) ?? last ?? `:${id}`;
+		last = g;
+		let list = members.get(g);
+		if (!list) {
+			members.set(g, (list = []));
+			order.push(g);
+		}
+		list.push(id);
+	}
+	return order.flatMap((g) => members.get(g)!);
 }
 
 const COMPLEMENT: Record<string, string> = {
@@ -199,6 +238,44 @@ function buildBackbone(ref: Walkish, gfa: Gfa, o2d: Map<string, string>): {
 	return { nodes, index };
 }
 
+/**
+ * Put the alt nodes of one gap in the order the walks take them. Walks are read
+ * in turn and a node is first met in whichever walk takes it first, so in first-met
+ * order an allele the first walk skipped (the other base of a SNP inside an
+ * insertion, say) would land after everything that walk took, at the far end of
+ * the gap. Instead every node goes after the nodes some walk takes just before
+ * it; among the nodes free to go next, the one met first goes first. A loop
+ * (walks that disagree on the order) is broken at the node met first.
+ */
+export function orderGapAlts(alts: string[], runs: readonly string[][]): string[] {
+	if (alts.length < 2) return alts;
+	const known = new Set(alts);
+	const next = new Map<string, Set<string>>();
+	const before = new Map<string, number>(alts.map((id) => [id, 0]));
+	for (const run of runs) {
+		const r = run.filter((id) => known.has(id));
+		for (let i = 0; i + 1 < r.length; i++) {
+			const [a, b] = [r[i], r[i + 1]];
+			if (a === b) continue;
+			let out = next.get(a);
+			if (!out) next.set(a, (out = new Set()));
+			if (out.has(b)) continue;
+			out.add(b);
+			before.set(b, before.get(b)! + 1);
+		}
+	}
+	const order: string[] = [];
+	const placed = new Set<string>();
+	while (order.length < alts.length) {
+		const id =
+			alts.find((x) => !placed.has(x) && before.get(x)! <= 0) ?? alts.find((x) => !placed.has(x))!;
+		placed.add(id);
+		order.push(id);
+		for (const b of next.get(id) ?? []) before.set(b, before.get(b)! - 1);
+	}
+	return order;
+}
+
 export function buildMsaGrid(gfa: Gfa, opts: BuildOptions): MsaGrid {
 	const {
 		referenceSample,
@@ -207,7 +284,9 @@ export function buildMsaGrid(gfa: Gfa, opts: BuildOptions): MsaGrid {
 		window: fixedWindow,
 		maxColumns = 6000,
 		maxRows = 300,
-		maxAltsPerGap = 24
+		maxAltsPerGap = 24,
+		keepSegs,
+		groupOf
 	} = opts;
 
 	const empty = (note: string): MsaGrid => ({
@@ -251,7 +330,7 @@ export function buildMsaGrid(gfa: Gfa, opts: BuildOptions): MsaGrid {
 	const projSelected = throughSelected.map((w) => ({ w, p: project(w.steps, o2d) }));
 	const projRef = project(ref.steps, o2d);
 
-	// --- centre the window on the reference axis --------------------------------
+	// --- center the window on the reference axis --------------------------------
 	let center: number;
 	let selectedOnBackbone = false;
 	if (selected && backboneIdx.has(selected)) selectedOnBackbone = true;
@@ -262,7 +341,7 @@ export function buildMsaGrid(gfa: Gfa, opts: BuildOptions): MsaGrid {
 		center = (b.refStart + b.refEnd) / 2;
 		selectedOnBackbone = true;
 	} else {
-		// An alt node: centre between the nearest backbone anchors flanking the
+		// An alt node: center between the nearest backbone anchors flanking the
 		// selected step in some walk that carries it.
 		center = NaN;
 		for (const { p } of projSelected) {
@@ -310,7 +389,7 @@ export function buildMsaGrid(gfa: Gfa, opts: BuildOptions): MsaGrid {
 	const backboneBp = (a: number, b: number) =>
 		backbone.slice(a, b + 1).reduce((s, n) => s + (n.refEnd - n.refStart), 0);
 	while (lastIdx > firstIdx && backboneBp(firstIdx, lastIdx) > maxColumns) {
-		// Trim from whichever end is further from centre.
+		// Trim from whichever end is further from center.
 		const distFirst = center - backbone[firstIdx].refEnd;
 		const distLast = backbone[lastIdx].refStart - center;
 		if (distFirst > distLast) firstIdx++;
@@ -359,32 +438,78 @@ export function buildMsaGrid(gfa: Gfa, opts: BuildOptions): MsaGrid {
 		if (windowPos < 0) return;
 		if (backboneIdx.has(segId)) return; // a backbone node is never an alt
 		if (altSeen.has(segId)) return;
-		if (gapAlts[windowPos].length >= maxAltsPerGap) return;
+		if (gapAlts[windowPos].length >= maxAltsPerGap && !keepSegs?.has(segId)) return;
 		if ((gfa.segments.get(segId)?.length ?? 0) <= 0) return;
 		altSeen.add(segId);
 		gapAlts[windowPos].push(segId);
 	};
+	// The runs of alt nodes each walk takes through each gap, in walk order: what
+	// the gap's columns are put in order by. Each run also notes the backbone node
+	// the walk comes back to after it.
+	const gapRuns: string[][][] = gapAlts.map(() => []);
+	const runsSeen: { pos: number; nodes: string[]; rejoin: number }[] = [];
 	for (const { p } of windowWalks) {
 		let lastPos = -1;
 		let entered = false;
+		let run: { pos: number; nodes: string[]; rejoin: number } | null = null;
 		for (const s of p.steps) {
 			const bi = backboneIdx.get(s.id);
 			if (bi != null && bi >= firstIdx && bi <= lastIdx) {
+				if (run && run.nodes.length) run.rejoin = bi - firstIdx;
 				lastPos = bi - firstIdx;
 				entered = true;
+				run = { pos: lastPos, nodes: [], rejoin: -1 };
+				gapRuns[lastPos].push(run.nodes);
+				runsSeen.push(run);
 			} else if (bi != null) {
-				// A backbone node outside the window: if we'd already exited past the
-				// right edge, stop; otherwise ignore (still in flank).
-				if (entered && bi > lastIdx) break;
+				// A backbone node outside the window: the walk has left it, on either
+				// side (a walk stored on the other strand leaves to the left). Stop
+				// collecting until it comes back in, so the flank's alleles never
+				// land in the window's first or last gap.
+				entered = false;
+				run = null;
 			} else if (entered) {
 				recordAlt(lastPos, s.id);
+				run?.nodes.push(s.id);
 			}
 		}
+	}
+	// An allele that stands in for reference nodes (it leaves after node i and
+	// comes back at node j > i + 1) goes after the last node it replaces, not
+	// before the first: an SNV's other base sits right after the reference base,
+	// to the right of where the variant starts. An insertion (j = i + 1) stays
+	// where it is. Each node moves with the first run it was seen in.
+	const moveTo = new Map<string, number>();
+	for (const r of runsSeen) {
+		if (r.rejoin <= r.pos + 1) continue;
+		for (const id of r.nodes) if (!moveTo.has(id)) moveTo.set(id, r.rejoin - 1);
+	}
+	for (const r of runsSeen) for (const id of r.nodes) if (!moveTo.has(id)) moveTo.set(id, -1);
+	if ([...moveTo.values()].some((t) => t >= 0)) {
+		const moved: string[][] = gapAlts.map(() => []);
+		for (let i = 0; i < gapAlts.length; i++)
+			gapAlts[i] = gapAlts[i].filter((id) => {
+				const t = moveTo.get(id) ?? -1;
+				if (t < 0 || t === i) return true;
+				moved[t].push(id);
+				return false;
+			});
+		for (let i = 0; i < gapAlts.length; i++) {
+			if (!moved[i].length) continue;
+			// The nodes moved here first (they replace this node), then the gap's own.
+			gapAlts[i] = [...moved[i], ...gapAlts[i]];
+			const runsHere = runsSeen.filter((r) => r.nodes.some((id) => moved[i].includes(id))).map((r) => r.nodes);
+			gapRuns[i].push(...runsHere);
+		}
+	}
+	for (let i = 0; i < gapAlts.length; i++) {
+		gapAlts[i] = orderGapAlts(gapAlts[i], gapRuns[i]);
+		if (groupOf) gapAlts[i] = groupGapAlts(gapAlts[i], groupOf);
 	}
 	// Ensure the selected alt node is always present, even if capped out (a fixed
 	// window shows only what's inside it).
 	if (selected && !fixedWindow && !selectedOnBackbone && !altSeen.has(selected)) {
-		// Place it in the gap nearest the window centre.
+		// Place it in the gap nearest the window center.
 		const mid = Math.round((lastIdx - firstIdx) / 2);
 		gapAlts[mid].unshift(selected);
 		altSeen.add(selected);
@@ -397,6 +522,7 @@ export function buildMsaGrid(gfa: Gfa, opts: BuildOptions): MsaGrid {
 	let hasSequence = false;
 	let refCount = 0;
 	let altCount = 0;
+	let lastGroup: string | undefined;
 	const pushBlock = (segId: string, isBackbone: boolean, bb?: BackboneNode) => {
 		const seg = gfa.segments.get(segId);
 		const bpLen = seg?.length ?? 0;
@@ -404,9 +530,12 @@ export function buildMsaGrid(gfa: Gfa, opts: BuildOptions): MsaGrid {
 		if (seg?.seq && seg.seq.length > 0) hasSequence = true;
 		const simpleName = isBackbone ? `R${++refCount}` : `A${++altCount}`;
 		nameBySeg.set(segId, simpleName);
+		// A node the drawing leaves out belongs with the block before it.
+		const group = groupOf ? (groupOf(segId) ?? lastGroup ?? segId) : undefined;
+		lastGroup = group;
 		blocks.push({
 			segId, simpleName, bpLen, colStart: col,
-			isBackbone, isSelected: segId === selected,
+			isBackbone, isSelected: segId === selected, group,
 			refStart: bb?.refStart, contig: isBackbone ? contig ?? undefined : undefined
 		});
 		col += bpLen;
@@ -423,12 +552,15 @@ export function buildMsaGrid(gfa: Gfa, opts: BuildOptions): MsaGrid {
 	const blockIndex = new Map<string, number>();
 	blocks.forEach((b, i) => blockIndex.set(b.segId, i));
 
+	// Which strand each block is drawn on: the walks through it vote.
+	const strandVote = new Array<number>(blocks.length).fill(0);
 	const cellsFor = (proj: Projected): { cells: (string | null)[]; inversion: boolean } => {
 		const cells: (string | null)[] = new Array(blocks.length).fill(null);
 		let inversion = false;
 		for (const s of proj.steps) {
 			const bi = blockIndex.get(s.id);
 			if (bi == null || cells[bi] != null) continue; // first visit wins
+			strandVote[bi] += s.orient === '-' ? -1 : 1;
 			const b = blocks[bi];
 			const seg = gfa.segments.get(s.id);
 			const raw = seg?.seq ?? '';
@@ -449,6 +581,7 @@ export function buildMsaGrid(gfa: Gfa, opts: BuildOptions): MsaGrid {
 		sample: ref.sample,
 		isReference: true,
 		multiplicity: 1,
+		members: ['#ref'],
 		throughSelected: false,
 		hasInversion: refRes.inversion,
 		cells: refRes.cells
@@ -468,6 +601,7 @@ export function buildMsaGrid(gfa: Gfa, opts: BuildOptions): MsaGrid {
 		const existing = bySig.get(sig);
 		if (existing) {
 			existing.multiplicity++;
+			existing.members.push(`${w.sample}#${w.hapIndex}#${w.seqId}`);
 			existing.throughSelected ||= through;
 			continue;
 		}
@@ -478,6 +612,7 @@ export function buildMsaGrid(gfa: Gfa, opts: BuildOptions): MsaGrid {
 			sample: w.sample,
 			isReference: false,
 			multiplicity: 1,
+			members: [`${w.sample}#${w.hapIndex}#${w.seqId}`],
 			throughSelected: through,
 			hasInversion: inversion,
 			cells
@@ -488,6 +623,10 @@ export function buildMsaGrid(gfa: Gfa, opts: BuildOptions): MsaGrid {
 	for (const sig of orderThrough) rows.push(bySig.get(sig)!);
 	for (const sig of orderOther) rows.push(bySig.get(sig)!);
 
+	blocks.forEach((b, i) => {
+		const bb = b.isBackbone ? backbone[backboneIdx.get(b.segId)!] : null;
+		b.reversed = bb ? bb.orient === '-' : strandVote[i] < 0;
+	});
 	return {
 		blocks, rows, nameBySeg, totalBp, selectedSegId: selected, selectedOnBackbone,
 		contig, window: { start: lo, end: hi },

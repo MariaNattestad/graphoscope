@@ -18,21 +18,21 @@ for (const ref of ['grch38', 'chm13']) {
 	test(`locus browser: C4A on ${ref}`, async ({ page }) => {
 		await page.goto(`/?ref=${ref}&locus=C4A`);
 		await waitForLayout(page, 180_000);
-		// The header's "<n> n · <l> l · <w> w" counts: a real graph came back.
-		await expect(page.getByText(/^\d[\d,]* w$/).first()).toBeVisible();
+		// The global rail's "<n> n / <l> l / <w> w" counts: a real graph came back.
+		await expect(page.getByText(/^\d[\d,.]*[kM]? w$/).first()).toBeVisible();
 		await exerciseGraphView(page);
 
 		// Simplify: Off loads the full graph (every haplotype walk) and shows every
-		// node; Simplify returns to the query's reduced graph. It lives on the
-		// sidebar's Settings tab.
-		await page.getByRole('tablist', { name: 'Sidebar' }).getByRole('tab', { name: 'Settings' }).click();
-		const simplify = page.getByRole('group', { name: 'Simplification' });
-		await simplify.getByRole('button', { name: 'Off' }).click();
+		// node; On returns to the query's reduced graph. The choice is a radio group
+		// in the graph view's ⚙ menu (and a button on the graph's rail).
+		await page.getByRole('button', { name: 'Graph view settings' }).click();
+		const simplify = page.getByRole('radiogroup', { name: 'Simplification' });
+		await simplify.getByRole('radio', { name: /^Off/ }).click();
 		await expect(page.getByText(/all [\d,]+ nodes shown/)).toBeVisible({ timeout: 120_000 });
 		await waitForLayout(page, 180_000);
 
-		await simplify.getByRole('button', { name: 'On', exact: true }).click();
-		await expect(simplify.getByRole('button', { name: 'On', exact: true })).toHaveAttribute('aria-pressed', 'true');
+		await simplify.getByRole('radio', { name: /^On/ }).click();
+		await expect(simplify.getByRole('radio', { name: /^On/ })).toHaveAttribute('aria-checked', 'true');
 		await expect(page.getByText(/alleles shown/)).toBeVisible();
 		await waitForLayout(page, 180_000);
 	});
@@ -61,8 +61,8 @@ test('locus browser: simplify=off shows every node', async ({ page }) => {
 	await page.goto('/?ref=grch38&locus=C4A&simplify=off');
 	await page.waitForSelector('html[data-status="done"], html[data-status="error"]', { timeout: 180_000 });
 	await expect(page.locator('html')).toHaveAttribute('data-status', 'done');
-	// Simplify's state shows on the sidebar's Settings tab.
-	await page.getByRole('tablist', { name: 'Sidebar' }).getByRole('tab', { name: 'Settings' }).click();
+	// Simplify's state shows in the graph view's ⚙ menu.
+	await page.getByRole('button', { name: 'Graph view settings' }).click();
 	await expect(page.getByText(/all [\d,]+ nodes shown/)).toBeVisible();
 	expect(new URL(page.url()).searchParams.get('simplify')).toBe('off');
 });

@@ -161,7 +161,7 @@ const mnp: Fixture = {
 	id: 'mnp',
 	label: 'Adjacent SNPs',
 	description:
-		'Two neighbouring 1 bp sites, with some haplotypes carrying both. Every allele is within 2 bp of the reference, so all of them fold.',
+		'Two neighboring 1 bp sites, with some haplotypes carrying both. Every allele is within 2 bp of the reference, so all of them fold.',
 	kind: 'synthetic',
 	referenceSample: REF,
 	gfaText: mnpGfa,

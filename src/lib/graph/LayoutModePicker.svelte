@@ -39,6 +39,7 @@
 			class="mode-item"
 			class:active={m.id === mode}
 			data-mode={m.id}
+			title={m.blurb}
 			onclick={() => (mode = m.id)}
 		>
 			<svg class="thumb" viewBox="0 0 64 40" aria-hidden="true">
@@ -46,7 +47,7 @@
 					<line class="ref" x1="3" y1="35" x2="61" y2="35" />
 				{/if}
 				{#if m.id === 'classic'}
-					<!-- Bubbles as horizontal lanes, each centred over its anchor. -->
+					<!-- Bubbles as horizontal lanes, each centered over its anchor. -->
 					<path class="link" d="M14 35 L9 25 M14 35 L19 25" />
 					<path class="alt" d="M9 25 H19" />
 					<path class="link" d="M32 35 L28 25 M32 35 L36 25 M31 35 L29 16 M33 35 L35 16" />
@@ -197,5 +198,14 @@
 		fill: none;
 		stroke: #3a3f48;
 		stroke-width: 0.8;
+	}
+	/* Two lines of each description, so a family of six fits the menu with no
+	   scrolling; the chosen layout's is whole, and each is its card's tooltip. */
+	.mode-item:not(.active) .blurb {
+		display: -webkit-box;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
 	}
 </style>

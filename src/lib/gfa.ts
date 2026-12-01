@@ -20,6 +20,9 @@ export interface Segment {
 	 * for unchop-merged chains — whose own id (`u<first>`) exists nowhere in the
 	 * source graph, so this is what makes them traceable back to it. */
 	members?: string[];
+	/** Length in bp of each of `members` (`ML` tag), which places a position on an
+	 * original node on this segment. */
+	memberLengths?: number[];
 	/** Read depth / coverage from an assembler's tag: `dp:f` (average k-mer depth,
 	 * a multiplier), or `KC:i`/`RC:i` (k-mer / read counts). Absent on pangenome
 	 * graphs. Paired with {@link depthUnit} so the viewer can label it correctly. */
@@ -63,7 +66,7 @@ export interface Step {
 export type WalkKind = 'W' | 'P' | 'synthetic';
 
 /** A haplotype traversal (GFA W-line), a named path (P-line), or a computed
- * backbone — all normalised to one shape. See {@link WalkKind}. */
+ * backbone — all normalized to one shape. See {@link WalkKind}. */
 export interface Walk {
 	sample: string;
 	hapIndex: number;
@@ -98,8 +101,9 @@ export interface ReducedStats {
 	/** Non-reference haplotypes (the ones aggregated into coverage tags). */
 	nonRefWalks: number;
 	/**
-	 * Distinct sample names seen on `W` lines. GBZ-base anonymises haplotype
-	 * walks when it extracts a subgraph, so for any graph served from a `.gbz.db`
+	 * Distinct sample names seen on `W` lines. A GBZ-base subgraph extract does
+	 * not identify which GBWT path each haplotype walk is (that would need the
+	 * r-index to locate them), so it names them all `unknown`: for any graph served from a `.gbz.db`
 	 * this is always 2 (the reference plus `unknown`) regardless of panel size —
 	 * not a meaningful number, and deliberately not surfaced in the UI.
 	 */
@@ -273,6 +277,7 @@ export function parseGfa(text: string): Gfa {
 					walkStarts: intTag(tags, 'WS'),
 					walkEnds: intTag(tags, 'WE'),
 					members: stringTag(tags, 'MB')?.split(','),
+					memberLengths: stringTag(tags, 'ML')?.split(',').map(Number),
 					depth: depth?.depth,
 					depthUnit: depth?.depthUnit,
 					stableName: stringTag(tags, 'SN'),
@@ -355,8 +360,8 @@ export interface GfaStats {
 	/**
 	 * Distinct sample names on the subgraph's `W` lines.
 	 *
-	 * Unreliable for graphs served from a `.gbz.db`: gbz-base anonymises the
-	 * haplotype walks during subgraph extraction, so this is always 2 (the
+	 * Unreliable for graphs served from a `.gbz.db`: a gbz-base subgraph extract
+	 * does not identify which path each haplotype walk is, so this is always 2 (the
 	 * reference plus `unknown`) whatever the panel size. Meaningful only for a
 	 * GFA parsed with real sample names. Do not present it as a panel size.
 	 */

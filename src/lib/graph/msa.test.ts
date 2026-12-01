@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { parseGfa } from '../gfa';
-import { buildMsaGrid, revcomp, type MsaGrid } from './msa';
+import { buildMsaGrid, orderGapAlts, revcomp, type MsaGrid } from './msa';
 
 // Small hand-built graphs. Backbone is ref >1>2>3>4>5 (anchors 1..5); alt alleles
 // use ids 20+. Sequences are chosen so a substitution/insertion/inversion is
@@ -122,6 +122,42 @@ describe('buildMsaGrid — insertion', () => {
 		expect(cellAt(a, '#ref', '20')).toBe(null);
 		const alt = a.rows.find((r) => !r.isReference)!;
 		expect(alt.cells[ids.indexOf('20')]).toBe('TTTT');
+	});
+});
+
+describe('buildMsaGrid — SNP inside an insertion', () => {
+	// ref: 1 → 3. The insertion is 10 → (11 | 12) → 13. The first walk takes
+	// base 11; base 12 is met only in the second walk.
+	const gfa = parseGfa(
+		[
+			'H\tVN:Z:1.1\tRS:Z:ref',
+			'S\t1\tACGTACGT',
+			'S\t3\tGGGGTTTT',
+			'S\t10\tCCCCCCCC',
+			'S\t11\tA',
+			'S\t12\tC',
+			'S\t13\tTTTTTTTT',
+			'W\tref\t0\tchr1\t0\t16\t>1>3',
+			'W\thapA\t0\tchr1\t0\t33\t>1>10>11>13>3',
+			'W\thapB\t0\tchr1\t0\t33\t>1>10>12>13>3'
+		].join('\n')
+	);
+
+	it('puts the second base of the SNP beside the first, not at the end of the insertion', () => {
+		const a = buildMsaGrid(gfa, { referenceSample: 'ref', selectedSegId: '1', windowBp: 10000 });
+		expect(blockIds(a)).toEqual(['1', '10', '11', '12', '13', '3']);
+	});
+});
+
+describe('orderGapAlts', () => {
+	it('keeps first-met order when the walks agree', () => {
+		expect(orderGapAlts(['a', 'b', 'c'], [['a', 'b', 'c']])).toEqual(['a', 'b', 'c']);
+	});
+	it('puts an allele met late between the nodes the walks take around it', () => {
+		expect(orderGapAlts(['a', 'x', 'b', 'y'], [['a', 'x', 'b'], ['a', 'y', 'b']])).toEqual(['a', 'x', 'y', 'b']);
+	});
+	it('breaks a loop at the node met first', () => {
+		expect(orderGapAlts(['a', 'b'], [['a', 'b'], ['b', 'a']])).toEqual(['a', 'b']);
 	});
 });
 
@@ -285,5 +321,40 @@ describe('buildMsaGrid — degenerate inputs', () => {
 		const a = buildMsaGrid(gfa, { selectedSegId: 'nope', windowBp: 100 });
 		expect(a.note).toBeTruthy();
 		expect(a.blocks.length).toBe(0);
+	});
+});
+
+describe('groupGapAlts', () => {
+	it('keeps the nodes of one drawn node side by side', async () => {
+		const { groupGapAlts } = await import('./msa');
+		const group: Record<string, string> = { i1: 'X', i2: 'X', y: 'Y' };
+		// s is a small variant the drawing folds away: it stays with the node before it.
+		expect(groupGapAlts(['i1', 'y', 's', 'i2'], (id) => group[id] ?? null)).toEqual(['i1', 'i2', 'y', 's']);
+		expect(groupGapAlts(['i1', 's', 'y', 'i2'], (id) => group[id] ?? null)).toEqual(['i1', 's', 'i2', 'y']);
+	});
+});
+
+describe('buildMsaGrid — a walk stored on the other strand', () => {
+	// The walk runs right to left: through the window (3, 4), then out of it to
+	// the left (2) and on through an insertion (31) between 1 and 2, outside the
+	// window. That insertion is the flank's, not the window's.
+	const gfa = parseGfa(
+		[
+			'H\tVN:Z:1.1\tRS:Z:ref',
+			'S\t1\tACGTACGT',
+			'S\t2\tAAAACCCC',
+			'S\t3\tGGGGAAAA',
+			'S\t4\tGGGGTTTT',
+			'S\t5\tACGTACGT',
+			'S\t31\tTTTTTTTTTTTT',
+			'W\tref\t0\tchr1\t0\t40\t>1>2>3>4>5',
+			'W\trev\t0\tchr1\t0\t52\t<5<4<3<2<31<1'
+		].join('\n')
+	);
+
+	it('does not bring the flank’s alleles into the window', () => {
+		const a = buildMsaGrid(gfa, { referenceSample: 'ref', windowBp: 16, window: { start: 16, end: 32 } });
+		expect(blockIds(a)).not.toContain('31');
+		expect(blockIds(a)).toEqual(expect.arrayContaining(['3', '4']));
 	});
 });

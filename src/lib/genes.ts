@@ -94,5 +94,6 @@ export function geneToLocus(gene: GeneEntry, minWindow = 20000): string {
 		start = Math.max(0, gene.start - pad);
 		end = gene.end + pad;
 	}
-	return `${gene.contig}:${start}-${end}`;
+	// 1-based, inclusive: what the Locus field takes.
+	return `${gene.contig}:${start + 1}-${end}`;
 }

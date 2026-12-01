@@ -2,8 +2,9 @@
 //!
 //! `serialize` is whatever can write a subgraph as GFA — in production that is
 //! GBZ-base's `Subgraph::write_gfa`, and in tests it is a fixture's text. It is
-//! called twice, once per pass, and its output is consumed a line at a time and
-//! dropped, so nothing here scales with the number of haplotype walks.
+//! called once per pass (three times), and its output is consumed a line at a time and
+//! dropped, so no walk is kept. (Stage 2 does keep each site's distinct alleles
+//! until it clusters them; see `main.rs`.)
 
 use std::collections::HashMap;
 use std::io::{self, Write};
@@ -66,6 +67,7 @@ where
     let mut total_walks = 0usize;
     let mut walk_records = 0usize;
     let mut samples: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let (mut bad_s, mut bad_l, mut bad_w, mut p_lines) = (0usize, 0usize, 0usize, 0usize);
 
     {
         let mut sink = LineSink::new(|line: &[u8]| match gfa::line_type(line) {
@@ -74,16 +76,16 @@ where
                     reference_samples = rs;
                 }
             }
-            b'S' => {
-                if let Some(seg) = gfa::parse_segment(line) {
-                    graph.add_segment(seg);
-                }
-            }
-            b'L' => {
-                if let Some(l) = gfa::parse_link(line) {
-                    graph.links.push(l);
-                }
-            }
+            b'S' => match gfa::parse_segment(line) {
+                Some(seg) => graph.add_segment(seg),
+                None => bad_s += 1,
+            },
+            b'L' => match gfa::parse_link(line) {
+                Some(l) => graph.links.push(l),
+                None => bad_l += 1,
+            },
+            // Paths are not read: the reference and haplotypes must be W lines.
+            b'P' => p_lines += 1,
             b'W' => {
                 // `WT` counts the haplotypes collapsed into this record (1 when
                 // absent). Counting records instead would count traversal
@@ -96,6 +98,9 @@ where
                 let is_ref = ref_walk.is_none()
                     && reference_samples.iter().any(|rs| rs.as_bytes() == sample);
                 let field = gfa::walk_field(line);
+                if !gfa::walk_field_is_clean(field) {
+                    bad_w += 1;
+                }
                 if is_ref {
                     // The reference defines "forward": record each node's position
                     // so later walks can be oriented against it.
@@ -104,8 +109,11 @@ where
                         ref_idx.entry(s.id).or_insert(i);
                     }
                     agg.observe_walk(steps.iter().copied());
-                    if let Some((sample, hap, seq_id, start, end)) = gfa::parse_walk_meta(line) {
-                        ref_walk = Some(RefWalk { sample, hap, seq_id, start, end, steps });
+                    match gfa::parse_walk_meta(line) {
+                        Some((sample, hap, seq_id, start, end)) => {
+                            ref_walk = Some(RefWalk { sample, hap, seq_id, start, end, steps })
+                        }
+                        None => bad_w += 1,
                     }
                 } else {
                     // A haplotype that crosses the reference nodes predominantly in
@@ -131,6 +139,28 @@ where
         sink.finish();
     }
     agg.observe_links(&graph);
+
+    // Say so when the input could not be read in full, rather than dropping it.
+    if ref_walk.is_none() {
+        if reference_samples.is_empty() {
+            eprintln!(
+                "Warning: no RS:Z: reference sample on the H line, so there is no reference walk: \
+                 nothing is simplified and walk coverage includes every walk"
+            );
+        } else {
+            eprintln!(
+                "Warning: no W line for reference sample(s) {}: nothing is simplified",
+                reference_samples.join(" ")
+            );
+        }
+    }
+    if bad_s + bad_l + bad_w + p_lines > 0 {
+        eprintln!(
+            "Warning: {} S and {} L lines failed to parse and were dropped, {} W lines had \
+             unreadable steps, {} P lines were ignored (only W lines are read)",
+            bad_s, bad_l, bad_w, p_lines
+        );
+    }
 
     let segments_before = graph.segments.len();
     let links_before = graph.links.len();
@@ -222,6 +252,10 @@ where
         total_sequence_bp: unchop.segments.iter().map(|s| s.length).sum(),
         window: window.map(|(kind, _)| kind.to_string()),
         window_budget_nodes: window.and_then(|(_, n)| n),
+        dropped_segments: bad_s,
+        dropped_links: bad_l,
+        dropped_walks: bad_w,
+        ignored_paths: p_lines,
     };
 
     gfa::write_reduced(

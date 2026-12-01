@@ -8,9 +8,15 @@
 // walk — so a bubble is anchored purely to the reference coordinates where it
 // attaches, and can't drift from where the reference is cut.
 //
-// Minigraph-Cactus graphs are acyclic, so "longest/shortest path through the
-// bubble" is well-defined: over the bubble's oriented segments (a DAG), the most
-// and fewest alternate bases any route takes between its reference attachments.
+// "Longest/shortest path through the bubble" is the most and fewest alternate
+// bases a route takes between its reference attachments, over the bubble's
+// oriented segments. HPRC's Minigraph-Cactus graphs are acyclic by design
+// (checked on C4A, SMN1, LPA and dense chr20 VNTRs: no walk revisits a node and
+// the links hold no cycle), but they do have inversions: links that join
+// opposite strands (about 1 in 6 links in a dense chr20 region). Other graphs
+// (PGGB, a user's own GFA) can have cycles. So a bubble whose oriented segments
+// hold a cycle gets no path lengths, and a link back along the reference or onto
+// its other strand is not read as a deletion.
 // We deliberately do not classify these as insertions or deletions — we just
 // catalogue the two path lengths and let the reader interpret them against the
 // reference span the bubble covers.
@@ -150,16 +156,28 @@ function pathExtremes(
 	return longest === -Infinity ? null : { shortest, longest };
 }
 
-export function computeBubbles(gfa: Gfa, referenceSample: string): BubbleModel | null {
+export function computeBubbles(
+	gfa: Gfa,
+	referenceSample: string,
+	/** `skipsOnly`: the deletions alone (reference-to-reference links), for a view
+	 * that only needs them selectable. No bubble is catalogued and no walk is
+	 * scanned: a deletion whose link carries no walk count gets -1 (unknown). */
+	opts: { skipsOnly?: boolean } = {}
+): BubbleModel | null {
 	const refWalk = gfa.walks.find((w) => w.sample === referenceSample) ?? gfa.walks[0];
 	if (!refWalk) return null;
 
 	// Reference node -> [start, end) bp along the reference path.
 	const refCoord = new Map<string, { start: number; end: number }>();
+	/** The strand the reference walk reads each of its nodes on. */
+	const refOrient = new Map<string, '+' | '-'>();
 	let off = 0;
 	for (const s of refWalk.steps) {
 		const len = gfa.segments.get(s.id)?.length ?? 0;
-		if (!refCoord.has(s.id)) refCoord.set(s.id, { start: off, end: off + len });
+		if (!refCoord.has(s.id)) {
+			refCoord.set(s.id, { start: off, end: off + len });
+			refOrient.set(s.id, s.orient);
+		}
 		off += len;
 	}
 	const refLen = Math.max(1, off);
@@ -229,7 +247,7 @@ export function computeBubbles(gfa: Gfa, referenceSample: string): BubbleModel |
 
 	// --- Non-reference components -------------------------------------------
 	const seen = new Set<string>();
-	for (const id of gfa.segments.keys()) {
+	for (const id of opts.skipsOnly ? [] : gfa.segments.keys()) {
 		if (refCoord.has(id) || seen.has(id)) continue;
 		const comp = new Set<string>();
 		const attaches: number[] = [];
@@ -285,6 +303,17 @@ export function computeBubbles(gfa: Gfa, referenceSample: string): BubbleModel |
 		const [lo, hi] = a.start <= b.start ? [a, b] : [b, a];
 		const gap = hi.start - lo.end;
 		if (gap <= 0) continue; // adjacent reference nodes, not a jump
+		// A deletion leaves the earlier node's end and enters the later node's
+		// start, along the reference (or the same link read the other way). A
+		// link that goes back (a tandem duplication) or changes strand (an
+		// inversion) is not a deletion.
+		const [loId, hiId] = a.start <= b.start ? [l.from, l.to] : [l.to, l.from];
+		const flip = (o: string) => (o === '+' ? '-' : '+');
+		const forward =
+			l.from === loId
+				? l.fromOrient === refOrient.get(loId) && l.toOrient === refOrient.get(hiId)
+				: l.fromOrient === flip(refOrient.get(hiId)!) && l.toOrient === flip(refOrient.get(loId)!);
+		if (!forward) continue;
 		const key = `${Math.min(a.end, b.end)}>${Math.max(a.start, b.start)}`;
 		if (seenSkip.has(key)) continue;
 		seenSkip.add(key);
@@ -296,7 +325,7 @@ export function computeBubbles(gfa: Gfa, referenceSample: string): BubbleModel |
 			longest: 0, // …so both path lengths are 0 on the value axis
 			nodeCount: 0,
 			nodeIds: [],
-			coverage: edgeCov(l.from, l.to, l.coverage),
+			coverage: opts.skipsOnly ? (l.coverage ?? -1) : edgeCov(l.from, l.to, l.coverage),
 			isSkip: true,
 			linkFrom: l.from,
 			linkTo: l.to

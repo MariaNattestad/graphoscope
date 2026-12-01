@@ -11,18 +11,25 @@
 //! `src/lib/graph/forceLayout.ts`, so a walk revisiting a node still counts
 //! once. The reference walk is excluded (it is the backbone, not coverage).
 //!
-//! Walks are folded in one at a time and discarded, so this holds O(nodes +
-//! edges), never O(total steps).
+//! Edges are counted per *oriented* edge (`edge_key`): a walk `>1<2>3` uses
+//! `1+ -> 2-`, not `1+ -> 2+`. A self-loop (`>5>5`, a tandem repeat unit) is an
+//! edge like any other and is counted. Each walk counts once per edge however
+//! often it crosses it, like the node counts.
+//!
+//! Walks are folded in one at a time and discarded, so this pass holds one walk
+//! plus O(nodes + edges) of counts. (That bound is for this pass only; stage 2's
+//! allele tally in `alleles.rs` holds every distinct allele's steps per site.)
 
 use std::collections::{HashMap, HashSet};
 
-use crate::gfa::edge_key;
+use crate::gfa::{edge_key, EdgeKey};
 
 pub struct Coverage {
     /// Distinct non-reference walks through each output segment, by index.
     pub node: Vec<u32>,
-    /// Distinct non-reference walks across each undirected output edge.
-    pub edge: HashMap<(u32, u32), u32>,
+    /// Distinct non-reference walks across each oriented output edge, keyed by
+    /// `edge_key` (so `a+ -> b+` and its reverse reading `b- -> a-` are one key).
+    pub edge: HashMap<EdgeKey<u32>, u32>,
     /// Non-reference walks that *begin* at each segment, and that *end* there.
     ///
     /// A walk that stops inside the graph — rather than at the subgraph boundary
@@ -34,7 +41,7 @@ pub struct Coverage {
     pub non_ref_walks: usize,
     // Scratch reused across walks so counting allocates nothing per walk.
     seen_nodes: HashSet<u32>,
-    seen_edges: HashSet<(u32, u32)>,
+    seen_edges: HashSet<EdgeKey<u32>>,
 }
 
 impl Coverage {
@@ -50,8 +57,7 @@ impl Coverage {
         }
     }
 
-    /// Folds one non-reference walk (already rerouted and chain-mapped) in.
-    /// Folds one walk record in. `weight` is how many haplotypes that record
+    /// Folds one non-reference walk record (already rerouted and chain-mapped) in. `weight` is how many haplotypes that record
     /// stands for (its `WT` tag, or 1 when GBZ-base emitted every haplotype
     /// separately) — so the coverage numbers count haplotypes, matching `TW`,
     /// rather than counting deduplicated records.
@@ -79,11 +85,10 @@ impl Coverage {
 
         self.seen_edges.clear();
         for wd in steps.windows(2) {
-            let (a, b) = (wd[0].0, wd[1].0);
-            if a == b {
-                continue;
-            }
-            let k = edge_key(a, b);
+            let ((a, ra), (b, rb)) = (wd[0], wd[1]);
+            // `a == b` is a self-loop step (`map_walk` only merges steps inside
+            // a chain), so it is counted too.
+            let k = edge_key(a, ra, b, rb);
             if self.seen_edges.insert(k) {
                 *self.edge.entry(k).or_insert(0) += w;
             }

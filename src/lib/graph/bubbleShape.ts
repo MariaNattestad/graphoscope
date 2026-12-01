@@ -24,7 +24,7 @@ import { MinHeap } from './backbone';
  * up to halfway to the next variant on either side. One too
  * long to fit as an arc in that room becomes a hairpin of the same length
  * instead — two straight legs and a round top as wide as the room — so it grows
- * upward rather than into its neighbours.
+ * upward rather than into its neighbors.
  *
  * A strand with only one way back to the reference (a dead end) hangs up from
  * where it attaches. A variant's dead ends fan out across its room, each at its
@@ -222,7 +222,7 @@ export function bubbleStringSpots(
 		if (backboneSegIds.has(segId)) continue;
 		const startReach = reach.get(`${segId}:s`);
 		const endReach = reach.get(`${segId}:e`);
-		if (!startReach && !endReach) continue; // placed below, off its neighbours
+		if (!startReach && !endReach) continue; // placed below, off its neighbors
 		const len = chainPxLength.get(segId) ?? 0;
 		const n = chain.nodeIds.length - 1;
 		chain.nodeIds.forEach((nodeId, i) => {
@@ -300,7 +300,7 @@ export function loopPoint(ax: number, bx: number, along: number, total: number, 
 	const chord = bx - ax;
 	const theta = arcHalfAngle(chord, total);
 	if (theta === 0) return { x: ax + (total > 0 ? (along / total) * chord : chord / 2), height: 0 };
-	// The arc's centre sits over the chord's midpoint; φ sweeps from −θ at the left
+	// The arc's center sits over the chord's midpoint; φ sweeps from −θ at the left
 	// attachment to +θ at the right, measured from straight up.
 	const r = total / (2 * theta);
 	const mid = (ax + bx) / 2;
@@ -310,9 +310,9 @@ export function loopPoint(ax: number, bx: number, along: number, total: number, 
 		return { x: mid + r * Math.sin(phi), height: r * (Math.cos(phi) - Math.cos(theta)) };
 	}
 	const w = Math.min(hi - lo, 2 * halfWidth);
-	const centre = Math.min(Math.max(mid, lo + w / 2), hi - w / 2);
-	const xl = centre - w / 2;
-	const xr = centre + w / 2;
+	const center = Math.min(Math.max(mid, lo + w / 2), hi - w / 2);
+	const xl = center - w / 2;
+	const xr = center + w / 2;
 	const out = ax - xl;
 	const back = xr - bx;
 	const leg = Math.max(0, (total - out - back - (Math.PI * w) / 2) / 2);

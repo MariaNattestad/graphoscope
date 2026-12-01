@@ -62,6 +62,48 @@ test.describe('every page loads', () => {
 	}
 });
 
+test.describe('documentation pages', () => {
+	const pages: [string, RegExp][] = [
+		['/documentation', /Graphoscope documentation/],
+		['/documentation/reads-and-variants', /Reads and variants/],
+		['/documentation/hg003', /HG003 on the whole pangenome/],
+		['/documentation/simplify', /How Simplify works/],
+		['/documentation/gfaidx', /Open a gfaidx index/]
+	];
+	for (const [path, heading] of pages) {
+		test(path, async ({ page }) => {
+			await page.goto(path);
+			await expect(page.getByRole('heading', { level: 1 })).toHaveText(heading);
+		});
+	}
+
+	test('the hub links every documentation page', async ({ page }) => {
+		await page.goto('/documentation');
+		for (const href of ['/api', '/llms.txt', ...pages.slice(1).map(([p]) => p)]) {
+			await expect(page.locator(`nav a[href="${href}"]`)).toHaveCount(1);
+		}
+		// The tutorial sits under the first paragraph, not in the list of pages.
+		await expect(page.locator('main p.try a[href="/tutorial"]')).toHaveCount(1);
+	});
+
+	// Old doc URLs are linked from outside (and from older builds of the app), so
+	// each is a redirect that keeps the #anchor.
+	const moved: [string, string][] = [
+		['/about', '/documentation'],
+		['/experimental/guide#walks', '/documentation/reads-and-variants#walks'],
+		['/experimental/hg003#gref', '/documentation/hg003#gref'],
+		['/experimental/examples', '/documentation/hg003'],
+		['/gfaidx-docs#graphs', '/documentation/gfaidx#graphs']
+	];
+	for (const [from, to] of moved) {
+		test(`${from} redirects to ${to}`, async ({ page }) => {
+			await page.goto(from);
+			await expect(page).toHaveURL((u) => u.pathname + u.hash === to);
+			await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+		});
+	}
+});
+
 test.describe('/gfa viewer', () => {
 	test('bundled MLPH example', async ({ page }) => {
 		await page.goto('/gfa');
@@ -83,6 +125,17 @@ test.describe('/gfa viewer', () => {
 			await exerciseGraphView(page);
 		});
 	}
+
+	test('a node inside an insertion gets its gRef coordinate', async ({ page }) => {
+		await page.goto('/gfa?example=gref&select=11');
+		await waitForDone(page);
+		// The bar under the graph names the selected node, with its gRef coordinate.
+		const bar = page.locator('.selbar');
+		await expect(bar).toContainText('chr1_1_alt:112–171');
+		await expect(bar).toContainText('off the reference');
+		// The gRef paths are coordinates, not haplotypes: 6 walks, not 9.
+		expect(await page.evaluate(() => window.graphoscope?.complexity?.walks)).toBe(6);
+	});
 
 	test('rejects a file that is not a GFA', async ({ page }) => {
 		await page.goto('/gfa');
@@ -133,15 +186,17 @@ test.describe('links for agents', () => {
 		expect(new URL(page.url()).searchParams.get('theme')).toBe('light');
 		expect(new URL(page.url()).searchParams.get('mark')).toBe('chr2:238,000,000-238,001,000,test');
 		expect(new URL(page.url()).searchParams.get('labels')).toBe('none');
-		// The Length labels slider shows the linked stop, and moving it rewrites the link.
+		// The Length labels slider (the graph view's ⚙ menu) shows the linked stop, and moving it rewrites the link.
+		await page.getByRole('button', { name: 'Graph view settings' }).click();
 		const slider = page.getByRole('slider');
 		await expect(slider).toHaveAttribute('aria-valuetext', 'none');
-		await slider.fill('2');
-		await expect.poll(() => new URL(page.url()).searchParams.get('labels')).toBe('1kb');
+		// 1 kb is the default (left out of the link), so move to 100 bp.
+		await slider.fill('1');
+		await expect.poll(() => new URL(page.url()).searchParams.get('labels')).toBe('100');
 
-		await page.getByRole('tablist', { name: 'Sidebar' }).getByRole('tab', { name: 'Settings' }).click();
+		await page.keyboard.press('Escape');
 		const download = page.waitForEvent('download');
-		await page.getByRole('button', { name: /Export PNG/ }).click();
+		await page.getByRole('button', { name: 'Export PNG' }).click();
 		const png = readFileSync((await (await download).path())!);
 		const meta = readPngText(new Uint8Array(png));
 		expect(meta.Software).toBe('Graphoscope');
@@ -154,6 +209,211 @@ test.describe('links for agents', () => {
 		await waitForDone(page);
 		await expect(page.locator('html')).toHaveAttribute('data-status', 'error');
 		await expect(page.getByTestId('param-warnings')).toContainText('example=nope');
+	});
+});
+
+// A sample over the graph, on the bundled example: GBZ-base's MICB test graph and
+// HG003 short reads, both read by range request from this server.
+test.describe('reads over the graph', () => {
+	const link =
+		'/?ref=grch38&db=/examples/micb-kir3dl1.gbz.db&reads=/examples/micb-kir3dl1_HG003.gaf.db&sample=HG003&locus=chr6:31500000-31506000';
+
+	test('reads load, and the page is done only once they are in', async ({ page }) => {
+		await page.goto(link);
+		await waitForDone(page);
+		expect(await page.evaluate(() => window.graphoscope?.sample?.reads)).toBeGreaterThan(0);
+		expect(await page.evaluate(() => window.graphoscope?.warnings)).toEqual([]);
+	});
+
+	test('pileup=1 opens the pileup on the zoomed stretch', async ({ page }) => {
+		await page.goto(`${link}&range=chr6:31502000-31502600&pileup=1`);
+		await waitForDone(page);
+		await expect(page.locator('.pile .pile-status')).toContainText(/\d+ reads/);
+		await expect(page.locator('.pile .pile-status')).toContainText('HG003');
+	});
+
+	test('depth=0 hides the ribbons and stays in the link', async ({ page }) => {
+		await page.goto(`${link}&depth=0`);
+		await waitForDone(page);
+		// The depth switch is in the graph view's ⚙ menu.
+		await page.getByRole('button', { name: 'Graph view settings' }).click();
+		await expect(page.getByLabel('Read depth on the graph')).not.toBeChecked();
+		expect(new URL(page.url()).searchParams.get('depth')).toBe('0');
+	});
+});
+
+// A VCF that declares vg's AT: placed on the graph's alleles in the pileup.
+// Its records are on the reference, so the graph view draws them in the band.
+test('a graph caller\'s VCF is drawn on the graph', async ({ page }) => {
+	await page.goto(
+		'/?ref=grch38&db=/examples/micb-kir3dl1.gbz.db&coverage=/examples/micb-kir3dl1_HG003.cov.db&calls=/examples/micb-kir3dl1_HG003.vcf.bgz&sample=HG003&locus=chr6:31500000-31506000'
+	);
+	await waitForDone(page);
+	// Three records; the third's only ALT is `*`, which the VCF reader leaves out.
+	expect(await page.evaluate(() => window.graphoscope?.sample?.vcf?.variants)).toBe(2);
+	expect(await page.evaluate(() => window.graphoscope?.calls)).toEqual({ onGraph: 0, inBand: 2 });
+});
+
+// Bring your own: a graph, reads, coverage and a VCF picked as local files in the
+// query menu, read in place (never uploaded), replace whatever was loaded.
+test.describe('your own graph, reads and calls', () => {
+	const EX = 'static/examples';
+	// 3 kb: both VCF records, and narrow enough for the pileup.
+	const start = '/?ref=grch38&db=/examples/micb-kir3dl1.gbz.db&locus=chr6:31500000-31503000';
+	const openMenu = async (page: Page) => {
+		await page.locator('.querypill').click();
+		await expect(page.getByRole('dialog', { name: 'Query' })).toBeVisible();
+	};
+	/** The file picker on one row of the menu's Your own files panel. */
+	const fileInput = (page: Page, label: string) =>
+		page.locator('.qp-own .qp-sample-row', { has: page.locator('.qp-sample-label', { hasText: new RegExp(`^${label}$`) }) }).locator('input[type="file"]');
+
+	test('local files picked in the query menu load the graph, the reads and the calls', async ({ page }) => {
+		await page.goto(start);
+		await waitForDone(page);
+		expect(await page.evaluate(() => window.graphoscope?.sample)).toBeNull();
+		await openMenu(page);
+		// A graph given in the link already counts as your own files.
+		await expect(page.getByRole('radio', { name: /Your own files/ })).toHaveAttribute('aria-checked', 'true');
+		await fileInput(page, 'Graph').setInputFiles(`${EX}/micb-kir3dl1.gbz.db`);
+		await expect(page.locator('.qp-sample-file')).toHaveText('micb-kir3dl1.gbz.db');
+		await fileInput(page, 'Reads').setInputFiles(`${EX}/micb-kir3dl1_HG003.gaf.db`);
+		await fileInput(page, 'Coverage').setInputFiles(`${EX}/micb-kir3dl1_HG003.cov.db`);
+		await page.getByPlaceholder("the sample's name, such as HG002").fill('HG003');
+		await fileInput(page, 'Calls').setInputFiles([`${EX}/micb-kir3dl1_HG003.vcf.bgz`, `${EX}/micb-kir3dl1_HG003.vcf.bgz.tbi`]);
+		await page.getByRole('button', { name: 'Query', exact: true }).click();
+		await waitForDone(page);
+		const sample = await page.evaluate(() => window.graphoscope?.sample);
+		expect(sample?.name).toBe('HG003');
+		expect(sample?.coverage).toBe('ready');
+		expect(sample?.vcf?.variants).toBe(2);
+		expect(sample?.graphMismatch).toBeNull();
+		expect(await page.evaluate(() => window.graphoscope?.sample?.coverage)).toBe('ready');
+		// The pileup reads the reads file in place.
+		const pileup = page.getByRole('button', { name: 'Pileup', exact: true });
+		if ((await pileup.getAttribute('aria-pressed')) !== 'true') await pileup.click();
+		await expect(page.locator('.pile .pile-status')).toContainText(/\d+ reads/, { timeout: 60_000 });
+		// The menu says the files are the user's own, and offers to clear them.
+		await openMenu(page);
+		await expect(page.getByText(/Your own files are loaded/)).toBeVisible();
+	});
+
+	test('Reads and variants in the menu: None drops the sample, Your own files opens the panel, all on /', async ({ page }) => {
+		// With no sample the hosted graph is queried; it is not fetched here, and the menu works either way.
+		await page.route(/human-pangenomics/, (route) => route.abort());
+		await page.goto('/?ref=grch38&db=/examples/micb-kir3dl1.gbz.db&reads=/examples/micb-kir3dl1_HG003.gaf.db&sample=HG003&locus=chr6:31500000-31503000');
+		await waitForDone(page);
+		expect(await page.evaluate(() => window.graphoscope?.sample?.name)).toBe('HG003');
+		await openMenu(page);
+		await expect(page.getByRole('radio', { name: /Your own files/ })).toHaveAttribute('aria-checked', 'true');
+		await page.getByRole('radio', { name: /^None/ }).click();
+		await expect(page).toHaveURL((u) => u.pathname === '/' && !u.searchParams.has('reads') && !u.searchParams.has('db') && u.searchParams.get('locus') === 'chr6:31500000-31503000');
+		await expect(page.locator('html[data-status=done], html[data-status=error]')).toHaveCount(1, { timeout: 60_000 });
+		expect(await page.evaluate(() => window.graphoscope?.sample)).toBeNull();
+		await expect(page.getByRole('radio', { name: /^None/ })).toHaveAttribute('aria-checked', 'true');
+		await page.getByRole('radio', { name: /Your own files/ }).click();
+		await expect(fileInput(page, 'Reads')).toHaveCount(1);
+		expect(new URL(page.url()).pathname).toBe('/');
+	});
+
+	test('a VCF on reference positions goes in the band under the graph', async ({ page }) => {
+		// The same records with no AT declared: an ordinary VCF, placed by position.
+		const { gunzipSync } = await import('node:zlib');
+		const vcf = gunzipSync(readFileSync(`${EX}/micb-kir3dl1_HG003.vcf.bgz`))
+			.toString()
+			.split('\n')
+			.filter((l) => !l.startsWith('##INFO=<ID=AT'))
+			.join('\n');
+		await page.goto(start);
+		await waitForDone(page);
+		await openMenu(page);
+		await fileInput(page, 'Calls').setInputFiles({ name: 'linear.vcf', mimeType: 'text/plain', buffer: Buffer.from(vcf) });
+		await page.getByRole('button', { name: 'Query', exact: true }).click();
+		await waitForDone(page);
+		expect(await page.evaluate(() => window.graphoscope?.sample?.vcf?.variants)).toBe(2);
+		expect(await page.evaluate(() => window.graphoscope?.calls)).toEqual({ onGraph: 0, inBand: 2 });
+	});
+});
+
+// The same sample as a dataset: one manifest, a coverage track for the depth,
+// and reads fetched only when the pileup opens. Everything is a static file read
+// by range request from the production build, which is what GitHub Pages serves.
+test.describe('a dataset from static files', () => {
+	const link = '/?dataset=/examples/micb-kir3dl1.json&locus=chr6:31500000-31506000';
+	type Cost = { requests: number; bytes: number; diskBlocks: number };
+	const fetchCost = (page: import('@playwright/test').Page) =>
+		page.evaluate(() => (window.graphoscope as unknown as { fetch: Record<string, Cost> }).fetch);
+
+	test('an old /experimental link redirects to / with its parameters', async ({ page }) => {
+		await page.goto(link.replace('/?', '/experimental?'));
+		await waitForDone(page);
+		expect(new URL(page.url()).pathname).toBe('/');
+		expect(new URL(page.url()).searchParams.get('dataset')).toBe('/examples/micb-kir3dl1.json');
+		expect(await page.evaluate(() => window.graphoscope?.sample)).not.toBeNull();
+	});
+
+	test('depth comes from the coverage track, with no reads loaded', async ({ page }) => {
+		await page.goto(link);
+		await waitForDone(page);
+		expect(await page.evaluate(() => window.graphoscope?.sample?.coverage)).toBe('ready');
+		await page.getByRole('button', { name: 'Graph view settings' }).click();
+		await expect(page.getByLabel('Read depth on the graph')).toBeChecked();
+		await page.keyboard.press('Escape');
+		const cost = await fetchCost(page);
+		expect(cost.reads).toBeUndefined();
+		// The budget: a window's tracks are a few blocks, not the file.
+		expect(cost.tracks.requests).toBeLessThanOrEqual(6);
+		expect(cost.tracks.bytes).toBeLessThanOrEqual(512 * 1024);
+		// The manifest stands for its files in the link.
+		const params = new URL(page.url()).searchParams;
+		expect(params.get('dataset')).toBe('/examples/micb-kir3dl1.json');
+		expect(params.get('sample')).toBe('HG003');
+		expect(params.has('db')).toBe(false);
+		expect(params.has('reads')).toBe(false);
+		expect(await page.evaluate(() => window.graphoscope?.warnings)).toEqual([]);
+	});
+
+	test('the pileup fetches the reads for the stretch it shows', async ({ page }) => {
+		await page.goto(`${link}&range=chr6:31502000-31502600&pileup=1`);
+		await waitForDone(page);
+		await expect(page.locator('.pile .pile-status')).toContainText(/\d+ reads/);
+		const cost = await fetchCost(page);
+		expect(cost.reads.requests).toBeGreaterThan(0);
+		// A 600 bp stretch at 40x is a few hundred reads, not the window's thousands.
+		const shown = Number((await page.locator('.pile .pile-status').innerText()).match(/([\d,]+) reads/)![1].replace(/,/g, ''));
+		expect(shown).toBeGreaterThan(50);
+		expect(shown).toBeLessThan(2000);
+	});
+
+	test('with no range, the pileup starts on the locus asked for', async ({ page }) => {
+		// The graph shows more than the 2 kb asked for (its context), too much for
+		// the pileup: it shows the 2 kb.
+		await page.goto('/?dataset=/examples/micb-kir3dl1.json&locus=chr6:31502000-31504000&context=10000&pileup=1');
+		await waitForDone(page);
+		await expect(page.locator('.pile .pile-status')).toContainText(/chr6:31,50[12],\d+–31,50[34],\d+ · [\d,]+ reads/);
+	});
+
+	test('zoomed out, a selected node gets its reads', async ({ page }) => {
+		// The window is too wide for the pileup, so it lays out the stretch around
+		// the selected node: the reads for that stretch are fetched too.
+		await page.goto(
+			'/?dataset=/examples/micb-kir3dl1.json&locus=chr6:31502000-31504000&context=10000&pileup=1&select=u59'
+		);
+		await waitForDone(page);
+		const header = await page.locator('.pile .pile-status').innerText();
+		expect(Number(header.match(/([\d,]+) reads/)![1].replace(/,/g, ''))).toBeGreaterThan(50);
+	});
+
+	test('a second visit reads its blocks from disk', async ({ page }) => {
+		await page.goto(link);
+		await waitForDone(page);
+		const first = await fetchCost(page);
+		await page.goto('about:blank');
+		await page.goto(link);
+		await waitForDone(page);
+		const second = await fetchCost(page);
+		expect(second.graph.diskBlocks + second.tracks.diskBlocks).toBeGreaterThan(0);
+		expect(second.graph.bytes + second.tracks.bytes).toBeLessThan(first.graph.bytes + first.tracks.bytes);
 	});
 });
 
@@ -185,12 +445,12 @@ test.describe('a gfaidx index', () => {
 		expect(state.warnings).toEqual([]);
 		// The region, on the index's CHM13 walk (picked as the reference).
 		expect(state.query.path).toBe('CHM13#0#chr2');
-		expect(state.query.end - state.query.start).toBe(10_000);
+		// 238,030,000-238,040,000 is 1-based and inclusive, as everywhere in the app: 10,001 bp.
+		expect(state.query.end - state.query.start).toBe(10_001);
 		expect(state.complexity.namedWalks).toBeGreaterThan(30);
 		// Simplified for drawing, from the full region gfaidx returned.
 		expect(state.complexity.nodes).toBeLessThan(state.complexity.nodesBeforeSimplification);
-		// The haplotype panel lists real samples, and the link's pin traced one's two haplotypes.
-		await expect(page.getByText('GRCh38', { exact: true }).first()).toBeVisible();
+		// The walks have real sample names, and the link's pin traced one's two haplotypes (named in the bar under the graph).
 		await expect(page.getByText(/HG00621 · hap 1/)).toBeVisible();
 		await expect(page.getByText(/HG00621 · hap 2/)).toBeVisible();
 		// The address bar names the index, path and region that are on screen.

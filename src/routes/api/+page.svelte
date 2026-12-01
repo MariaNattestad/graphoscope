@@ -101,7 +101,7 @@
 		}
 
 		// Resolve a gene symbol to coordinates, exactly as the interactive app does.
-		const looksLikeLocus = /:\s*[\d,]+\s*-\s*[\d,]+\s*$/.test(input);
+		const looksLikeLocus = /:\s*[\d,_ ]+\s*(?:[-‐-―−﹣－]|\.\.)\s*[\d,_ ]+\s*$/.test(input);
 		let coordText = input;
 		let gene: string | null = null;
 		try {

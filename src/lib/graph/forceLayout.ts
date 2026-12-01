@@ -97,7 +97,7 @@ export interface LayoutResult {
 	backbones: BackboneInfo[];
 	backboneSegIds: Set<string>;
 	/** Reference-free modes only: the reference path's segments, so they can still
-	 * be coloured as the reference even though nothing is laid out along it.
+	 * be colored as the reference even though nothing is laid out along it.
 	 * (Kept apart from `backboneSegIds`, which also means "drawn on the axis".) */
 	referenceSegIds?: Set<string>;
 	/** `${from}>${to}` (both orientations) for each pair of segments that follow
@@ -111,7 +111,7 @@ export interface LayoutResult {
 	maxPathCoverage: number;
 	/** Assembly mode only (assemblyLayout.ts): extra geometry the canvas draws. */
 	assembly?: {
-		/** Backbone segment → [start, end] as a fraction of its reference, for colour. */
+		/** Backbone segment → [start, end] as a fraction of its reference, for color. */
 		refFrac: Map<string, [number, number]>;
 		/** Deletions laid out through a hidden route node, drawn as dashed arcs. */
 		routes: { from: string; to: string; fromNode: string; toNode: string; nodeIds: string[]; skipBp: number }[];
@@ -185,7 +185,7 @@ const BUBBLE_Y_STEP_DIVISOR = 20;
  * reference, not a distant line with tall connectors. */
 const STRAIGHTEN_GAP_STEPS = 1.35;
 /** Pull back toward each bubble node's spot on its loop, in x and y. Gentle in x
- * so neighbouring strands can still push each other apart sideways. */
+ * so neighboring strands can still push each other apart sideways. */
 const ANCHOR_X_STRENGTH = 0.03;
 const SPREAD_Y_STRENGTH = 0.15;
 /** Bubble strands' personal space (see beadForce): bead radius as a fraction of
@@ -347,7 +347,7 @@ function seedLayered(ctx: FreeCtx) {
  *     sequence distance, but with no chosen reference path.
  *  2. Crossing minimisation — bucket segments into layers by rank, then run the
  *     barycenter heuristic (repeatedly reorder each layer by the mean row of its
- *     neighbours in the adjacent layer), which is the standard, cheap way to cut
+ *     neighbors in the adjacent layer), which is the standard, cheap way to cut
  *     edge crossings in layered drawings.
  *  3. Coordinate assignment — place each chain horizontally across its rank at the
  *     row the ordering earned it. A light relaxation afterwards only resolves
@@ -499,9 +499,9 @@ function seedRadial(ctx: FreeCtx) {
 }
 
 /** FM³ seeding: run the multilevel FM³ engine on the *segment* graph (one node
- * per segment, not per bead) to get a clean, untangled centre for each segment,
- * then lay each segment's bead chain out through that centre, oriented along the
- * local flow (the principal axis of the directions to its neighbours). The final
+ * per segment, not per bead) to get a clean, untangled center for each segment,
+ * then lay each segment's bead chain out through that center, oriented along the
+ * local flow (the principal axis of the directions to its neighbors). The final
  * relaxation in runFreeLayout then bends the strands into the characteristic
  * noodle look. See fm3.ts for the algorithm. */
 function seedFm3(ctx: FreeCtx) {
@@ -510,7 +510,7 @@ function seedFm3(ctx: FreeCtx) {
 
 	// One FM³ edge per graph link between two laid-out segments (deduped, and
 	// self-loops dropped). Desired length ≈ half of each segment's on-screen span
-	// plus a gap, so two linked segments' ends meet rather than their centres.
+	// plus a gap, so two linked segments' ends meet rather than their centers.
 	const edgeSeen = new Set<string>();
 	const edges: Fm3Edge[] = [];
 	for (const link of ctx.graph.links) {
@@ -529,8 +529,8 @@ function seedFm3(ctx: FreeCtx) {
 	const { pos } = runFm3({ nodes: segIds, edges, iterationsPerLevel: 40 });
 
 	// Orientation: lay each segment's strand along the principal axis of the
-	// directions from its centre to its neighbours' centres (a 2×2 orientation
-	// tensor). For a path-like node that's the line through its two neighbours, so
+	// directions from its center to its neighbors' centers (a 2×2 orientation
+	// tensor). For a path-like node that's the line through its two neighbors, so
 	// the strand lies along the flow instead of at a random angle.
 	const adjacency = buildAdjacency(ctx.graph);
 	for (const chain of ctx.chains) {
@@ -935,7 +935,7 @@ export function buildAndRunLayout(graph: GfaGraph, options: LayoutOptions = {}):
 	// The chosen walk's off-backbone segments are pinned to a single horizontal line
 	// a clear gap *below* the reference. `straightenY` is that line (component 0's
 	// baseline is 0); `straightenSet` is the segments that land on it. The bubbles
-	// hanging directly off the walk (a bounded BFS through non-backbone neighbours)
+	// hanging directly off the walk (a bounded BFS through non-backbone neighbors)
 	// get *permission to settle down beside it* — seeded and pulled toward the track
 	// rather than being held above with every other bubble — so the walk reads as a
 	// self-contained lower track with its own local variation, while unrelated bubbles
@@ -1109,7 +1109,7 @@ export function buildAndRunLayout(graph: GfaGraph, options: LayoutOptions = {}):
 	}
 
 	// Pulls each bubble node back toward its spot on its loop of string, so the
-	// strand keeps that shape while charge and collide only nudge neighbouring
+	// strand keeps that shape while charge and collide only nudge neighboring
 	// strands apart. Without it a bubble slides arbitrarily far from where it
 	// attaches.
 	function anchorForce(alpha: number) {
@@ -1127,7 +1127,7 @@ export function buildAndRunLayout(graph: GfaGraph, options: LayoutOptions = {}):
 	// Gives every strand a little personal space, so two strands are gently kept
 	// from passing through or twisting around each other. Each interior node of a
 	// bubble strand is a bead about a third of its spacing along the strand, so
-	// neighbouring beads on one strand never push each other. Only bubble beads
+	// neighboring beads on one strand never push each other. Only bubble beads
 	// take part: the reference is pinned, and a strand's two ends are left free so
 	// they still meet the strands they link to.
 	const beadRadius = new Map<SimNode, number>();
@@ -1161,7 +1161,7 @@ export function buildAndRunLayout(graph: GfaGraph, options: LayoutOptions = {}):
 	// the reference line, and never leaves its variant's room. The forces above
 	// only push; near the end of the run, when every force is weak, bead spacing
 	// and links could still win and leave strands under the line or tangled into
-	// a neighbour's space. One shared floor flattened everything a dense tangle
+	// a neighbor's space. One shared floor flattened everything a dense tangle
 	// pushed down onto a single indistinguishable line, so each node's floor is
 	// its own: a clearance that varies per segment (1–2×, the same along a strand
 	// so it stays smooth), plus half of however far its spot on the loop sits

@@ -33,14 +33,17 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::gfa::{NodeId, Step};
+use crate::gfa::{edge_key, EdgeKey, NodeId, Step};
 use crate::simplify::Graph;
 
 /// Where an allele enters or leaves its site.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum End {
-    /// Through a boundary reference node.
-    Bound(NodeId),
+    /// Through a boundary reference node, and the orientation the allele
+    /// (read from `from` to `to`) traverses it in. The orientation is what
+    /// says which link to the boundary the allele uses: `b+ -> x` and
+    /// `b- -> x` are different links.
+    Bound(NodeId, bool),
     /// A walk starts or stops inside the site: the node, and whether it is the
     /// node's end side (as opposed to its start side) that the walk doesn't
     /// continue through.
@@ -249,7 +252,7 @@ pub fn plan_sites(graph: &Graph, ref_steps: &[Step]) -> AllelePlan {
 impl AllelePlan {
     fn rank(&self, e: &End) -> (u8, u64, bool) {
         match *e {
-            End::Bound(id) => (0, self.ref_index[&id] as u64, false),
+            End::Bound(id, rev) => (0, self.ref_index[&id] as u64, rev),
             End::Terminal(id, side) => (1, id, side),
         }
     }
@@ -267,11 +270,11 @@ impl AllelePlan {
                 // A walk's first step inside a site enters through its start
                 // side when read forward; its last step leaves through its end.
                 let from = match i.checked_sub(1).map(|p| steps[p].id) {
-                    Some(b) if site.is_bound(b) => End::Bound(b),
+                    Some(b) if site.is_bound(b) => End::Bound(b, steps[i - 1].rev),
                     _ => End::Terminal(steps[i].id, steps[i].rev),
                 };
                 let to = match steps.get(j).map(|s| s.id) {
-                    Some(b) if site.is_bound(b) => End::Bound(b),
+                    Some(b) if site.is_bound(b) => End::Bound(b, steps[j].rev),
                     _ => End::Terminal(steps[j - 1].id, !steps[j - 1].rev),
                 };
                 f(Piece::Allele { site: k, i, j, from, to });
@@ -284,8 +287,8 @@ impl AllelePlan {
                             site: k,
                             i: i + 1,
                             j: i + 1,
-                            from: End::Bound(steps[i].id),
-                            to: End::Bound(next.id),
+                            from: End::Bound(steps[i].id, steps[i].rev),
+                            to: End::Bound(next.id, next.rev),
                         });
                     }
                 }
@@ -297,8 +300,14 @@ impl AllelePlan {
     /// The allele in canonical orientation, and whether the walk read it reversed.
     fn canonical(&self, from: End, to: End, steps: &[Step]) -> (Allele, bool) {
         if self.rank(&to) < self.rank(&from) {
+            // Read the other way, each boundary is crossed the other way round;
+            // a terminal names a side of a node, which reading doesn't change.
+            let flip = |e: End| match e {
+                End::Bound(id, rev) => End::Bound(id, !rev),
+                t => t,
+            };
             let steps = steps.iter().rev().map(|s| Step { id: s.id, rev: !s.rev }).collect();
-            (Allele { from: to, to: from, steps }, true)
+            (Allele { from: flip(to), to: flip(from), steps }, true)
         } else {
             (Allele { from, to, steps: steps.to_vec() }, false)
         }
@@ -384,7 +393,8 @@ impl AllelePlan {
     /// consecutive steps of a representative, inside each site.
     pub fn apply_to_graph(&mut self, graph: &mut Graph) {
         let mut kept_nodes: HashSet<NodeId> = HashSet::new();
-        let mut kept_links: HashSet<(NodeId, NodeId)> = HashSet::new();
+        // Oriented (`edge_key`), so a kept `a+ -> b+` does not also keep `a+ -> b-`.
+        let mut kept_links: HashSet<EdgeKey<NodeId>> = HashSet::new();
         let mut walked: HashSet<u32> = HashSet::new();
         for (k, site) in self.sites.iter().enumerate() {
             if site.reps.is_empty() {
@@ -392,17 +402,17 @@ impl AllelePlan {
             }
             walked.insert(k as u32);
             for r in &site.reps {
-                let mut ids: Vec<NodeId> = Vec::with_capacity(r.steps.len() + 2);
-                if let End::Bound(b) = r.from {
-                    ids.push(b);
+                let mut path: Vec<Step> = Vec::with_capacity(r.steps.len() + 2);
+                if let End::Bound(b, rev) = r.from {
+                    path.push(Step { id: b, rev });
                 }
-                ids.extend(r.steps.iter().map(|s| s.id));
-                if let End::Bound(b) = r.to {
-                    ids.push(b);
+                path.extend_from_slice(&r.steps);
+                if let End::Bound(b, rev) = r.to {
+                    path.push(Step { id: b, rev });
                 }
                 kept_nodes.extend(r.steps.iter().map(|s| s.id));
-                for w in ids.windows(2) {
-                    kept_links.insert(pair(w[0], w[1]));
+                for w in path.windows(2) {
+                    kept_links.insert(edge_key(w[0].id, w[0].rev, w[1].id, w[1].rev));
                 }
             }
         }
@@ -414,7 +424,7 @@ impl AllelePlan {
             let inside = in_walked_site(l.from)
                 || in_walked_site(l.to)
                 || self.bound_pair.get(&(l.from, l.to)).is_some_and(|k| walked.contains(k));
-            !inside || kept_links.contains(&pair(l.from, l.to))
+            !inside || kept_links.contains(&edge_key(l.from, l.from_rev, l.to, l.to_rev))
         });
         graph.index.clear();
         for (i, s) in graph.segments.iter().enumerate() {
@@ -437,14 +447,6 @@ impl AllelePlan {
                 }
             }
         });
-    }
-}
-
-fn pair(a: NodeId, b: NodeId) -> (NodeId, NodeId) {
-    if a <= b {
-        (a, b)
-    } else {
-        (b, a)
     }
 }
 

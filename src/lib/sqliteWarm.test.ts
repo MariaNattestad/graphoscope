@@ -12,6 +12,9 @@ const PAGE = 4096;
 /** An in-memory RangeReader that counts fetches and records which blocks are
  * cached, so a test can tell what the warm-up pulled in. */
 class FakeReader implements RangeReader {
+	diskHits = 0;
+	flush() {}
+	async attachDisk() {}
 	cached = new Set<number>();
 	requestCount = 0;
 	bytesFetched = 0;

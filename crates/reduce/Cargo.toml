@@ -11,9 +11,10 @@ name = "graphoscope-reduce"
 path = "src/main.rs"
 
 [dependencies]
-# GBZ-base is used unmodified, from crates.io, purely for indexed subgraph
-# retrieval (open the .gbz.db, extract the locus). Everything downstream of
-# that — simplification, walk aggregation, the reduced GFA — is ours.
+# GBZ-base does the indexed retrieval (open the .gbz.db, extract the locus; open
+# the .gaf.db, extract the reads). Everything downstream of that —
+# simplification, walk aggregation, the reduced GFA — is ours. One SQL statement
+# of it is patched (see scripts/vendor-gbz-base.sh).
 gbz-base = "0.5.1"
 gbz = "0.6.1"
 getopts = "0.2"
@@ -21,6 +22,9 @@ getopts = "0.2"
 # GBZ-base pulls in SQLite; keep the bundled build so the wasm target compiles
 # the C sources itself (see scripts/build-wasm.sh for the WASI SDK flags).
 rusqlite = { version = "0.38", features = ["bundled", "fallible_uint"] }
+# The track databases (crates/tracks/src/trackdb.rs) are zstd blocks; gbz and
+# gbz-base already link this version, so it adds nothing to the wasm.
+zstd = "0.13"
 
 # simple-sds 0.4.1 does not build for 32-bit wasm as published: it defaults to a
 # `libc`/mmap feature wasm lacks, and two size constants overflow a 32-bit usize.
@@ -29,6 +33,9 @@ rusqlite = { version = "0.38", features = ["bundled", "fallible_uint"] }
 # (Native builds resolve this the same way, so both targets stay identical.)
 [patch.crates-io]
 simple-sds = { path = "vendor/simple-sds" }
+# The read-block lookup, bounded so that a whole-genome reads database is read
+# by a few pages per window: scripts/vendor-gbz-base.sh.
+gbz-base = { path = "vendor/gbz-base" }
 
 [profile.release]
 opt-level = 3
