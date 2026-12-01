@@ -114,6 +114,7 @@
 		backboneNote = null,
 		reportExtra,
 		hasTraversals = true,
+		simplifyNote = null,
 		windowedSubgraph = false,
 		initialView = { marks: [] },
 		hiddenSets = $bindable(new Set<number>()),
@@ -146,6 +147,9 @@
 		 * shows a note and the default coloring avoids coverage. Defaults to true (the
 		 * hosted locus browser, whose walks load on demand). */
 		hasTraversals?: boolean;
+		/** Why this graph cannot be simplified, said under a switched-off Simplify
+		 * choice (a GFA with no walks to tell alleles apart). Null where it can. */
+		simplifyNote?: string | null;
 		/** Layout mode to open on (before the user touches the control). The /gfa page
 		 * uses this to start a no-reference graph in a reference-free mode. Omitted →
 		 * the default anchored mode. */
@@ -448,6 +452,15 @@
 	let simplifyMenuOpen = $state(false);
 	let simplifyMenuEl = $state<HTMLElement>();
 	let simplifyBtn = $state<HTMLElement>();
+	/** The graph rail's Backbone menu (a GFA of the user's own): which walk or path is the straight axis. */
+	let backboneMenuOpen = $state(false);
+	let backboneMenuEl = $state<HTMLElement>();
+	let backboneBtn = $state<HTMLElement>();
+	const backboneMenuPos = $derived.by(() => {
+		if (!backboneMenuOpen || !backboneBtn) return null;
+		const r = backboneBtn.getBoundingClientRect();
+		return { top: Math.max(8, Math.min(r.top - 4, window.innerHeight - 340)), left: r.right + 8 };
+	});
 	const simplifyMenuPos = $derived.by(() => {
 		if (!simplifyMenuOpen || !simplifyBtn) return null;
 		const r = simplifyBtn.getBoundingClientRect();
@@ -494,13 +507,14 @@
 		return () => clearTimeout(t);
 	});
 	$effect(() => {
-		if (!railPop && !hoverMenuOpen && !callMenuOpen && !simplifyMenuOpen) return;
+		if (!railPop && !hoverMenuOpen && !callMenuOpen && !simplifyMenuOpen && !backboneMenuOpen) return;
 		const onDoc = (e: PointerEvent) => {
 			const t = e.target as Node;
 			if (railPop && !railEl?.contains(t)) railPop = null;
 			if (hoverMenuOpen && !hoverMenuEl?.contains(t) && !hoverBtn?.contains(t)) hoverMenuOpen = false;
 			if (callMenuOpen && !callMenuEl?.contains(t)) callMenuOpen = false;
 			if (simplifyMenuOpen && !simplifyMenuEl?.contains(t) && !simplifyBtn?.contains(t)) simplifyMenuOpen = false;
+			if (backboneMenuOpen && !backboneMenuEl?.contains(t) && !backboneBtn?.contains(t)) backboneMenuOpen = false;
 		};
 		const onKey = (e: KeyboardEvent) => {
 			if (e.key !== 'Escape') return;
@@ -508,6 +522,7 @@
 			hoverMenuOpen = false;
 			callMenuOpen = false;
 			simplifyMenuOpen = false;
+			backboneMenuOpen = false;
 		};
 		window.addEventListener('pointerdown', onDoc);
 		window.addEventListener('keydown', onKey);
@@ -1532,8 +1547,13 @@
 		/** The first walk on this path: the one traced, and the one a selection names. */
 		key: string;
 		members: string[];
+		/** The walks on it that the file names (`HG00438#1`, or a path's name): none
+		 * for the anonymous `unknown` walks of a hosted graph or a GFA that has no names. */
+		names: string[];
 		steps: { id: string; orient: '+' | '-' }[];
 	}
+	/** How many names a row of the Walks list spells out before "+N more". */
+	const WALK_NAMES_SHOWN = 3;
 	const pathGroups = $derived.by((): { groups: WalkGroup[]; total: number } => {
 		const src = walksOpen ? walksGfa : null;
 		if (!src) return { groups: [], total: 0 };
@@ -1551,9 +1571,11 @@
 			}
 			const sig = fwd < rev ? fwd : rev;
 			const key = `${w.sample}#${w.hapIndex}#${w.seqId}`;
-			const g = by.get(sig);
+			const name = w.sample === 'unknown' || !w.sample ? null : w.kind === 'P' ? w.sample : `${w.sample}#${w.hapIndex}`;
+			let g = by.get(sig);
 			if (g) g.members.push(key);
-			else by.set(sig, { key, members: [key], steps: w.steps });
+			else by.set(sig, (g = { key, members: [key], names: [], steps: w.steps }));
+			if (name && !g.names.includes(name)) g.names.push(name);
 		}
 		return { groups: [...by.values()].sort((a, b) => b.members.length - a.members.length), total };
 	});
@@ -3605,7 +3627,9 @@
 					onclick={togglePileup}
 					title={pileupOpen
 						? 'Hide the pileup'
-						: `Show the pileup: every walk's sequence${sample ? ', and the reads,' : ''} base by base along the graph's nodes`}
+						: hasTraversals
+							? `Show the pileup: every walk's sequence${sample ? ', and the reads,' : ''} base by base along the graph's nodes`
+							: "Show the pileup: the backbone's sequence base by base along the graph's nodes (no walks or paths in this GFA, so it is the only row)"}
 					><Icon name="viewPileup" /></button
 				>
 			</div>
@@ -3679,21 +3703,50 @@
 				</div>
 			</div>
 		{/if}
+							{#if backboneMenuOpen && backboneMenuPos}
+								<div class="gt-menu" role="menu" aria-label="Backbone" bind:this={backboneMenuEl} style="top:{backboneMenuPos.top}px; left:{backboneMenuPos.left}px">
+									<b>Backbone</b>
+									{#if backboneOptions.length === 0}
+										<small class="gt-note">{backboneNote}. With no walks or paths in this GFA there is none to choose.</small>
+									{:else}
+										<small class="gt-hint"
+											>The {traversalsArePaths ? 'path' : 'walk'} drawn as the straight axis, whose coordinates the graph is read in.{#if referenceFree}
+												Seen in a reference-based layout.{/if}{#if backboneOptions.length === 1}
+												This GFA has only this one.{/if}</small
+										>
+										<div class="gt-scroll">
+											{#each backboneOptions as s (s)}
+												<button
+													role="menuitemradio"
+													aria-checked={s === referenceSample}
+													class:active={s === referenceSample}
+													onclick={() => {
+														referenceSample = s;
+														backboneMenuOpen = false;
+														trackEvent('widget_interact', { widget: 'graph_layout', action: 'backbone' });
+													}}><span class="gt-mono">{s}</span></button
+												>
+											{/each}
+										</div>
+									{/if}
+								</div>
+							{/if}
 							{#if simplifyMenuOpen && simplifyMenuPos}
 								<div class="gt-menu" role="menu" bind:this={simplifyMenuEl} style="top:{simplifyMenuPos.top}px; left:{simplifyMenuPos.left}px">
 									<b>Simplify</b>
-									<button role="menuitemradio" aria-checked={simplifyChoice === 'on'} class:active={simplifyChoice === 'on'} onclick={() => chooseSimplify('on')}>
+									{#if !hasSitesMode}<small class="gt-note">{simplifyNote}</small>{/if}
+									<button role="menuitemradio" aria-checked={simplifyChoice === 'on'} class:active={simplifyChoice === 'on'} disabled={!hasSitesMode} onclick={() => chooseSimplify('on')}>
 										<span>On</span><small>Variants under {sitesThreshold.toLocaleString()} bp (SNPs, small indels) are folded into the nearest larger allele. Larger structure stays, and every haplotype is still a path through the graph.</small>
 									</button>
-									<button role="menuitemradio" aria-checked={simplifyChoice === 'auto'} class:active={simplifyChoice === 'auto'} onclick={() => chooseSimplify('auto')}>
+									<button role="menuitemradio" aria-checked={simplifyChoice === 'auto'} class:active={simplifyChoice === 'auto'} disabled={!hasSitesMode} onclick={() => chooseSimplify('auto')}>
 										<span>Auto</span><small>On, until the view is zoomed in to fewer than 20 nodes: then every node in view is drawn.</small>
 									</button>
 									<button
 										role="menuitemradio"
 										aria-checked={simplifyChoice === 'off'}
 										class:active={simplifyChoice === 'off'}
-										disabled={allNodesTooMany && !showingAllNodes}
-										onclick={() => chooseSimplify('off')}
+										disabled={hasSitesMode && allNodesTooMany && !showingAllNodes}
+										onclick={() => (hasSitesMode ? chooseSimplify('off') : (simplifyMenuOpen = false))}
 									>
 										<span>Off</span><small
 											>{allNodesTooMany && !showingAllNodes
@@ -3722,9 +3775,10 @@
 		{#if walksOpen && walksPos}
 			<!-- The Walks panel: beside the graph's rail, fixed to the window (the graph's box clips). -->
 			<div class="walks-pop" role="dialog" aria-label="Walks" bind:this={walksEl} style="top:{walksPos.top}px; left:{walksPos.left}px; max-height:{walksPos.maxH}px">
-				<div class="wp-title">Walks</div>
+				<div class="wp-title">Walks{#if traversalsArePaths && hasTraversals} · this GFA's paths{/if}</div>
 				{#if !hasTraversals}
-					<p class="wp-note">This graph has no walks or paths: its only backbone is the computed one.</p>
+					<p class="wp-note">No walks or paths in this GFA: it has no W or P lines, so there is nothing to list, trace or play through.</p>
+					{#if backboneNote}<p class="wp-sub">{backboneNote}.</p>{/if}
 				{:else if walkLoadBlocked}
 					<p class="wp-note">Too much memory to load these walks on this device: open it on a desktop.</p>
 				{:else if !walksGfa}
@@ -3759,7 +3813,7 @@
 							{hoveredNode ? 'hovered' : 'selected'} node
 						</p>
 					{/if}
-					<p class="wp-sub">Click a path to select it: it is traced in the graph{sample ? ', and the pileup groups the reads by the selected walks' : ''}. Up to four.</p>
+					<p class="wp-sub">{#if pathGroups.groups.some((g) => g.names.length)}Walks that take the same path share a row, each named as in the file.{' '}{/if}Click a path to select it: it is traced in the graph{sample ? ', and the pileup groups the reads by the selected walks' : ''}. Up to four.</p>
 					<ul class="wp-list" onpointerleave={() => (previewWalkKey = null)}>
 						{#each pathGroups.groups.slice(0, WALK_LIST_MAX) as g, gi (gi)}
 							{@const pick = groupPick(g)}
@@ -3773,8 +3827,18 @@
 									onpointerenter={() => (previewWalkKey = g.key)}
 								>
 									<i class="wp-sw" style="background:{pick ? pickColors.get(pick) : 'transparent'}; border-color:{pick ? pickColors.get(pick) : 'transparent'}"></i>
-									<span class="wp-n">{g.members.length.toLocaleString()} walk{g.members.length === 1 ? '' : 's'}</span>
+									{#if g.members.length === 1 && g.names.length === 1}
+										<span class="wp-n wp-name1" title="{g.names[0]}: the only walk on this path">{g.names[0]}</span>
+									{:else}
+										<span class="wp-n">{g.members.length.toLocaleString()} walk{g.members.length === 1 ? '' : 's'}</span>
+									{/if}
 									<span class="wp-bar"><i style="width:{(g.members.length / Math.max(1, pathGroups.total)) * 100}%"></i></span>
+									{#if g.names.length && g.members.length > 1}
+										<span class="wp-names" title={g.names.join(', ')}
+											>{g.names.slice(0, WALK_NAMES_SHOWN).join(', ')}{#if g.names.length > WALK_NAMES_SHOWN}
+												<i>+{(g.names.length - WALK_NAMES_SHOWN).toLocaleString()} more</i>{/if}</span
+										>
+									{/if}
 								</button>
 							</li>
 						{/each}
@@ -3840,6 +3904,17 @@
 							}
 						]}
 					/>
+				{:else if simplifyNote}
+					<SettingsChoice
+						label="Simplification"
+						value="off"
+						options={[
+							{ value: 'on', label: 'On', disabled: true, title: simplifyNote },
+							{ value: 'auto', label: 'Auto', disabled: true, title: simplifyNote },
+							{ value: 'off', label: 'Off', sub: 'Every node, as loaded.' }
+						]}
+					/>
+					<span class="sm-sub note">{simplifyNote}</span>
 				{/if}
 				<a class="sm-sub sm-doc" href="{base}/documentation/simplify" target="_blank" rel="noopener">How Simplify works →</a>
 				<span class="sm-sub">
@@ -3919,7 +3994,9 @@
 						onchange={() => trackEvent('widget_interact', { widget: 'graph_layout', action: 'color_mode' })}
 					>
 						{#each COLOR_MODES as m (m.mode)}
-							<option value={m.mode}>{m.label}</option>
+							<option value={m.mode} disabled={m.mode === 'coverage' && !hasTraversals}
+								>{m.label}{m.mode === 'coverage' && !hasTraversals ? ' (no walks or paths)' : ''}</option
+							>
 						{/each}
 					</select>
 				</label>
@@ -4021,11 +4098,23 @@
 			<SettingsSection title="View">
 				<SettingsSwitch
 					label="Gene track"
-					sub={referenceFree ? 'Needs a reference-based layout.' : 'Annotated transcripts under the graph.'}
-					bind:checked={showGeneTrack}
-					disabled={referenceFree}
+					sub={!refKey
+						? 'No gene annotations for this graph: they come with the hosted GRCh38 and CHM13 graphs.'
+						: referenceFree
+							? 'Needs a reference-based layout.'
+							: 'Annotated transcripts under the graph.'}
+					checked={showGeneTrack && !!refKey}
+					onchange={(on) => (showGeneTrack = on)}
+					disabled={referenceFree || !refKey}
 				/>
-				{#if windowedSubgraph}
+				{#if !windowedSubgraph}
+					<SettingsSwitch
+						label="Off-locus exits"
+						sub="Nothing is cut off here: this is the whole graph, not a window of a larger one."
+						checked={false}
+						disabled
+					/>
+				{:else}
 					<SettingsSwitch
 						label="Off-locus exits"
 						sub="Cue haplotypes cut off at the window edge."
@@ -4079,16 +4168,19 @@
 			{/snippet}
 			<div class="stage" class:msa-open={pileupOpen} class:off={!graphOpen} bind:clientWidth={stageW} bind:clientHeight={stageH}>
 				<div class="graph-tools" class:light={lightMode}>
-					{#if !bare && hasTraversals}
+					{#if !bare}
 						<button
 							bind:this={walksBtn}
 							class="gt-btn"
-							class:active={walksOpen || disco || hoverMode === 'walk'}
+							class:unavailable={!hasTraversals}
+							class:active={walksOpen || (hasTraversals && (disco || hoverMode === 'walk'))}
 							onclick={() => (walksOpen = !walksOpen)}
 							aria-haspopup="dialog"
 							aria-expanded={walksOpen}
-							aria-label="Walks"
-							title="Walks: every distinct path through this locus with its count, select some to trace them, trace the walks through a hovered node, or play through them all"
+							aria-label={hasTraversals ? 'Walks' : 'Walks (no walks or paths in this GFA)'}
+							title={hasTraversals
+								? 'Walks: every distinct path through this locus with its count, select some to trace them, trace the walks through a hovered node, or play through them all'
+								: 'Walks (no walks or paths in this GFA)'}
 							><Icon name="walks" />{#if disco}<span class="gt-txt">{(discoIndex % Math.max(1, discoWalks.length)) + 1}/{discoWalks.length}</span>{/if}</button
 						>
 					{/if}
@@ -4108,16 +4200,35 @@
 								>{/if}</button
 						>
 					{/if}
-					{#if !bare && hasSitesMode}
+					{#if !bare && (backboneOptions.length > 0 || backboneNote)}
+						<button
+							bind:this={backboneBtn}
+							class="gt-btn"
+							class:unavailable={backboneOptions.length === 0}
+							class:active={backboneMenuOpen}
+							onclick={() => (backboneMenuOpen = !backboneMenuOpen)}
+							aria-haspopup="menu"
+							aria-expanded={backboneMenuOpen}
+							aria-label={backboneOptions.length ? 'Backbone' : 'Backbone (no walks or paths in this GFA to choose from)'}
+							title={backboneOptions.length
+								? `Backbone: ${referenceSample}. Choose which ${traversalsArePaths ? 'path' : 'walk'} is the straight axis`
+								: `Backbone (no walks or paths in this GFA to choose from). ${backboneNote}`}
+							><Icon name="backbone" /></button
+						>
+					{/if}
+					{#if !bare && (hasSitesMode || simplifyNote)}
 						<button
 							bind:this={simplifyBtn}
 							class="gt-btn"
+							class:unavailable={!hasSitesMode}
 							class:active={simplifyMode === 'sites' || simplifyMenuOpen}
 							onclick={() => (simplifyMenuOpen = !simplifyMenuOpen)}
 							aria-haspopup="menu"
 							aria-expanded={simplifyMenuOpen}
-							aria-label="Simplify"
-							title={simplifyChoice === 'on'
+							aria-label={hasSitesMode ? 'Simplify' : 'Simplify (not for this GFA)'}
+							title={!hasSitesMode
+								? `Simplify. ${simplifyNote}`
+								: simplifyChoice === 'on'
 								? 'Simplify is on: small variants are folded away'
 								: simplifyChoice === 'auto'
 									? 'Simplify is on auto: every node is drawn once fewer than 20 are in view'
@@ -5479,6 +5590,10 @@
 	:global(svg.cam) {
 		display: block;
 	}
+	/* There, but with nothing to act on in this graph: its title and panel say why. */
+	.gt-btn.unavailable {
+		opacity: 0.45;
+	}
 	.gt-btn:disabled {
 		opacity: 0.6;
 		cursor: default;
@@ -6099,6 +6214,34 @@
 	.gt-menu button span {
 		font-weight: 600;
 	}
+	.gt-menu .gt-hint {
+		padding: 0 0.35rem 0.25rem;
+		font-size: 0.68rem;
+		line-height: 1.35;
+		color: #6b7280;
+	}
+	.gt-menu .gt-scroll {
+		display: flex;
+		flex-direction: column;
+		max-height: 240px;
+		overflow-y: auto;
+	}
+	.gt-menu .gt-mono {
+		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+		font-size: 0.74rem;
+		font-weight: 500;
+		overflow-wrap: anywhere;
+	}
+	.gt-menu .gt-note {
+		padding: 0 0.35rem 0.25rem;
+		font-size: 0.7rem;
+		line-height: 1.35;
+		color: #b45309;
+	}
+	.gt-menu button:disabled {
+		opacity: 0.5;
+		cursor: default;
+	}
 	.gt-menu button small {
 		font-size: 0.68rem;
 		line-height: 1.35;
@@ -6608,6 +6751,30 @@
 		display: flex;
 		flex-direction: column;
 		gap: 1px;
+	}
+	.wp-names {
+		grid-column: 2 / -1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		text-align: left;
+		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+		font-size: 0.68rem;
+		color: #4b5563;
+	}
+	.wp-name1 {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+		font-size: 0.68rem;
+	}
+	.wp-names i {
+		font-style: normal;
+		font-family: ui-sans-serif, system-ui, sans-serif;
+		color: #9ca3af;
 	}
 	.wp-list button {
 		width: 100%;
