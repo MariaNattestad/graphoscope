@@ -96,15 +96,17 @@ async function sweepCanvas(page: Page) {
  * the reference-free layout and back, and the pileup. */
 export async function exerciseGraphView(page: Page) {
 	await waitForLayout(page);
-	// The hover modes are a menu on the graph's rail; picking one closes it.
-	const hover = page.getByRole('button', { name: 'What hovering a node lights up' });
-	for (const mode of ['The node', 'Its bubble']) {
-		await hover.click();
-		await page.getByRole('menuitemradio', { name: mode }).click();
+	// The hover modes are in the graph view's ⚙ menu, which lies over the graph: shut
+	// it before sweeping.
+	const settings = page.getByRole('button', { name: 'Graph view settings' });
+	const hover = page.getByRole('radiogroup', { name: 'Hovering a node lights up' });
+	for (const mode of [/^Its bubble/, /^The node/]) {
+		await settings.click();
+		await hover.getByRole('radio', { name: mode }).click();
+		await page.keyboard.press('Escape');
+		await expect(hover).toBeHidden();
 		await sweepCanvas(page);
 	}
-	await hover.click();
-	await page.getByRole('menuitemradio', { name: 'The node' }).click();
 	// Walks: its panel lists the paths (loading every walk first on a simplified
 	// graph), and its switch traces the walks through a hovered node.
 	const walks = page.getByRole('button', { name: 'Walks', exact: true });

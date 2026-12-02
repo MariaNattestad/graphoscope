@@ -257,3 +257,48 @@ describe('relevantRows', () => {
 		expect(pick.best).toEqual([9]);
 	});
 });
+
+describe('folding nodes stored on the reverse strand', () => {
+	// A chain of insertion nodes the graph stores reversed: every haplotype enters
+	// them on '-', which is not an inversion. chr5:70,936,152 in SMN1, HPRC v2.1.
+	const chain = () => {
+		const g = bare(['R:a:AC', 'A:x:T', 'A:y:GG', 'R:b:CA'], []);
+		const links = [
+			{ from: 'a', to: 'x', fromOrient: '+', toOrient: '-' },
+			{ from: 'x', to: 'y', fromOrient: '-', toOrient: '-' },
+			{ from: 'y', to: 'b', fromOrient: '-', toOrient: '+' },
+			{ from: 'a', to: 'b', fromOrient: '+', toOrient: '+' }
+		];
+		return { g, links };
+	};
+
+	it('folds them as the insertion they are', () => {
+		const { g, links } = chain();
+		// Without knowing they are reversed, the links read as inversions.
+		expect(foldSmallAlleles(g.grid, g.seqs, links, { maxBp: 10 }).folds.size).toBe(0);
+		const f = foldSmallAlleles(g.grid, g.seqs, links, { maxBp: 10, reversed: new Set(['x', 'y']) });
+		expect([...f.folds.keys()].sort()).toEqual(['x', 'y']);
+		expect(f.grid.blocks.map((b) => b.segId)).toEqual(['a', 'b']);
+		const whole = { spans: [[0, g.grid.totalBp]] as [number, number][], subs: [], dels: [], ins: [] };
+		expect(spellOnColumns(foldPlacement(f, whole), 'ACCA')).toBe('ACTGGCA');
+	});
+
+	it('with `all`, leaves no allele on columns of its own', () => {
+		// x is joined to the reference through a real inversion; s is selected.
+		const g = bare(['R:a:AC', 'A:x:TTT', 'A:s:G', 'R:b:CA'], []);
+		g.grid.blocks[2].isSelected = true;
+		const links = [
+			{ from: 'a', to: 'x', fromOrient: '+', toOrient: '-' },
+			{ from: 'x', to: 'b', fromOrient: '-', toOrient: '+' },
+			{ from: 'a', to: 's', fromOrient: '+', toOrient: '+' },
+			{ from: 's', to: 'b', fromOrient: '+', toOrient: '+' },
+			{ from: 'a', to: 'b', fromOrient: '+', toOrient: '+' }
+		];
+		expect(foldSmallAlleles(g.grid, g.seqs, links, { maxBp: 10 }).grid.blocks.map((b) => b.segId)).toEqual(['a', 'x', 's', 'b']);
+		const f = foldSmallAlleles(g.grid, g.seqs, links, { maxBp: 10, all: true });
+		expect(f.grid.blocks.map((b) => b.segId)).toEqual(['a', 'b']);
+		// The inverted allele is an insertion mark where its columns were.
+		expect(f.folds.get('x')!.ins).toEqual({ col: 2, from: 0, to: 3 });
+		expect(f.folds.get('x')!.dels).toEqual([]);
+	});
+});

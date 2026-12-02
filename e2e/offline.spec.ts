@@ -188,7 +188,7 @@ test.describe('links for agents', () => {
 		expect(new URL(page.url()).searchParams.get('labels')).toBe('none');
 		// The Length labels slider (the graph view's ⚙ menu) shows the linked stop, and moving it rewrites the link.
 		await page.getByRole('button', { name: 'Graph view settings' }).click();
-		const slider = page.getByRole('slider');
+		const slider = page.getByRole('slider', { name: 'Length labels' });
 		await expect(slider).toHaveAttribute('aria-valuetext', 'none');
 		// 1 kb is the default (left out of the link), so move to 100 bp.
 		await slider.fill('1');

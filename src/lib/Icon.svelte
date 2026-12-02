@@ -58,14 +58,15 @@
 		walks: ['M3 16h18', 'M4 16c4 0 4-9 8-9s4 9 8 9'],
 		// Simplify on: one bubble left on the line. Off: every small bubble drawn.
 		simplified: ['M2 12h6', 'M8 12c2-6 6-6 8 0', 'M8 12c2 6 6 6 8 0', 'M16 12h6'],
-		// Auto: one bubble, opening into small ones.
-		simplifyAuto: ['M2 12h3', 'M5 12c1.5-5 5.5-5 7 0', 'M5 12c1.5 5 5.5 5 7 0', 'M12 12h1', 'M13 12c.8-3 3.2-3 4 0', 'M13 12c.8 3 3.2 3 4 0', 'M17 12c.8-3 3.2-3 4 0', 'M17 12c.8 3 3.2 3 4 0', 'M21 12h1'],
 		detailed: ['M2 12h2', 'M4 12c1-4 4-4 5 0', 'M4 12c1 4 4 4 5 0', 'M9 12h1.5', 'M10.5 12c1-4 3-4 4 0', 'M10.5 12c1 4 3 4 4 0', 'M14.5 12h1', 'M15.5 12c1-4 4-4 5 0', 'M15.5 12c1 4 4 4 5 0', 'M20.5 12h1.5'],
 		play: ['M7 5l12 7-12 7z'],
 		stop: ['M7 7h10v10H7z'],
 		pen: ['M4 20l1-4L16 5l3 3L8 19z', 'M14 7l3 3'],
 		arrowUp: ['M12 19V5', 'M6 11l6-6 6 6'],
 		arrowDown: ['M12 5v14', 'M6 13l6 6 6-6'],
+		// The other view follows this one: an arrow from a bar (this view) towards it.
+		followDown: ['M5 4h14', 'M12 8v12', 'M6 14l6 6 6-6'],
+		followUp: ['M5 20h14', 'M12 16V4', 'M6 10l6-6 6 6'],
 		chevronLeft: ['M15 6l-6 6 6 6'],
 		chevronRight: ['M9 6l6 6-6 6'],
 		copy: ['M9 9h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1z', 'M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1']

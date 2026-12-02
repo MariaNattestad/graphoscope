@@ -78,10 +78,21 @@
 			width: 640px;
 			grid-template-columns: repeat(2, minmax(0, 1fr));
 		}
-		/* The third column wraps under the first. */
-		.sm.wide.three :global(.sm-col:nth-child(4)) {
+		/* The second column goes under the first, the third beside both: left to
+		   wrap, the third would start a row under the taller of the two. */
+		.sm.wide.three :global(.sm-col:nth-child(2)) {
+			grid-column: 1;
+			grid-row: 2;
+		}
+		.sm.wide.three :global(.sm-col:nth-child(3)) {
+			grid-column: 1;
+			grid-row: 3;
 			border-left: 0;
 			padding-left: 0;
+		}
+		.sm.wide.three :global(.sm-col:nth-child(4)) {
+			grid-column: 2;
+			grid-row: 2 / span 2;
 		}
 	}
 	@media (max-width: 720px) {
@@ -94,6 +105,10 @@
 			border-left: 0;
 			padding-left: 0;
 			padding-right: 0;
+		}
+		.sm.wide.three :global(.sm-col:nth-child(n)) {
+			grid-column: 1;
+			grid-row: auto;
 		}
 	}
 	.sm-title {

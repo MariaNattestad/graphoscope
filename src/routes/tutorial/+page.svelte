@@ -58,11 +58,11 @@
 			look: [
 				'This is SMN1, the gene behind spinal muscular atrophy, in a duplicated part of chromosome 5 where genomes differ a great deal. The full graph here has 658 nodes.',
 				'Graphoscope draws 6. Simplify folds variants under 50 bp into the nearest larger allele, so the large structure is easy to read and every haplotype is still a path through the graph.',
-				'The Simplify button, left of the graph, switches it: On, Off, or Auto, which brings back every node of a stretch once the view is zoomed in to fewer than 20 nodes.'
+				'The Simplify button, left of the graph, switches it On or Off. Zoomed in, Off brings back every node of the stretch in view alone, and the rest stays simplified.'
 			],
 			todo: [
 				{ id: 'off', text: 'Open Simplify and choose Off: all 658 nodes are drawn' },
-				{ id: 'detail', text: 'Choose Auto, then zoom in on the bubble until its small variants appear' }
+				{ id: 'detail', text: 'Choose On again, zoom in on the bubble, then choose Off, in this view: its small variants appear' }
 			]
 		},
 		{
@@ -144,9 +144,9 @@
 		if (q.get('pin') || (q.get('haps') ?? '').split(',').some((k) => k && k !== '#ref')) next.walk = true;
 		// A walk row was hovered in the panel (the app marks its page once it has been).
 		if (doc.documentElement.dataset.walkHover) next.hoverwalk = true;
-		// Auto has opened a stretch: more nodes are drawn than the simplified graph has.
+		// Off, in this view, has opened a stretch: more nodes are drawn than the simplified graph has.
 		const drawn = Number((doc.querySelector('.gr-counts b')?.textContent ?? '').replace(/\D/g, ''));
-		if (q.get('locus') === TANGLE && q.get('simplify') !== 'off' && q.get('autoexpand') === '1' && q.get('range') && drawn > 20) next.detail = true;
+		if (q.get('locus') === TANGLE && q.get('simplify') !== 'off' && q.get('expand') && drawn > 20) next.detail = true;
 		if (q.get('locus') === TANGLE && q.get('simplify') === 'off') next.off = true;
 		if ((q.get('dataset') ?? '').includes('/hg003/')) next.example = true;
 		if ([...doc.querySelectorAll('.sb-k')].some((t) => t.textContent?.trim() === 'call')) next.call = true;

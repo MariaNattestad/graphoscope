@@ -23,17 +23,22 @@ for (const ref of ['grch38', 'chm13']) {
 		await exerciseGraphView(page);
 
 		// Simplify: Off loads the full graph (every haplotype walk) and shows every
-		// node; On returns to the query's reduced graph. The choice is a radio group
-		// in the graph view's ⚙ menu (and a button on the graph's rail).
-		await page.getByRole('button', { name: 'Graph view settings' }).click();
-		const simplify = page.getByRole('radiogroup', { name: 'Simplification' });
-		await simplify.getByRole('radio', { name: /^Off/ }).click();
+		// node; On returns to the query's reduced graph. The choice is the menu of the
+		// Simplify button on the graph's rail; its state shows in the ⚙ menu.
+		const simplifyBtn = page.getByRole('button', { name: 'Simplify', exact: true });
+		const settingsBtn = page.getByRole('button', { name: 'Graph view settings' });
+		await simplifyBtn.click();
+		await page.getByRole('menuitemradio', { name: /^Off/ }).click();
+		await settingsBtn.click();
 		await expect(page.getByText(/all [\d,]+ nodes shown/)).toBeVisible({ timeout: 120_000 });
+		await page.keyboard.press('Escape');
 		await waitForLayout(page, 180_000);
 
-		await simplify.getByRole('radio', { name: /^On/ }).click();
-		await expect(simplify.getByRole('radio', { name: /^On/ })).toHaveAttribute('aria-checked', 'true');
+		await simplifyBtn.click();
+		await page.getByRole('menuitemradio', { name: /^On/ }).click();
+		await settingsBtn.click();
 		await expect(page.getByText(/alleles shown/)).toBeVisible();
+		await page.keyboard.press('Escape');
 		await waitForLayout(page, 180_000);
 	});
 }

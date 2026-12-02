@@ -161,8 +161,13 @@ export function spellOnColumns(p: OnColumns, colSeq: string): string {
 export interface FoldOptions {
 	/** Longest allele, and longest stretch of reference replaced, that is folded. */
 	maxBp: number;
-	/** Blocks whose columns read the node's reverse strand: nothing beside them is folded. */
+	/** Blocks whose columns read the node's reverse strand (`seqs` is in column
+	 * order already): their ends of a link are read the other way round. */
 	reversed?: ReadonlySet<string>;
+	/** Leave no allele on columns of its own: one that cannot be placed on the
+	 * reference (an inversion, a walk's dead end) becomes an insertion mark where
+	 * its columns were, and the selected node is folded like any other. */
+	all?: boolean;
 }
 
 /**
@@ -194,8 +199,11 @@ export function foldSmallAlleles(
 		let a = idx.get(l.from);
 		let b = idx.get(l.to);
 		if (a == null || b == null || a === b) continue;
-		const ra = l.fromOrient === '-';
-		const rb = l.toOrient === '-';
+		// The strand each end is on, as its columns read it: a node the graph stores
+		// on its reverse strand is entered on '-' by every haplotype, and that is
+		// no inversion.
+		const ra = (l.fromOrient === '-') !== !!opts.reversed?.has(l.from);
+		const rb = (l.toOrient === '-') !== !!opts.reversed?.has(l.to);
 		if (ra !== rb) {
 			turned.add(a);
 			turned.add(b);
@@ -283,14 +291,16 @@ export function foldSmallAlleles(
 		end.set(i, ce);
 	}
 
-	const replaced = (i: number) => bbOrder.slice(start.get(i)!, end.get(i)! + 1);
+	/** Alleles with no place on the reference, hidden all the same (`opts.all`). */
+	const forced = new Set<number>();
+	const replaced = (i: number) => (forced.has(i) ? [] : bbOrder.slice(start.get(i)!, end.get(i)! + 1));
 	const fits = (i: number): boolean => {
-		if (bad.has(i) || turned.has(i) || !start.has(i) || !end.has(i) || opts.reversed?.has(blocks[i].segId)) return false;
+		if (bad.has(i) || turned.has(i) || !start.has(i) || !end.has(i)) return false;
 		const s = start.get(i)!;
 		const e = end.get(i)!;
 		if (e < s - 1 || s < 0 || e >= bbOrder.length) return false;
 		const b = blocks[i];
-		if (b.isSelected || b.bpLen > opts.maxBp || (seqs[i] ?? '').length !== b.bpLen) return false;
+		if ((b.isSelected && !opts.all) || b.bpLen > opts.maxBp || (seqs[i] ?? '').length !== b.bpLen) return false;
 		// Every neighbor has to agree on where the allele sits.
 		for (const j of before[i]) if (!bbPos.has(j) && end.has(j) && end.get(j)! + 1 !== s) return false;
 		for (const j of after[i]) if (!bbPos.has(j) && start.has(j) && start.get(j)! - 1 !== e) return false;
@@ -310,7 +320,7 @@ export function foldSmallAlleles(
 		const outBlocks: MsaBlock[] = [];
 		let col = 0;
 		blocks.forEach((b, i) => {
-			if (folded.has(i)) return;
+			if (folded.has(i) || forced.has(i)) return;
 			newIndex.set(i, outBlocks.length);
 			outBlocks.push({ ...b, colStart: col });
 			col += b.bpLen;
@@ -336,10 +346,23 @@ export function foldSmallAlleles(
 			insAt.set(i, at);
 		}
 
+		// One with no place on the reference: where its own columns were.
+		for (const i of forced) {
+			let at = totalBp;
+			for (let k = i + 1; k < blocks.length; k++) {
+				const ni = newIndex.get(k);
+				if (ni != null) {
+					at = outBlocks[ni].colStart;
+					break;
+				}
+			}
+			insAt.set(i, at);
+		}
+
 		const folds = new Map<string, Fold>();
 		const byBlock = new Map<number, Fold>();
-		for (const i of folded) {
-			const seq = seqs[i];
+		for (const i of [...folded, ...forced]) {
+			const seq = (seqs[i] ?? '').length === blocks[i].bpLen ? seqs[i] : 'N'.repeat(blocks[i].bpLen);
 			const refCols: number[] = [];
 			let ref = '';
 			for (const r of replaced(i)) {
@@ -421,6 +444,10 @@ export function foldSmallAlleles(
 		if (undo.size === 0) break;
 		for (const i of undo) folded.delete(i);
 		lay = layout();
+	}
+	if (opts.all) {
+		for (const i of alts) if (!folded.has(i)) forced.add(i);
+		if (forced.size) lay = layout();
 	}
 	const { newIndex, outBlocks, totalBp, byBlock, folds } = lay;
 

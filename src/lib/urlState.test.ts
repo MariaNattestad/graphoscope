@@ -100,7 +100,7 @@ describe('parseParams', () => {
 			theme: 'light',
 			color: 'length',
 			genes: false,
-			bases: false,
+			bases: null,
 			labels: null,
 			exits: false,
 			range: { contig: 'chr1', start: 0, end: 2000 },
@@ -163,9 +163,18 @@ describe('parseParams', () => {
 		expect(views.graph.zoombuttons).toBe(true);
 		expect(views.warnings).toEqual([]);
 		expect(parse('callfilter=big', 'locus').warnings[0]).toMatch(/all, indel, sv or differ/);
-		expect(parse('hover=bubble&autoexpand=1', 'locus').graph.hover).toBe('bubble');
-		expect(parse('hover=bubble&autoexpand=1', 'locus').graph.autoexpand).toBe(true);
+		expect(parse('hover=bubble', 'locus').graph.hover).toBe('bubble');
+		// A stretch drawn unsimplified inside the simplified graph.
+		expect(parse('expand=chr5:70,925,000-70,926,000', 'locus').graph.expand).toEqual({ contig: 'chr5', start: 70924999, end: 70926000 });
+		expect(parse('expand=here', 'locus').warnings[0]).toMatch(/expand/);
+		// Base tiles: a node length, none, or the switch it used to be.
+		expect(parse('bases=10', 'locus').graph.bases).toBe(10);
+		expect(parse('bases=1', 'locus').graph.bases).toBe(5);
+		expect(parse('bases=0', 'locus').graph.bases).toBeNull();
+		expect(parse('bases=7', 'locus').warnings[0]).toMatch(/3 \| 5 \| 10 \| none/);
 		expect(parse('hover=walks', 'locus').graph.hover).toBe('walks');
+		expect(parse('follow=both', 'locus').graph.follow).toBe('both');
+		expect(parse('follow=up', 'locus').warnings[0]).toMatch(/follow/);
 		expect(parse('hover=reads', 'locus').warnings[0]).toMatch(/node, bubble or walks/);
 		// Annotations: an arrow on a node, a deletion arc or a call, with optional words.
 		const noted = parse('note=node:113654158,carries%20it,%20twice&note=call:chr20:63626230&note=del:5%3E9,gone', 'locus');
