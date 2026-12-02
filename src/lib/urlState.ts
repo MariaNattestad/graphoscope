@@ -112,8 +112,8 @@ export const PARAMS: ParamDoc[] = [
 	{
 		name: 'bases',
 		pages: ['locus', 'gfa', 'gfaidx'],
-		values: '1 | 0',
-		description: 'Spell out the bases of nodes under 5 bp, as colored tiles, when fewer than 20 nodes are in view. Default 1.'
+		values: '3 | 5 | 10 | none',
+		description: 'Spell out the bases of nodes up to this many bp long, as colored tiles, when fewer than 20 nodes are in view. Default none.'
 	},
 	{
 		name: 'exits',
@@ -211,7 +211,14 @@ export const PARAMS: ParamDoc[] = [
 		pages: ['locus'],
 		values: 'graph | reference',
 		description:
-			'What gets columns in the pileup. `graph` (default): every node of the graph, so each allele has columns of its own. `reference`: reference-centric, only the reference has columns; every allele off it, whatever its length, is hidden and left as a mark on the reference columns (a colored base, a deletion line, a purple I-beam for an insertion), as a linear genome browser draws it.'
+			'What gets columns in the pileup. `graph` (default): every node of the graph, so each allele has columns of its own. `reference`: linear mode, only the reference has columns; every allele off it, whatever its length, is hidden and left as a mark on the reference columns (a colored base, a deletion line, a purple I-beam for an insertion), as a linear genome browser draws it.'
+	},
+	{
+		name: 'follow',
+		pages: ['locus'],
+		values: 'pileup | graph | both',
+		description:
+			'Keep the two views on the same stretch of reference as one is panned or zoomed. `pileup`: the pileup follows the graph view (the middle of it, when that is too wide for the pileup). `graph`: the graph view follows the pileup. `both`: each follows the other. Off by default: the arrows between the views do it once.'
 	},
 	{
 		name: 'callview',
@@ -280,10 +287,11 @@ export const PARAMS: ParamDoc[] = [
 		description: 'The legend drawn in the bottom right corner of the pileup (gray is the reference, gold the alt nodes; with walks selected, what each group of reads is). It is part of the PNG. Default 1.'
 	},
 	{
-		name: 'autoexpand',
+		name: 'expand',
 		pages: ['locus', 'gfa', 'gfaidx'],
-		values: '1 | 0',
-		description: "Simplify's auto mode: with Simplify on, the stretch in view is drawn node for node once fewer than 20 simplified nodes are on screen. Default 0."
+		values: 'contig:start-end',
+		description:
+			'With Simplify on, draw this stretch of reference node for node (unsimplified) inside the simplified graph, joined to the rest. It is what Simplify: Off does while the graph view is zoomed in. Up to 1,500 nodes.'
 	},
 	{
 		name: 'spotlight',
@@ -413,6 +421,19 @@ export function parseLengthLabels(text: string): number | null | undefined {
 	return LENGTH_LABEL_STEPS.includes(bp) ? bp : undefined;
 }
 
+/** The base-tile slider's stops: spell out nodes up to this many bp, or (null) none. */
+export const BASES_STEPS: (number | null)[] = [null, 3, 5, 10];
+
+/** `bases=` value → a slider stop, or undefined when it isn't one. `1` is the
+ * switch it used to be (on: 5 bp), `0` off. */
+export function parseBases(text: string): number | null | undefined {
+	const t = text.trim().toLowerCase().replace(/\s*bp$/, '');
+	if (['none', 'never', 'off', '0', 'false', 'no'].includes(t)) return null;
+	if (['1', 'true', 'on', 'yes'].includes(t)) return 5;
+	const n = Number(t);
+	return BASES_STEPS.includes(n) ? n : undefined;
+}
+
 export function formatLengthLabels(min: number | null): string {
 	if (min == null) return 'none';
 	return min >= 1000 ? `${min / 1000}kb` : String(min);
@@ -437,8 +458,8 @@ export interface GraphViewParams {
 	theme?: 'light' | 'dark';
 	color?: ColorMode;
 	genes?: boolean;
-	/** Base tiles on nodes under 5 bp. */
-	bases?: boolean;
+	/** Base tiles on nodes up to this many bp; null = none. */
+	bases?: number | null;
 	exits?: boolean;
 	/** Minimum node length that gets a length label; null = no labels. */
 	labels?: number | null;
@@ -484,8 +505,10 @@ export interface GraphViewParams {
 	pileuplegend?: boolean;
 	/** The pileup's faint column through the selection. */
 	spotlight?: boolean;
-	/** Simplify's auto mode. */
-	autoexpand?: boolean;
+	/** A stretch drawn unsimplified inside the simplified graph. */
+	expand?: GenomicRange;
+	/** Which view follows the other as it moves. */
+	follow?: 'pileup' | 'graph' | 'both';
 	/** Zoom buttons on the pileup's rail. */
 	zoombuttons?: boolean;
 	marks: Mark[];
@@ -551,7 +574,7 @@ export function parseParams(p: URLSearchParams, page: ParamPage): ParsedParams {
 		if (c) graph.color = c;
 		else bad('color', v, doc('color'));
 	}
-	for (const name of ['genes', 'bases', 'exits', 'msa', 'depth', 'pileup', 'squish', 'graph', 'details', 'zoombuttons', 'depthnumbers', 'spotlight', 'autoexpand', 'legend', 'depthlegend', 'pileuplegend', 'chrome'] as const) {
+	for (const name of ['genes', 'exits', 'msa', 'depth', 'pileup', 'squish', 'graph', 'details', 'zoombuttons', 'depthnumbers', 'spotlight', 'legend', 'depthlegend', 'pileuplegend', 'chrome'] as const) {
 		if (!known.has(name) || (v = one(name)) == null) continue;
 		const b = parseBool(v);
 		if (b == null) bad(name, v, '1 or 0');
@@ -601,6 +624,11 @@ export function parseParams(p: URLSearchParams, page: ParamPage): ParsedParams {
 		if (m && Number.isFinite(pos) && pos > 0) graph.call = { contig: m[1], pos };
 		else bad('call', v, 'contig:position, such as chr20:36396348 or chr20_622_alt:3');
 	}
+	if (known.has('follow') && (v = one('follow'))) {
+		const c = v.toLowerCase();
+		if (c === 'pileup' || c === 'graph' || c === 'both') graph.follow = c;
+		else bad('follow', v, 'pileup, graph or both');
+	}
 	if (known.has('columns') && (v = one('columns'))) {
 		const c = v.toLowerCase();
 		if (c === 'graph' || c === 'reference') graph.columns = c;
@@ -610,6 +638,16 @@ export function parseParams(p: URLSearchParams, page: ParamPage): ParsedParams {
 		const min = parseLengthLabels(v);
 		if (min === undefined) bad('labels', v, doc('labels'));
 		else graph.labels = min;
+	}
+	if ((v = one('bases'))) {
+		const max = parseBases(v);
+		if (max === undefined) bad('bases', v, doc('bases'));
+		else graph.bases = max;
+	}
+	if (known.has('expand') && (v = one('expand'))) {
+		const r = parseRange(v);
+		if (typeof r === 'string') warnings.push(`Ignored expand: ${r}.`);
+		else graph.expand = r;
 	}
 	if ((v = one('range'))) {
 		const r = parseRange(v);

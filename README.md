@@ -82,7 +82,7 @@ Nothing is surjected onto the linear reference first, so what the graph knows is
   reference and the pangenome's haplotype groups, with one row per caller above the reads.
   Click a walk row to select it (hovering it previews its trace in the graph): the reads are split between it and the reference,
   and the walk is traced in the graph view in the same color. The
-  **reference-centric** button on the pileup's rail (`columns=reference`) hides every allele off the reference and leaves it as a mark on the
+  **Linear mode** button on the pileup's rail (`columns=reference`) hides every allele off the reference and leaves it as a mark on the
   reference columns, as a genome browser draws them. Try it on
   [the HG003 example](https://graphoscope.omgenomics.com/?dataset=https://graphoscope-data.s3.us-west-2.amazonaws.com/hprc-v2.1/hg003/dataset.json&sample=HG003&ref=grch38&locus=chr20:43643100-43646100&pileup=1)
   with the pileup open. What every pileup control does is in `llms.txt` (`pileup`,
@@ -367,12 +367,13 @@ The parsed `Gfa` (from `src/lib/gfa.ts`) drives several views:
   and each builds an index over the graph, so on a large locus the control warns
   before switching — Graphoscope's general rule is to show context by default unless
   it would slow the app, then keep it one switch away with a slow-down warning.
-- **Simplify: On / Auto / Off.** *On* is the default and is the query's own
-  simplification (below), with its threshold picked under the control; *Off* is the
-  full graph. Each shows how many nodes it went from and to underneath the control.
-  The same choice is a button on the graph's rail, lit while Simplify is on. **Auto**
-  (`autoexpand=1`) keeps Simplify on until fewer than 20 simplified nodes are in view,
-  then draws that stretch node for node.
+- **Simplify: On / Off.** *On* is the default and is the query's own
+  simplification (below), with its threshold picked under the control. *Off* acts on
+  what is in view: zoomed in, it draws every node of that stretch of reference alone,
+  inside the simplified graph (`expand=contig:start-end`); with the whole locus in view
+  it is the full graph (`simplify=off`). Nothing opens or folds by itself as the graph
+  is panned or zoomed. Each shows how many nodes it went from and to underneath the
+  control. The same choice is a button on the graph's rail, lit while Simplify is on.
   A whole uploaded GFA is shown as loaded.
 - **Pileup** — one panel under the graph, open by default, switched off and on from the global rail (the
   lower half of the paired view switch) or with `pileup=0`. It lays out the sequence of every walk base
@@ -393,12 +394,16 @@ The parsed `Gfa` (from `src/lib/gfa.ts`) drives several views:
     paired switch that turns each view on or off (`graph=0` leaves the pileup alone, at
     full height), copy link, the one PNG button (the views that are on), the annotation pen (arrows with a
     few words on nodes, deletion arcs and calls; `note=` in the link, and in the PNG) and the theme;
-  - the **graph's rail**, inside its box: Walks, Simplify on/off, reset view, hover mode, settings, keys.
+  - the **graph's rail**, inside its box: Walks, Simplify on/off and reset view, with settings and keys at the
+    foot. A base tile (T) shows or hides the bases of short nodes, and "Pileup follows
+    the graph" keeps the pileup on the stretch the graph view is moved to (`follow=pileup`; the pileup's
+    rail has the reverse, `follow=graph`). The hover mode is in
+    the settings.
     **Walks** opens a panel listing every distinct path through the locus with its walk
     count; a click selects a path (the same selection as a clicked walk row of the
     pileup, `haps` in the link), a switch traces the walks through a hovered node, and a
     button plays through every path (disco-walks);
-  - the **pileup's rail**, inside its box: reference-centric columns, clear the selected walks, full screen, settings, and zoom buttons when switched
+  - the **pileup's rail**, inside its box: linear mode, clear the selected walks, settings, and zoom buttons when switched
     on (`zoombuttons=1`). The pileup has no header row.
   - the **bar between the views** is the inspector: one line for what is hovered or
     selected (a node, call, gene, deletion or read; the pileup's stretch and counts

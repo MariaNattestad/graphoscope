@@ -188,7 +188,7 @@ test.describe('links for agents', () => {
 		expect(new URL(page.url()).searchParams.get('labels')).toBe('none');
 		// The Length labels slider (the graph view's ⚙ menu) shows the linked stop, and moving it rewrites the link.
 		await page.getByRole('button', { name: 'Graph view settings' }).click();
-		const slider = page.getByRole('slider');
+		const slider = page.getByRole('slider', { name: 'Length labels' });
 		await expect(slider).toHaveAttribute('aria-valuetext', 'none');
 		// 1 kb is the default (left out of the link), so move to 100 bp.
 		await slider.fill('1');
@@ -219,10 +219,9 @@ test.describe('links for agents', () => {
 		await expect(page.getByRole('dialog', { name: 'Walks' }).locator('.wp-names').first()).toContainText(/#\d/);
 		await page.keyboard.press('Escape');
 		// Off again: the file as loaded, and the parameter leaves the link.
-		await page.getByRole('button', { name: 'Graph view settings' }).click();
-		await page.getByRole('radiogroup', { name: 'Simplification' }).getByRole('radio', { name: /^Off/ }).click();
+		await page.getByRole('button', { name: 'Simplify', exact: true }).click();
+		await page.getByRole('menuitemradio', { name: /^Off/ }).click();
 		await expect.poll(() => new URL(page.url()).searchParams.get('simplify')).toBeNull();
-		await page.keyboard.press('Escape');
 		await page.getByRole('button', { name: 'GFA', exact: true }).click();
 		await expect.poll(() => new URL(page.url()).searchParams.get('view')).toBe('data');
 		await expect(page.getByRole('button', { name: 'Download .gfa' })).toBeVisible();
@@ -234,7 +233,8 @@ test.describe('links for agents', () => {
 		await page.goto('/gfa?example=mlph&simplify=50&backbone=HG00438');
 		await waitForDone(page);
 		const button = page.getByRole('button', { name: 'Backbone', exact: true });
-		await expect(button).toHaveAttribute('title', /^Backbone: HG00438\./);
+		// The rail's tooltips are its own (tips.ts): the title is kept as data-tip.
+		await expect(button).toHaveAttribute('data-tip', /^Backbone: HG00438\./);
 		expect(new URL(page.url()).searchParams.get('backbone')).toBe('HG00438');
 		// Back to the file's own reference: the parameter leaves the link.
 		await button.click();
@@ -260,12 +260,13 @@ test.describe('links for agents', () => {
 		await expect(page.getByRole('dialog', { name: 'Walks' })).toContainText('No walks or paths in this GFA');
 		await page.keyboard.press('Escape');
 		await page.getByRole('button', { name: 'Graph view settings' }).click();
-		await expect(page.getByRole('button', { name: 'Simplify (not for this GFA)' })).toBeVisible();
 		await expect(page.getByRole('button', { name: /^Backbone \(no walks or paths/ })).toBeVisible();
-		const simplify = page.getByRole('radiogroup', { name: 'Simplification' });
-		await expect(simplify.getByRole('radio').first()).toBeDisabled();
 		await expect(page.getByText('this file has no walks or paths')).toBeVisible();
 		await expect(page.getByText('No gene annotations for this graph')).toBeVisible();
+		await page.keyboard.press('Escape');
+		// Simplify's own menu, on the rail: On cannot be chosen.
+		await page.getByRole('button', { name: 'Simplify (not for this GFA)' }).click();
+		await expect(page.getByRole('menuitemradio', { name: /^On/ })).toBeDisabled();
 	});
 
 	test('a link with no graph says so', async ({ page }) => {

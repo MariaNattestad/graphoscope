@@ -147,10 +147,14 @@
 			or fewer).
 		</li>
 		<li>
-			<b>Simplify: Auto</b> keeps the graph simplified until fewer than 20 nodes are on screen, then draws every
-			node of the stretch in view.
+			<b>Simplify: Off, in this view</b>: zoom in on a stretch and choose Off. Every node of that stretch is
+			drawn, and the rest of the graph stays simplified. It stays as it is while you move about the graph, until
+			you choose On again.
 		</li>
-		<li><b>Simplify: Off</b> draws every node of the locus, where the locus is small enough to draw.</li>
+		<li>
+			<b>Simplify: Off</b> with the whole locus in view draws every node of the locus, where the locus is small
+			enough to draw.
+		</li>
 		<li>
 			<b>The counts button</b> at the top of the global rail gives nodes and links both as shown and unsimplified.
 		</li>
@@ -169,7 +173,7 @@
 		<tbody>
 			<tr><td><code>simplify=50</code></td><td>The threshold in bp (50 is the default).</td></tr>
 			<tr><td><code>simplify=off</code></td><td>The full graph.</td></tr>
-			<tr><td><code>autoexpand=1</code></td><td>Auto: the stretch in view is drawn in full once fewer than 20 nodes are on screen.</td></tr>
+			<tr><td><code>expand=chr5:70,925,000-70,926,000</code></td><td>With Simplify on, this stretch alone is drawn in full.</td></tr>
 		</tbody>
 	</table>
 

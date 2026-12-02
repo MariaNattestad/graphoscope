@@ -26,6 +26,8 @@
 		/** Reads the row cap leaves out. */
 		hidden?: number;
 		walks?: number;
+		/** Zoomed in far enough that the bases are written out as letters. */
+		letters?: boolean;
 		/** Distinct walks (the walks-only view). */
 		distinct?: number;
 		notes?: string[];
@@ -39,6 +41,7 @@
 	// The window is the stretch of reference the graph is zoomed in on, or one
 	// centered on the selected node or call.
 	import { untrack } from 'svelte';
+	import { tips } from '../tips';
 	import type { Gfa } from '../gfa';
 	import { buildMsaGrid, type MsaBlock, type MsaGrid } from '../graph/msa';
 	import { baseThemeDark, baseThemeLight, baseFill } from '../graph/colors';
@@ -79,6 +82,8 @@
 		squish = $bindable(false),
 		readColor = $bindable('ref'),
 		columns = $bindable('graph'),
+		graphFollows = $bindable(false),
+		canFollow = false,
 		callDraw = $bindable('graph'),
 		picked = $bindable([]),
 		zoomButtons = $bindable(false),
@@ -165,6 +170,10 @@
 		 * its own. `reference`: reference-centric, small alleles are folded onto the
 		 * reference columns they replace and drawn as marks (fold.ts). */
 		columns?: 'graph' | 'reference';
+		/** The graph view follows this view as it is panned or zoomed (the button on the rail). */
+		graphFollows?: boolean;
+		/** Offer that button: there is a graph view to follow. */
+		canFollow?: boolean;
 		/** How a call is drawn. `record`: exactly as its VCF record states it. `graph`:
 		 * moved onto a path of the graph that spells the same sequence, when one is
 		 * found, so the same variant from two callers lines up. */
@@ -280,16 +289,14 @@
 	}
 	const fullSeqs = $derived(fullGrid && fullOk && gfa ? seqsOf(fullGrid) : ([] as string[]));
 	const fullReversed = $derived(fullGrid && fullOk && gfa ? reversedOf(fullGrid, fullSeqs) : new Set<string>());
-	// Reference-centric columns: alleles this short, replacing this little of the
-	// reference, are marks on the reference columns. Longer ones keep their columns.
-	// Reference-centric columns hide every allele off the reference, whatever its
-	// length: only marks are left on the reference columns, as in a linear genome
-	// browser. (An allele that cannot be placed between two reference nodes, an
-	// inversion, or the selected node keeps columns of its own.)
+	// Linear mode hides every allele off the reference, whatever its length: only
+	// marks are left on the reference columns, as in a linear genome browser. An
+	// allele with no place between two reference nodes (an inversion, a walk's dead
+	// end) is an insertion mark where its columns were.
 	const FOLD_MAX_BP = Infinity;
 	const folded = $derived(
 		columns === 'reference' && fullGrid && fullOk && gfa
-			? foldSmallAlleles(fullGrid, fullSeqs, gfa.links, { maxBp: FOLD_MAX_BP, reversed: fullReversed })
+			? foldSmallAlleles(fullGrid, fullSeqs, gfa.links, { maxBp: FOLD_MAX_BP, reversed: fullReversed, all: true })
 			: null
 	);
 	const grid = $derived(folded ? folded.grid : fullGrid);
@@ -1170,13 +1177,15 @@
 	const legendKey = $derived.by((): { title: string | null; items: { color: string; text: string }[] } | null => {
 		if (!legend || !ok || !grid) return null;
 		const gray = lightMode ? '#cbd5e1' : '#596170';
+		// Linear mode has no alt nodes to key.
+		const altKey = grid.blocks.some((b) => !b.isBackbone) ? [{ color: strand.alt, text: 'alt nodes' }] : [];
 		if (!walksOnly && readColor === 'strand')
 			return {
 				title: null,
 				items: [
 					{ color: strand.fwd, text: 'forward read' },
 					{ color: strand.rev, text: 'reverse read' },
-					{ color: strand.alt, text: 'alt nodes' }
+					...altKey
 				]
 			};
 		if (!walksOnly && splitRows.length)
@@ -1195,7 +1204,7 @@
 			title: null,
 			items: [
 				{ color: gray, text: 'reference' },
-				{ color: strand.alt, text: 'alt nodes' }
+				...altKey
 			]
 		};
 	});
@@ -1364,16 +1373,6 @@
 			panX = matrixW / 2 - ((dcol(lo) + dend(hi)) / 2) * pxPerBp;
 			clamp();
 		});
-	});
-
-	let fullscreen = $state(false);
-	$effect(() => {
-		if (!fullscreen) return;
-		const onKey = (e: KeyboardEvent) => {
-			if (e.key === 'Escape') fullscreen = false;
-		};
-		window.addEventListener('keydown', onKey);
-		return () => window.removeEventListener('keydown', onKey);
 	});
 
 	/** Blocks the pointer in the graph view is on, and the node under the pointer here. */
@@ -2752,16 +2751,47 @@
 		}
 	}
 	let drag: { x: number; y: number; moved: number } | null = null;
+	// Two fingers down: pinch to zoom about the point between them, and pan with it.
+	const touches = new Map<number, { x: number; y: number }>();
+	let pinch: { dist: number; midX: number } | null = null;
+	const pinchNow = () => {
+		const [a, b] = [...touches.values()];
+		return { dist: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), midX: (a.x + b.x) / 2 };
+	};
 	function onDown(e: PointerEvent) {
+		if (e.pointerType === 'touch') {
+			touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+			if (touches.size === 2) {
+				pinch = pinchNow();
+				// Not a drag any more, and not a tap when the fingers lift.
+				drag = null;
+				hover = null;
+				canvasEl?.setPointerCapture(e.pointerId);
+				return;
+			}
+			if (touches.size > 2) return;
+		}
 		if (e.button !== 0) return;
 		drag = { x: e.clientX, y: e.clientY, moved: 0 };
 		canvasEl?.setPointerCapture(e.pointerId);
+	}
+	function onTouchEnd(e: PointerEvent) {
+		touches.delete(e.pointerId);
+		if (touches.size < 2) pinch = null;
 	}
 	let lastHoverWalk: string | null = null;
 	function onMove(e: PointerEvent) {
 		const rect = canvasEl!.getBoundingClientRect();
 		const px = e.clientX - rect.left;
 		const py = e.clientY - rect.top;
+		if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+		if (pinch && touches.size >= 2) {
+			const now = pinchNow();
+			panX += now.midX - pinch.midX;
+			zoomBy(now.dist / pinch.dist, now.midX - rect.left - GUTTER);
+			pinch = now;
+			return;
+		}
 		if (drag) {
 			const dx = e.clientX - drag.x;
 			const dy = e.clientY - drag.y;
@@ -2842,7 +2872,9 @@
 		canvasEl!.style.cursor = r || call || hap || (onNodes && b) ? 'pointer' : 'default';
 	}
 	function onUp(e: PointerEvent) {
-		const d = drag;
+		const pinched = !!pinch;
+		onTouchEnd(e);
+		const d = pinched ? null : drag;
 		drag = null;
 		if (!d || d.moved > 4) return;
 		const rect = canvasEl!.getBoundingClientRect();
@@ -2907,9 +2939,11 @@
 		if (grid.truncatedRows && walksOnly) notes.push(`${grid.truncatedRows.toLocaleString()} more walks not shown`);
 		if (grid.truncatedWindow && walksOnly) notes.push(`clipped to ${limits.maxMsaColumns.toLocaleString()} bp`);
 		if (!grid.hasSequence && walksOnly) notes.push('this graph has no sequences, so no bases');
-		if (walksOnly) return { region, walks: hapTotal, distinct: hapRows.length - (refRow ? 1 : 0), notes };
+		const letters = pxPerBp >= LETTER_MIN_PX;
+		if (walksOnly) return { region, letters, walks: hapTotal, distinct: hapRows.length - (refRow ? 1 : 0), notes };
 		return {
 			region,
+			letters,
 			regionNote: regionNote || undefined,
 			reads: pile?.reads.length ?? 0,
 			readsLoading: readsLoading && (pile?.reads.length ?? 0) === 0,
@@ -2925,18 +2959,28 @@
 	$effect(() => () => onStatus?.(null));
 </script>
 
-<section class="pile" class:light={lightMode} class:fullscreen>
+<section class="pile" class:light={lightMode}>
 	<!-- The panel's buttons: a column of their own left of the drawing, as the graph view's. -->
-	<div class="pile-tools" role="toolbar" aria-label="Pileup tools">
+	<div class="pile-tools" role="toolbar" aria-label="Pileup tools" use:tips={'.pt-btn'}>
 		<button
 			class="pt-btn"
 			class:active={columns === 'reference'}
 			aria-pressed={columns === 'reference'}
-			aria-label="Reference-centric columns"
+			aria-label="Linear mode"
 			onclick={() => (columns = columns === 'reference' ? 'graph' : 'reference')}
-			title="Reference-centric columns: only the reference has columns. Every allele off it is hidden and left as a mark (a colored base, a deletion line, a purple I-beam for an insertion), as in a linear genome browser. Off: every node of the graph has columns."
+			title="Linear mode: Reference coordinates only like in a linear genome browser"
 			><Icon name="columns" /></button
 		>
+		{#if canFollow}
+			<button
+				class="pt-btn"
+				class:active={graphFollows}
+				aria-pressed={graphFollows}
+				aria-label="Graph follows the pileup"
+				onclick={() => (graphFollows = !graphFollows)}
+				title="Graph follows the pileup"><Icon name="followUp" /></button
+			>
+		{/if}
 		{#if picked.length || rowHighlights?.size}
 			<button
 				class="pt-btn"
@@ -2949,12 +2993,6 @@
 				><Icon name="clear" /></button
 			>
 		{/if}
-		<button
-			class="pt-btn"
-			onclick={() => (fullscreen = !fullscreen)}
-			title={fullscreen ? 'Leave full screen (Esc)' : 'Full screen'}
-			aria-label={fullscreen ? 'Leave full screen' : 'Full screen'}><Icon name={fullscreen ? 'minimize' : 'maximize'} /></button
-		>
 			<div class="gear-wrap" bind:this={gearWrap}>
 				<button
 					class="pt-btn"
@@ -2998,7 +3036,7 @@
 									bind:value={columns}
 									options={[
 										{ value: 'graph', label: 'Graph nodes', sub: 'Every node has columns, so the alleles of a site sit side by side.' },
-										{ value: 'reference', label: 'Reference-centric', sub: 'Only the reference has columns; every other allele is a mark on them, as in IGV.' }
+										{ value: 'reference', label: 'Linear mode', sub: 'Reference coordinates only like in a linear genome browser.' }
 									]}
 								/>
 							</SettingsSection>
@@ -3113,6 +3151,10 @@
 			onpointerdown={onDown}
 			onpointermove={onMove}
 			onpointerup={onUp}
+			onpointercancel={(e) => {
+				onTouchEnd(e);
+				drag = null;
+			}}
 			onpointerleave={() => {
 				hover = null;
 				if (lastHoverWalk !== null) {
@@ -3197,12 +3239,6 @@
 	.pile.light {
 		background: #fff;
 		color: #1f2937;
-	}
-	.pile.fullscreen {
-		position: fixed;
-		inset: 0;
-		z-index: 1000;
-		height: 100vh;
 	}
 	/* The panel's buttons, in a column left of the drawing (the graph view's look). */
 	.pile-tools {
