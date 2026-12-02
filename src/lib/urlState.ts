@@ -56,9 +56,10 @@ export const PARAMS: ParamDoc[] = [
 	},
 	{
 		name: 'simplify',
-		pages: ['locus', 'gfaidx'],
+		pages: ['locus', 'gfa', 'gfaidx'],
 		values: 'bp | off',
-		description: 'Pop variants under this many bp (default 50). `off` shows the unsimplified graph.'
+		description:
+			'Pop variants under this many bp (default 50). `off` shows the unsimplified graph. On /gfa the default is `off` (the file as loaded) and a number turns Simplify on, for a GFA with walks or paths and numeric segment ids.'
 	},
 	{
 		name: 'index',
@@ -76,6 +77,13 @@ export const PARAMS: ParamDoc[] = [
 	},
 	{ name: 'example', pages: ['gfa'], values: 'example name', description: 'Open a bundled example graph, e.g. mlph.' },
 	{ name: 'url', pages: ['gfa'], values: 'https URL', description: 'Load a GFA from a URL (it must allow CORS).' },
+	{
+		name: 'backbone',
+		pages: ['gfa'],
+		values: 'walk sample or path name',
+		description:
+			'Which walk sample or path of the GFA is the straight axis (the Backbone button on the graph rail). Default: the header RS sample, else the first walk or path.'
+	},
 	{
 		name: 'layout',
 		pages: ['locus', 'gfa', 'gfaidx'],
@@ -113,7 +121,7 @@ export const PARAMS: ParamDoc[] = [
 		values: '1 | 0',
 		description: 'Draw cues on haplotypes cut off at the window edge. Default 1.'
 	},
-	{ name: 'view', pages: ['locus'], values: 'graph | data', description: 'Which tab is open. Default graph.' },
+	{ name: 'view', pages: ['locus', 'gfa'], values: 'graph | data', description: 'Which tab is open. Default graph.' },
 	{
 		name: 'range',
 		pages: ['locus', 'gfa', 'gfaidx'],
@@ -280,7 +288,7 @@ export const PARAMS: ParamDoc[] = [
 	},
 	{
 		name: 'expand',
-		pages: ['locus', 'gfaidx'],
+		pages: ['locus', 'gfa', 'gfaidx'],
 		values: 'contig:start-end',
 		description:
 			'With Simplify on, draw this stretch of reference node for node (unsimplified) inside the simplified graph, joined to the rest. It is what Simplify: Off does while the graph view is zoomed in. Up to 1,500 nodes.'

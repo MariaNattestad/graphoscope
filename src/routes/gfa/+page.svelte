@@ -18,10 +18,13 @@
 	import { computeAssemblyStats, type AssemblyStats } from '$lib/graph/assemblyStats';
 	import type { LayoutMode } from '$lib/graph/layoutModes';
 	import GraphLayoutView from '$lib/graph/GraphLayoutView.svelte';
+	import RawDataView from '$lib/RawDataView.svelte';
+	import { SITES_DEFAULT } from '$lib/gbzClient';
+	import type { ReduceRequest, ReduceResult } from '$lib/gfaReduce.worker';
 	import AssemblyReport from './AssemblyReport.svelte';
 	import AppBar from '$lib/AppBar.svelte';
 	import { base } from '$app/paths';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import ParamWarnings from '$lib/ParamWarnings.svelte';
 	import { initAgentStatus, setAgentStatus, setAgentWarnings } from '$lib/agentStatus';
 	import { graphComplexity } from '$lib/apiReport';
@@ -42,6 +45,10 @@
 	const RGFA_BACKBONE = '(rGFA reference)';
 
 	let gfa = $state.raw<Gfa | null>(null);
+	// The file as it was read: its text (the GFA tab and the download) and its parse
+	// before any computed backbone was added to the walks.
+	let fileText = $state.raw('');
+	let fileGfa = $state.raw<Gfa | null>(null);
 	let fileName = $state<string>('');
 	let error = $state<string | null>(null);
 	let loading = $state(false);
@@ -68,6 +75,10 @@
 	// to the header RS: sample, else the first walk/path's name. `gfaToGraph` falls
 	// back to the first walk when the named sample isn't found, so any value is safe.
 	let referenceSample = $state<string>('');
+	// The backbone the file opens on (left out of the link), and one a link asked
+	// for (`backbone=`), used for the first file loaded.
+	let defaultReference = $state<string>('');
+	let linkedBackbone: string | null = null;
 	let grefWalks = $state.raw<Walk[]>([]);
 
 	// Distinct real sample/path names across the graph's traversals, in first-seen
@@ -115,7 +126,121 @@
 				: null
 	);
 
-	const stats = $derived(gfa ? gfaStats(gfa, referenceSample) : null);
+	// ---- Simplify, run here on the file (the locus browser's own, in query.wasm) ----
+	// Off until asked for: a file is first shown as it was loaded. It folds alleles by
+	// comparing walks, so it needs walks or paths, and the reducer reads numeric ids.
+	let simplifyOn = $state(false);
+	let sitesThreshold = $state(SITES_DEFAULT);
+	let sitesLoading = $state(false);
+	let numericIds = $state(true);
+	let reduced = $state.raw<{ gfa: Gfa; text: string; of: Gfa; ref: string; threshold: number } | null>(null);
+	const simplifyNote = $derived<string | null>(
+		!gfa
+			? null
+			: !hasReference
+				? 'Not for this GFA: Simplify folds small variants by comparing walks, and this file has no walks or paths.'
+				: !numericIds
+					? 'Not for this GFA: Simplify reads numeric segment ids, and this file names its segments.'
+					: /\s/.test(referenceSample)
+						? 'Not for this GFA: the backbone\'s name has a space in it, which Simplify cannot read.'
+						: null
+	);
+	const canSimplify = $derived(gfa != null && simplifyNote == null);
+	// The simplified graph, when it is on and is of this file and this backbone. A
+	// new threshold keeps the old one up until its own lands.
+	const shownReduced = $derived(
+		simplifyOn && reduced && reduced.of === gfa && reduced.ref === referenceSample ? reduced : null
+	);
+	const displayGfa = $derived(shownReduced ? shownReduced.gfa : gfa);
+
+	let reducer: Worker | null = null;
+	let reduceId = 0;
+	const reducePending = new Map<number, (r: ReduceResult) => void>();
+	function reduceText(gfaText: string, maxVariant: number): Promise<ReduceResult> {
+		if (!reducer) {
+			reducer = new Worker(new URL('$lib/gfaReduce.worker.ts', import.meta.url), { type: 'module' });
+			reducer.onmessage = (ev: MessageEvent<ReduceResult>) => {
+				const resolve = reducePending.get(ev.data.id);
+				reducePending.delete(ev.data.id);
+				resolve?.(ev.data);
+			};
+		}
+		const id = ++reduceId;
+		const req: ReduceRequest = { id, gfaText, maxVariant, wasmUrl: `${base}/query.wasm` };
+		return new Promise((resolve) => {
+			reducePending.set(id, resolve);
+			reducer!.postMessage(req);
+		});
+	}
+	/** The file in the form Simplify reads: every traversal a `W` line (a path
+	 * becomes the walk saying the same thing) and the backbone declared as the
+	 * reference. gRef paths are left out, as they are from the walks drawn. */
+	function simplifyInput(g: Gfa, ref: string): string {
+		const out: string[] = [`H\tVN:Z:1.1\tRS:Z:${ref}`];
+		for (const line of fileText.split('\n')) {
+			const c = line[0];
+			if (!c || c === 'H' || c === 'P' || c === 'W') continue;
+			out.push(line.endsWith('\r') ? line.slice(0, -1) : line);
+		}
+		for (const w of g.walks) {
+			if (w.kind === 'synthetic') continue;
+			const steps = w.steps.map((st) => (st.orient === '+' ? '>' : '<') + st.id).join('');
+			out.push(`W\t${w.sample}\t${w.hapIndex}\t${w.seqId}\t${w.start}\t${w.end}\t${steps}`);
+		}
+		return out.join('\n') + '\n';
+	}
+	let simplifyRun = 0;
+	/** Simplify `g` on backbone `ref`. A failure turns it off and says why. */
+	async function runSimplify(g: Gfa, ref: string, threshold: number) {
+		const run = ++simplifyRun;
+		sitesLoading = true;
+		try {
+			const result = await reduceText(simplifyInput(g, ref), threshold);
+			if (run !== simplifyRun) return;
+			if (!result.ok) {
+				simplifyOn = false;
+				simplifyWarnings = [`Simplify failed, showing every node: ${result.stderr?.trim() || result.error}`];
+				return;
+			}
+			simplifyWarnings = [];
+			const text = result.gfa ?? '';
+			reduced = { gfa: parseGfa(text), text, of: g, ref, threshold };
+		} finally {
+			if (run === simplifyRun) {
+				sitesLoading = false;
+				// The view's progress was held back while this ran.
+				if (!loading && !error && view === 'graph') setAgentStatus(lastStage.stage, { layoutMs: lastStage.layoutMs });
+			}
+		}
+	}
+	// Simplify switched on, another threshold, or another backbone: run it again.
+	$effect(() => {
+		const g = gfa;
+		const ref = referenceSample;
+		const threshold = sitesThreshold;
+		if (!simplifyOn || !g || !canSimplify || loading) return;
+		untrack(() => {
+			if (reduced && reduced.of === g && reduced.ref === ref && reduced.threshold === threshold) return;
+			runSimplify(g, ref, threshold);
+		});
+	});
+	function toggleSimplify() {
+		if (!canSimplify) return;
+		simplifyOn = !simplifyOn;
+	}
+
+	// The graph, or its GFA as text and tables.
+	let view = $state<'graph' | 'data'>('graph');
+	function downloadFile() {
+		const url = URL.createObjectURL(new Blob([fileText], { type: 'text/plain' }));
+		const a = document.createElement('a');
+		a.href = url;
+		a.download = fileName || 'graph.gfa';
+		a.click();
+		URL.revokeObjectURL(url);
+	}
+
+	const stats = $derived(displayGfa ? gfaStats(displayGfa, referenceSample) : null);
 	// Structural / assembly metrics — only for reference-less graphs (the case the
 	// locus-browser-style "walks / samples" readout says nothing useful about).
 	const assembly = $derived<AssemblyStats | null>(
@@ -132,6 +257,13 @@
 			const split = splitGref(parseGfa(text));
 			const parsed = split.gfa;
 			grefWalks = split.gref;
+			linkWarnings = [];
+			fileText = text;
+			fileGfa = parsed;
+			reduced = null;
+			simplifyRun++;
+			simplifyWarnings = [];
+			numericIds = [...parsed.segments.keys()].every((id) => /^\d+$/.test(id));
 			if (parsed.segments.size === 0) {
 				error = 'No segments (S lines) found — is this a GFA file?';
 				setAgentStatus('error', { error });
@@ -144,6 +276,9 @@
 				backboneKind = hasW ? 'walk' : 'path';
 				gfa = parsed;
 				referenceSample = parsed.referenceSamples[0] ?? parsed.walks[0].sample;
+				defaultReference = referenceSample;
+				if (linkedBackbone && parsed.walks.some((w) => w.sample === linkedBackbone)) referenceSample = linkedBackbone;
+				else if (linkedBackbone) linkWarnings = [`Ignored backbone=${linkedBackbone}: no walk sample or path of that name in ${name}.`];
 			} else {
 				// No W- or P-lines. Best real reference first: rGFA SN/SO/SR tags give an
 				// exact backbone with true coordinates. Failing that, a computed longest
@@ -173,9 +308,19 @@
 					referenceSample = '';
 				}
 			}
+			if (linkedBackbone && !hasReference)
+				linkWarnings = [`Ignored backbone=${linkedBackbone}: ${name} has no walks or paths to choose from.`];
+			linkedBackbone = null;
 			fileName = name;
 			pickerOpen = false; // a graph is up — dismiss the picker
-			setAgentStatus('layout', { complexity: { ...graphComplexity(gfa!, referenceSample || undefined) } });
+			if (simplifyOn && !canSimplify) {
+				simplifyOn = false;
+				simplifyWarnings = [`simplify: ${simplifyNote}`];
+			}
+			// Simplify already on (a link's `simplify=`, or left on from the last file):
+			// simplify before the first drawing, so the whole file is never laid out.
+			if (simplifyOn) await runSimplify(gfa!, referenceSample, sitesThreshold);
+			setAgentStatus('layout', { complexity: { ...graphComplexity(displayGfa!, referenceSample || undefined) } });
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
 			setAgentStatus('error', { error });
@@ -311,7 +456,9 @@
 	let pageParams = $state<PageParams>({ chrome: true });
 	let urlWarnings = $state<string[]>([]);
 	let viewWarnings = $state<string[]>([]);
-	const warnings = $derived([...urlWarnings, ...viewWarnings]);
+	let simplifyWarnings = $state<string[]>([]);
+	let linkWarnings = $state<string[]>([]);
+	const warnings = $derived([...urlWarnings, ...linkWarnings, ...simplifyWarnings, ...viewWarnings]);
 	$effect(() => setAgentWarnings(warnings));
 
 	function replaceUrl(p: URLSearchParams) {
@@ -333,10 +480,34 @@
 			pendingPatch = {};
 		}, 250);
 	}
+	let lastStage: { stage: 'querying' | 'layout' | 'drawing' | 'done'; layoutMs: number } = { stage: 'layout', layoutMs: 0 };
 	function onRenderState(stage: 'querying' | 'layout' | 'drawing' | 'done', info: { layoutMs: number }) {
-		if (loading || error) return;
+		lastStage = { stage, layoutMs: info.layoutMs };
+		// Not done while Simplify runs: the graph it makes is still to be laid out.
+		if (loading || error || sitesLoading) return;
 		setAgentStatus(stage, { layoutMs: info.layoutMs });
 	}
+	// Page-owned settings: the open tab and Simplify (off unless the link turns it on).
+	let urlRead = $state(false);
+	$effect(() => {
+		const patch: ParamPatch = {
+			view: view === 'graph' ? null : view,
+			simplify: simplifyOn ? String(sitesThreshold) : null,
+			backbone: hasReference && referenceSample !== defaultReference ? referenceSample : null
+		};
+		// Not while a file loads: a link's backbone is still to be applied to it.
+		if (!urlRead || loading || !gfa) return;
+		untrack(() => onGraphParams(patch));
+	});
+	function showGraphTab() {
+		if (view === 'graph') return;
+		graphView = parseParams(new URLSearchParams(window.location.search), 'gfa').graph;
+		view = 'graph';
+	}
+	// The GFA tab has no layout: it is done as soon as the file is parsed.
+	$effect(() => {
+		if (view === 'data' && gfa && !loading && !error) untrack(() => setAgentStatus('done'));
+	});
 
 	onMount(() => {
 		initAgentStatus(pageTitle('Graphoscope · GFA viewer'));
@@ -344,6 +515,13 @@
 		const parsed = parseParams(p, 'gfa');
 		graphView = parsed.graph;
 		pageParams = parsed.page;
+		if (parsed.page.view) view = parsed.page.view;
+		if (typeof parsed.page.simplify === 'number') {
+			sitesThreshold = parsed.page.simplify;
+			simplifyOn = true;
+		}
+		linkedBackbone = p.get('backbone')?.trim() || null;
+		urlRead = true;
 		const problems = [...parsed.warnings];
 		const exampleId = p.get('example')?.trim().toLowerCase();
 		const url = p.get('url')?.trim();
@@ -362,6 +540,7 @@
 			setAgentStatus('error', {
 				error: `No graph loaded. Pass example=<${EXAMPLES.map((e) => e.id).join('|')}> or url=<GFA URL>.`
 			});
+		return () => reducer?.terminate();
 	});
 
 </script>
@@ -459,7 +638,7 @@
 	<ParamWarnings {warnings} />
 
 	<div class="workspace">
-		{#if gfa && stats}
+		{#if gfa && displayGfa && stats}
 			<section class="mainview">
 				<!-- The node/link/bp counts that used to sit in a bar here now live in the
 				     info box inside GraphLayoutView (shared with the locus browser), and the
@@ -468,9 +647,31 @@
 					{#if assembly && gfa}<AssemblyReport {assembly} {gfa} embedded />{/if}
 				{/snippet}
 				<div class="tabbody">
+					{#if view === 'data'}
+						<div class="dataview">
+						<button class="back-to-graph" onclick={showGraphTab}>← Back to the graph</button>
+						<RawDataView
+							gfa={shownReduced ? shownReduced.gfa : (fileGfa ?? gfa)}
+							rawText={shownReduced ? shownReduced.text : fileText}
+							downloadName={shownReduced ? fileName.replace(/(\.gfa)?$/i, '.simplified.gfa') : fileName}
+							downloadRaw={shownReduced ? downloadFile : undefined}
+							allWalksGfa={shownReduced ? gfa : null}
+						/>
+						</div>
+					{:else}
 					<GraphLayoutView
-						{gfa}
+						gfa={displayGfa}
 						bind:referenceSample
+						discoAvailable={shownReduced != null}
+						discoWalksGfa={shownReduced ? gfa : null}
+						{sitesThreshold}
+						{sitesLoading}
+						onSitesThreshold={(t) => (sitesThreshold = t)}
+						showingAllNodes={canSimplify && !shownReduced}
+						allNodesCount={gfa.segments.size}
+						onToggleSimplify={toggleSimplify}
+						{simplifyNote}
+						onShowRawData={() => (view = 'data')}
 						{grefWalks}
 						locusLabel={fileName}
 						reportExtra={assembly ? graphReport : undefined}
@@ -486,6 +687,7 @@
 						{onRenderState}
 						onWarnings={(w) => (viewWarnings = w)}
 					/>
+					{/if}
 				</div>
 			</section>
 		{:else}
@@ -770,6 +972,23 @@
 	}
 	.tabbody :global(.wrap) {
 		height: 100%;
+	}
+	.dataview {
+		padding: 0.75rem 1rem 1rem;
+	}
+	.back-to-graph {
+		margin: 0 0 0.6rem;
+		font: inherit;
+		font-size: 0.82rem;
+		font-weight: 600;
+		color: #6d28d9;
+		background: none;
+		border: 0;
+		padding: 0;
+		cursor: pointer;
+	}
+	.back-to-graph:hover {
+		text-decoration: underline;
 	}
 
 	/* Empty stage shown before a file is chosen (the picker opens over it). */
