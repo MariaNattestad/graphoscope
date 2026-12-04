@@ -4,7 +4,7 @@
 	// where the folded detail can still be seen. The Simplify menu in the app
 	// links here. Keep the section ids (rule, stages, kept, detail, link): the app
 	// and llms.txt link them. The algorithm itself is crates/reduce (simplify.rs,
-	// alleles.rs); the README's "How it works" is the longer account.
+	// alleles.rs); docs/dev/architecture.md ("The locus query") is the longer account.
 	import { base } from '$app/paths';
 	import { pageTitle } from '$lib/pageTitle';
 </script>

@@ -7,7 +7,7 @@ when ready to screenshot, and `static/llms.txt` is the reference agents read. Wh
 change the UI (add, rename or remove a setting, layout, colour mode or `/gfa` example,
 or add a loading step before the picture is final), update the URL parameters,
 `static/llms.txt`, the README and the ready signal in the same change. The full list of
-places is in the README under "Keeping the AI-facing docs in sync".
+places is in `docs/dev/keeping-docs-in-sync.md`.
 
 Run `npx vitest run src/lib/urlState.test.ts` after such a change: it fails when
 `llms.txt` misses a parameter, layout, colour mode or example id.
@@ -22,3 +22,13 @@ for them. They do have inversions, and plenty: links that join opposite strands 
 window right to left and leave it on the left (the cause of the squeezed-pileup bug in
 `msa.ts`). Orientation bugs are the real risk. Other GFAs (PGGB, users' own) can be
 cyclic, so general code should still not assume a DAG. See `static/llms.txt`, "Graph structure".
+
+## Where the maintenance notes are
+
+The README is the short tour for users; keep it short. Internals live in `docs/dev/`:
+`architecture.md` (the query, the views, simplification, reads and calls),
+`sample-data.md` (building and hosting sample files), `operations.md` (hosting, gene
+maps, the ready signal, `/api`, analytics) and `keeping-docs-in-sync.md`. Put new
+internals there, not in the README. The README's screenshots are in `docs/images/`;
+after retaking one, look at it before committing (a Vite error overlay was once
+committed as `c4-simplify-on.png`).
