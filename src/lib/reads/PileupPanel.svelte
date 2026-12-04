@@ -1918,8 +1918,14 @@
 					// A row picked to split the reads by is in its group's color all the
 					// way across, fainter where it runs along the reference.
 					const pick = splitRows.indexOf(row);
+					// With no reads there is nothing to split, but a selected row is still
+					// in the color it is traced in up in the graph, all the way across.
+					const traced = pick < 0 && walksOnly ? pickColors.get(row.key) : undefined;
 					if (pick >= 0) {
 						ctx.fillStyle = splitColor(pick);
+						ctx.globalAlpha = b.isBackbone ? 0.5 : 1;
+					} else if (traced) {
+						ctx.fillStyle = traced;
 						ctx.globalAlpha = b.isBackbone ? 0.5 : 1;
 					} else
 						ctx.fillStyle =
